@@ -40,8 +40,8 @@ the labelled photos from the team's shared folder (see [data/README.md](data/REA
 2. Point a camera straight down at the table (see [Setting up the camera](docs/reading.md#setting-up-the-camera)).
 3. Activate the environment (`source .venv/bin/activate`), then run `python read.py`.
    It opens the reader's page in your browser (`http://127.0.0.1:8765/`): the video beside
-   the count, the Cards Left grid, every hand with a tip, the keys, and the status. Type the
-   keys below on the page. Place cards one at a time. Each gets a number in the order placed.
+   the count, the Cards Left grid, every hand with a tip, and the status. Type the
+   keys below on the page; `?` there lists them all. Place cards one at a time. Each gets a number in the order placed.
 4. Press `1` to `5` for the number of players. Rounds end on their own when the table is cleared.
    The tags on the video show each card's name; press `N` to add its placement number.
    When a player splits a pair, press `Shift+1` to `Shift+5` for that seat to track two hands.
@@ -64,8 +64,8 @@ the labelled photos from the team's shared folder (see [data/README.md](data/REA
    when it is nearly level) with its lead in hundredths of a bet; an empty seat gets
    `Bet more`, `Bet less`, or `Bet flat` from the true count. See [Tips](docs/reading.md#tips).
    The page's buttons do what the keys do. Click a seat's name under Hands to give it the
-   player's name; names are kept between runs. The `model` dropdown switches to any trained
-   run in `models/` without restarting. The `GAME` bar scores a live game: start it, click a card
+   player's name; names are kept between runs. The `Model` dropdown in Settings, the gear
+   beside `GAME`, switches to any trained run in `models/` without restarting. The `GAME` bar scores a live game: start it, click a card
    the reader got wrong (`W` wrong card, `D` double count, `N` not a card; empty felt for a missed
    card), and `End game` saves a summary PNG and CSV in `results/games/` (see
    [Logging a game](docs/reading.md#logging-a-game)). `python read.py --source round1.mp4 --log round1.csv

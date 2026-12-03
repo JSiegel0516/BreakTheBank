@@ -53,8 +53,8 @@ from ..table import OTHER, Hand
 from ..tips import Tip, bet_tip, tip
 
 # The page's buttons, by the KEY_LIST key they stand for: (action name, the key it presses).
-# S has no button: type it on the page. Shift+1-5 has its
-# buttons on the hands instead. E's button sits in the Keys list, and the page's pencil button posts it too.
+# Shift+1-5 has its buttons on the hands instead. The page places each button by purpose (Hands toolbar,
+# View row, Stream bar, Settings); the keys list feeds its key cheat sheet.
 # The merge button posts its card numbers rather than pressing M (see read.page_keys).
 BUTTONS = {
     f"1-{MAX_PLAYERS}": [(f"players_{n}", str(n)) for n in range(1, MAX_PLAYERS + 1)],
@@ -71,6 +71,7 @@ BUTTONS = {
     "< >": [("turn_left", "<"), ("turn_right", ">")],
     "Q": [("quit", "q")],
     "E": [("edit_zones", "e")],
+    "S": [("save_frame", "s")],
 }
 ACTION_KEYS = {action: ord(key) for buttons in BUTTONS.values() for action, key in buttons}  # name -> key code
 # The page's row for each KEY_LIST key. Rows appear in KEY_LIST order, which keeps each group's keys together.
@@ -102,6 +103,7 @@ def build_snapshot(reader: Reader, *, fps: float, stage_ms: dict[str, float], no
 
     stage_ms: smoothed milliseconds per stage; "detect", "preprocess", and "stream" are shown.
     showing_raw: the video shows the raw camera frame rather than the preprocessed one.
+    view: the View row's toggles, whether grey boxes (key G) and placement numbers (key N) are shown.
     flash: Hud.pop_flash(), a message (text, seconds) flashed since the last snapshot, or None.
     model: the model dropdown, {"current": weights path or None, "choices": [{"path", "label"}]}
     (read.LiveDetector.snapshot), passed through as it is.
@@ -148,6 +150,7 @@ def build_snapshot(reader: Reader, *, fps: float, stage_ms: dict[str, float], no
         "keys": [_key(key, label) for key, label in KEY_LIST],
         "preprocess": reader.preprocess,
         "showing_raw": showing_raw,
+        "view": {"grey_boxes": reader.hud.show_unmatched, "numbers": reader.hud.show_order},
         "capture_mode": capture_mode,
         "model": model,
         "camera": camera,

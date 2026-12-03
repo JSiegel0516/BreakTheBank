@@ -904,3 +904,18 @@ def test_shift_r_during_a_game_keeps_the_shoes_cards_in_the_game(monkeypatch, tm
     posts = {2: [{"action": "start_game", "decks": "1"}], 20: ["new_shoe"], 24: ["quit"]}
     run_with_page(monkeypatch, tmp_path, posts, detect=lambda frame: [Detection("KH", 0.9, 100, 50)])
     assert games[0].counted()[:1] == ["KH"]                                   # counted before the new shoe
+
+
+def test_the_page_sets_the_decks_and_its_view_toggles_follow_the_keys(monkeypatch, tmp_path):
+    posts = {2: [{"action": "set_decks", "decks": "2"}], 3: [{"action": "set_decks", "decks": "9"}],
+             4: [{"action": "key", "key": "g"}], 5: [{"action": "placement_numbers"}], 7: ["quit"]}
+    server, handled, _ = run_with_page(monkeypatch, tmp_path, posts)
+
+    assert handled == [ord("g"), ord("n"), ord("q")]                  # set_decks presses no key
+    decks = [snapshot["decks"] for snapshot in server.published]
+    assert decks[1] == 1 and decks[2:] == [2] * (len(decks) - 2)      # set on its post, kept on a bad one
+    views = [snapshot["view"] for snapshot in server.published]
+    assert views[0] == {"grey_boxes": True, "numbers": False}
+    assert views[-1] == {"grey_boxes": False, "numbers": True}         # lit and unlit as the keys toggle them
+    flashes = [snapshot["flash"]["text"] for snapshot in server.published if snapshot["flash"]]
+    assert "2 decks" in flashes and "decks are 1 to 3, not '9'" in flashes

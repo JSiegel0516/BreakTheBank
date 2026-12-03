@@ -49,7 +49,7 @@
     position: relative; z-index: 1;
     display: grid; gap: 1rem; padding: 1rem;
     grid-template-columns: minmax(0, 1fr);
-    grid-template-areas: "video" "stream" "game" "count" "seats" "deck" "keys" "status";
+    grid-template-areas: "video" "stream" "game" "count" "seats" "deck" "status";
   }
   .stage, .panels, main { display: contents; }
   @media (min-width: 1100px) {
@@ -73,8 +73,8 @@
     main {
       display: grid; gap: 1rem; padding: 1rem 1rem 1rem 0; min-height: 100%;
       grid-template-columns: minmax(0, 1fr);
-      grid-template-rows: auto auto auto auto 1fr;   /* felt, and its chips, between Keys and the status line */
-      grid-template-areas: "game" "count" "seats" "keys" "status";
+      grid-template-rows: auto auto auto 1fr;   /* felt, and its chips, between Hands and the status line */
+      grid-template-areas: "game" "count" "seats" "status";
     }
     #status { align-self: end; }
     .app.portrait #videoFeed { width: auto; height: calc(100vh - 6rem); max-height: none; }
@@ -98,18 +98,26 @@
   }
   .edithelp:empty { display: none; }
   .edithelp b { margin-right: .6rem; color: var(--badge); }
+  /* The Stream bar: the video's size, Edit zones, and the turn arrows, then the View row of toggles */
   .streambar {
-    grid-area: stream; display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .8rem;
+    grid-area: stream; display: flex; flex-direction: column; gap: .4rem;
     padding: .35rem .6rem; color: var(--grey); background: var(--panel); border-radius: .6rem;
   }
-  .streambar .options, .streambar .turns { display: flex; gap: .3rem; }
+  .barrow { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .8rem; }
+  .streambar .options, .streambar .turns, .picks { display: flex; flex-wrap: wrap; gap: .3rem; }
   .streambar .turns { margin-left: auto; }
-  .streambar button {
-    min-width: 4.5rem; min-height: 2rem; font: inherit; color: var(--text); background: var(--well);
+  .lbl { color: var(--grey); }
+  /* the page's control buttons: plain labels, the key in the hover text, lit yellow when chosen or on */
+  .streambar button, .toolbar button, #settingsPanel button {
+    min-width: 4.5rem; min-height: 2rem; padding: 0 .6rem; font: inherit; color: var(--text); background: var(--well);
     border: 1px solid var(--line); border-radius: .4rem; cursor: pointer;
   }
-  .streambar button:hover { border-color: var(--badge); }
-  .streambar button.current { background: var(--badge); border-color: var(--badge); color: #000; font-weight: 700; }
+  .picks button, #settingsPanel .picks button { min-width: 2.2rem; }
+  .streambar button:hover, .toolbar button:hover, #settingsPanel button:hover { border-color: var(--badge); }
+  .streambar button.current, .toolbar button.current, #settingsPanel button.current {
+    background: var(--badge); border-color: var(--badge); color: #000; font-weight: 700;
+  }
+  .streambar button:disabled, #settingsPanel button:disabled { opacity: .45; cursor: default; border-color: var(--line); }
   .streambar button.turn, .streambar button.editzones {
     min-width: 2.6rem; display: inline-flex; align-items: center; justify-content: center; gap: .35rem;
   }
@@ -173,7 +181,7 @@
     position: fixed; z-index: 20; max-width: 24rem; padding: .7rem .8rem; background: var(--panel);
     border: 2px solid var(--badge); border-radius: .6rem; box-shadow: 0 .4rem 1.2rem rgba(0, 0, 0, .5);
   }
-  #markPopup[hidden], #summaryPanel[hidden] { display: none; }
+  #markPopup[hidden], #summaryPanel[hidden], #settingsPanel[hidden], #sheetPanel[hidden] { display: none; }
   #markPopup .title { margin-bottom: .5rem; font-weight: 700; }
   #markPopup .options { display: flex; flex-wrap: wrap; gap: .4rem; }
   #markPopup .marked-note { margin-bottom: .5rem; color: var(--amber); }
@@ -213,13 +221,13 @@
   .facedown { color: var(--grey); font-size: .75em; white-space: nowrap; }
 
   #deck { grid-area: deck; container-type: inline-size; }
-  /* Each tile is a playing card, 2.5 wide by 3.5 tall (--card-w by --card-h), as tall as its row less
-     a gap. The grid is then about 7 rows wide (labels, gaps, four cards), so a row is also capped at a
-     seventh of the column: the grid fits its column at any width. */
-  #deckBody { --row: min(var(--screen-row), 14cqw); font-size: calc(var(--row) * .5); }
+  /* Each tile is card-shaped, 3 wide by 3.5 tall (--card-w by --card-h), as tall as its row less a
+     gap. The grid is then about 7.5 rows wide (labels, gaps, four cards), so a row is also capped at
+     13cqw: the grid fits its column at any width. */
+  #deckBody { --row: min(var(--screen-row), 13cqw); font-size: calc(var(--row) * .5); }
   .grid {
     --card-h: calc(var(--row) - .3em);
-    --card-w: calc(var(--card-h) / 1.4);
+    --card-w: calc(var(--card-h) / 1.17);   /* 3 wide by 3.5 tall: room for the big suit */
     display: grid;
     grid-template-columns: 2.2em 2em repeat(4, var(--card-w)) 2.4em;
     justify-content: center;
@@ -243,12 +251,17 @@
     isolation: isolate;
   }
   .tile.red { color: var(--ink-red); }
+  /* the suit is twice the size of the rank's text; the rank is a little smaller so both fit a card */
+  .tile .face .idx { font-size: .8em; line-height: 1; }
+  .tile .face .pip { font-size: 2em; line-height: .72; }
+  .grid.across .tile .face .idx { font-size: 1em; }   /* beside the suit in a wide tile, the rank keeps its size */
+  .suitlabel { font-size: 2em; line-height: 1; }   /* the suit labels by the rows or columns, twice as big */
   .tile.pending { box-shadow: inset 0 0 0 .14em var(--badge); }
   /* the slash and the cross sit behind the rank and suit, which are backed by the tile's own
      opaque colour, so the markings show around the text but never under its strokes */
   .tile .face {
     display: flex; flex-direction: column; align-items: center;   /* the rank above the suit, as on a card */
-    padding: .04em .1em; font-size: .72em; line-height: 1.02; border-radius: .2em; background: inherit;
+    padding: .02em .04em; font-size: .72em; line-height: 1; border-radius: .2em; background: inherit;
   }
   .tile.pending::before, .tile.locked::before {
     content: "";
@@ -288,7 +301,7 @@
       --deck-min: calc(6.4 * var(--deck-card-min) + var(--deck-chrome));
     }
     #deck { container-type: size; display: flex; flex-direction: column; }
-    #deckBody { --row: max(var(--deck-row-min), min(14cqw, (100cqh - var(--deck-chrome)) / 15.2)); }
+    #deckBody { --row: max(var(--deck-row-min), min(13cqw, (100cqh - var(--deck-chrome)) / 15.2)); }
     #deck.across #deckBody {
       --card: max(var(--deck-card-min), min(17cqw, (100cqh - var(--deck-chrome)) / 6.4));
       flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column;
@@ -297,13 +310,13 @@
   }
   .grid.across {
     font-size: 1.2em;   /* the labels grow with the stretched tiles */
-    grid-template-columns: 1.6em repeat(13, minmax(0, 1fr));
+    grid-template-columns: 2.2em repeat(13, minmax(0, 1fr));
     grid-template-rows: var(--row) var(--row) repeat(4, minmax(var(--card), 1fr)) var(--row);
     column-gap: .3em;
   }
   .grid.across > div { height: auto; }
   .grid.across > .tile { height: auto; align-self: stretch; margin: .15em 0; }
-  .grid.across .tile .face { font-size: 1.15em; }
+  .grid.across .tile .face { font-size: 1.15em; flex-direction: row; align-items: center; gap: .15em; }   /* a wide tile: rank beside suit */
   .grid.across .rank { justify-content: center; }
   .grid.across .rowlabel { color: var(--grey); font-size: .7em; }
   .unrevealed { margin-top: .4em; text-align: center; color: var(--grey); }
@@ -427,57 +440,61 @@
     .hand .hint.none { display: none; }
   }
 
-  #keys { grid-area: keys; }
-  .toggle {
-    padding: 0; border: 0; background: none; cursor: pointer;
-    color: inherit; font: inherit; letter-spacing: inherit;
+  /* Hands: players and decks beside the heading, the round's actions under it */
+  .handshead { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem 1rem; margin-bottom: .5rem; }
+  .handshead h2 { margin: 0; }
+  .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .8rem; }
+  #roundBody { margin-bottom: .6rem; }
+  .mergeform { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .3rem; color: var(--grey); }
+  .mergeform input {
+    width: 3.2em; min-height: 2rem; padding: 0 .3em; font: inherit; text-align: center; color: var(--text);
+    background: var(--well); border: 1px solid var(--badge); border-radius: .3em;
   }
-  .toggle::after { content: " \25BE"; }           /* down-pointing triangle: open */
-  .toggle[aria-expanded="false"]::after { content: " \25B8"; }  /* right-pointing: folded */
-  .toggle:hover { color: var(--text); }
-  .note { margin: -.2rem 0 .6rem; font-size: .85rem; color: var(--grey); }
-  #keys.collapsed h2 { margin-bottom: 0; }
-  #keys.collapsed .note, #keys.collapsed #keysBody { display: none; }
-  /* one row per group of keys; a row's entries sit side by side and wrap when the column is narrow */
-  .keylist { display: flex; flex-direction: column; gap: .3rem; }
-  .keygroup { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
-  .keygroup + .keygroup { padding-top: .3rem; border-top: 1px solid var(--line); }
-  .keygroup > * { min-width: 0; max-width: 100%; }
+  /* a section heading with tool buttons at its right: GAME, with Settings and the key sheet */
+  .headrow { display: flex; align-items: center; justify-content: space-between; gap: .6rem; margin-bottom: .5rem; }
+  .headrow h2 { margin: 0; }
+  .headtools { display: flex; gap: .3rem; }
+  .headtools button {
+    min-width: 2.2rem; min-height: 2rem; display: inline-flex; align-items: center; justify-content: center;
+    font: inherit; font-weight: 700; color: var(--text); background: var(--well);
+    border: 1px solid var(--line); border-radius: .4rem; cursor: pointer;
+  }
+  .headtools button:hover, .headtools button[aria-expanded="true"] { border-color: var(--badge); }
   kbd {
     display: inline-block; min-width: 2em; padding: .05em .3em;
     border: 1px solid var(--dim); border-radius: .3em; text-align: center;
     color: var(--badge); font: inherit; font-size: .9rem; font-weight: 700;
   }
-  /* each key sits above what it does, in smaller type, so a whole group fits one row of a half-width column */
-  .key {
-    display: flex; flex-direction: column; align-items: center; justify-content: center;
-    gap: .2rem; min-height: 2.6rem; padding: .2rem .4rem; text-align: center;
+  #settingsPanel {
+    position: fixed; z-index: 20; width: min(30rem, 94vw); padding: .8rem 1rem; background: var(--panel);
+    border: 2px solid var(--badge); border-radius: .6rem; box-shadow: 0 .4rem 1.2rem rgba(0, 0, 0, .5);
   }
-  .action { font-size: .8rem; line-height: 1.2; }
-  .keylist button {
-    font: inherit; color: var(--text); background: var(--well);
-    border: 1px solid var(--line); border-radius: .4rem; cursor: pointer;
-  }
-  .keylist button:hover { border-color: var(--badge); }
-  .keylist button:active { background: var(--panel); }
-  .key.plain { color: var(--grey); }
-  /* the merge button's two number fields, open in its place */
-  .key.merge { flex-direction: row; flex-wrap: wrap; gap: .3rem; }
-  .merge input {
-    width: 3.2em; min-height: 2rem; padding: 0 .3em; font: inherit; text-align: center; color: var(--text);
-    background: var(--well); border: 1px solid var(--badge); border-radius: .3em;
-  }
-  .deckcount { min-width: 2em; color: var(--badge); font-size: .9rem; font-weight: 700; }
-  /* 1-5 and < >: the key and what it does on one line, its buttons below */
-  .choices .label { display: flex; align-items: center; gap: .35rem; }
-  .choices .options { display: flex; flex-wrap: wrap; justify-content: center; gap: .3rem; }
-  .choices button { min-width: 2.1rem; min-height: 2rem; font-weight: 700; }
-  .choices button.current { background: var(--badge); border-color: var(--badge); color: #000; }
-  .key.picker { flex-direction: row; flex-wrap: wrap; justify-content: flex-start; gap: .4rem .6rem; }
-  .picker select {
-    min-width: 0; max-width: 100%; min-height: 2.4rem; padding: 0 .4rem; font: inherit;
+  #settingsPanel .row { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .6rem; }
+  #settingsPanel .row + .row { margin-top: .7rem; }
+  #settingsPanel .lbl { min-width: 4rem; }
+  #settingsPanel select {
+    min-width: 0; max-width: 100%; min-height: 2.2rem; padding: 0 .4rem; font: inherit;
     color: var(--text); background: var(--well); border: 1px solid var(--line); border-radius: .4rem;
   }
+  #sheetPanel {
+    position: fixed; inset: 0; z-index: 30; display: flex; align-items: center; justify-content: center;
+    background: rgba(0, 0, 0, .6);
+  }
+  #sheetPanel .sheet {
+    width: min(52rem, 96vw); max-height: 92vh; overflow: auto; padding: 1rem 1.2rem;
+    background: var(--panel); border: 1px solid var(--line); border-radius: .8rem;
+  }
+  #sheetPanel .bar { display: flex; align-items: center; justify-content: space-between; margin-bottom: .6rem; }
+  #sheetPanel .bar b { letter-spacing: .08em; color: var(--grey); }
+  #sheetPanel button {
+    min-height: 2rem; padding: 0 .7rem; font: inherit; color: var(--text); background: var(--well);
+    border: 1px solid var(--line); border-radius: .4rem; cursor: pointer;
+  }
+  .keysets { columns: 2 20rem; column-gap: 2rem; }
+  .keyset { break-inside: avoid; margin-bottom: 1rem; }
+  .keyset h3 { margin: 0 0 .4rem; font-size: .85rem; font-weight: 600; letter-spacing: .08em; color: var(--grey); }
+  .keyset dl { display: grid; grid-template-columns: max-content 1fr; gap: .35rem .8rem; margin: 0; align-items: center; }
+  .keyset dd { margin: 0; }
 
   #status {
     grid-area: status;
@@ -502,13 +519,17 @@
 </div>
 <div class="panels">
 <main>
-  <section id="game"><h2>GAME</h2><div id="gameBody"></div></section>
+  <section id="game">
+    <div class="headrow"><h2>GAME</h2><span class="headtools">
+      <button id="settingsButton" aria-expanded="false" aria-controls="settingsPanel" title="Settings: model, count, camera, quit" aria-label="Settings"></button>
+      <button id="sheetButton" title="Every key (?)" aria-label="Keys">?</button></span></div>
+    <div id="gameBody"></div>
+  </section>
   <section id="count"><h2 id="countTitle">TRUE COUNT</h2><div id="countBody">Waiting for read.py ...</div></section>
-  <section id="seats"><h2 id="seatsTitle">HANDS</h2><div id="seatsBody"></div></section>
-  <section id="keys">
-    <h2><button id="keysToggle" class="toggle" aria-expanded="true" aria-controls="keysNote keysBody" title="Fold or open (K)">KEYS</button></h2>
-    <p id="keysNote" class="note">Type them on this page, or use the buttons. Grey ones have no button. K folds this section.</p>
-    <div id="keysBody" class="keylist"></div>
+  <section id="seats">
+    <div class="handshead"><h2 id="seatsTitle">HANDS</h2><div id="tableBody" class="toolbar"></div></div>
+    <div id="roundBody" class="toolbar"></div>
+    <div id="seatsBody"></div>
   </section>
   <footer id="status"></footer>
 </main>
@@ -516,6 +537,10 @@
 </div>
 <canvas id="confetti" aria-hidden="true"></canvas>
 <div id="markPopup" role="dialog" aria-label="Log a mistake" hidden></div>
+<div id="settingsPanel" role="dialog" aria-label="Settings" hidden></div>
+<div id="sheetPanel" role="dialog" aria-label="Keys" hidden>
+  <div class="sheet"><div class="bar"><b>KEYS</b><button id="sheetClose">Close</button></div><div id="sheetBody"></div></div>
+</div>
 <div id="summaryPanel" role="dialog" aria-label="Game summary" hidden>
   <div class="sheet"><div class="bar"><span id="summaryPath"></span><button id="summaryClose">Close</button></div>
     <img id="summaryImage" alt="The game's summary"></div>
@@ -551,7 +576,7 @@
   let flashTimer = null;
   let connected = false;
   let renaming = false;      // a seat name's text field is open; Hands waits until it closes
-  let merging = false;       // the merge fields are open; Keys waits until they close
+  let merging = false;       // the merge fields are open; the round's buttons wait until they close
 
   function esc(text) {
     return String(text).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;" })[c]);
@@ -595,7 +620,7 @@
 
   const SUIT_ORDER = ["S", "H", "D", "C"];   // the order of each grid row's cards
   function suitHeading(suit) {
-    return `<span style="color: ${RED_SUITS.has(suit) ? "var(--red)" : "var(--text)"}">${SUIT[suit]}</span>`;
+    return `<span class="suitlabel" style="color: ${RED_SUITS.has(suit) ? "var(--red)" : "var(--text)"}">${SUIT[suit]}</span>`;
   }
   const LEFT_HEADING = `<span style="color: var(--grey); font-size: .7em">Left</span>`;
 
@@ -614,8 +639,8 @@
       fill = `; --seen: ${(100 * card.seen / card.copies).toFixed(1)}%`;
     }
     return `<div class="${classes.join(" ")}" data-name="${esc(card.name)}" style="grid-area: ${area}${fill}"`
-      + ` title="${esc(card.name)}: ${tileTitle(card)}"><span class="face"><span>${esc(card.rank)}</span>`
-      + `<span>${SUIT[card.suit]}</span></span></div>`;
+      + ` title="${esc(card.name)}: ${tileTitle(card)}"><span class="face"><span class="idx">${esc(card.rank)}</span>`
+      + `<span class="pip">${SUIT[card.suit]}</span></span></div>`;
   }
 
   function signedValue(value) {
@@ -782,40 +807,26 @@
     return pill + `<span class="gap" title="${esc(tip.title)}">${tip.gap >= 0 ? "+" : ""}${tip.gap}</span>`;
   }
 
-  // One row per group of keys, in the order the snapshot lists them (a group's keys are consecutive).
-  // The table row ends with the decks button, which has no key.
-  function renderKeys(keys, players, decks) {
-    const rows = [];
-    keys.forEach((entry, i) => {
-      if (i === 0 || entry.group !== keys[i - 1].group) rows.push([]);
-      rows[rows.length - 1].push(renderKey(entry, players));
-      const groupEnds = i === keys.length - 1 || keys[i + 1].group !== entry.group;
-      if (entry.group === "table" && groupEnds) rows[rows.length - 1].push(renderDecks(decks));
-    });
-    return rows.map((row) => `<div class="keygroup">${row.join("")}</div>`).join("");
+  // The Hands toolbar. Beside the heading: the player count and the decks in the shoe, the current
+  // ones lit. Under it: the round's actions. Each button's hover text names its key.
+  const ROUND_ACTIONS = [["new_round", "New round", "R"], ["rescan", "Rescan", "X"], ["undo", "Undo", "U"],
+    ["merge", "Merge", "M"], ["new_shoe", "New shoe", "Shift+R"]];
+  const MAX_SHOE_DECKS = 3;
+
+  function renderPlayersDecks(snapshot) {
+    const seats = snapshot.keys.find((entry) => entry.group === "table" && entry.buttons.length > 1).buttons;
+    const players = seats.map((button) => `<button data-action="${esc(button.action)}"`
+      + `${button.text === String(snapshot.players) ? " class=\"current\"" : ""}`
+      + ` title="${button.text} player${button.text === "1" ? "" : "s"} (${esc(button.text)})">${esc(button.text)}</button>`);
+    const decks = Array.from({ length: MAX_SHOE_DECKS }, (_, i) => i + 1).map((n) => `<button data-decks="${n}"`
+      + `${n === snapshot.decks ? " class=\"current\"" : ""} title="${n} deck${n > 1 ? "s" : ""} in the shoe">${n}</button>`);
+    return `<span class="lbl">Players</span><span class="picks">${players.join("")}</span>`
+      + `<span class="lbl">Decks</span><span class="picks">${decks.join("")}</span>`;
   }
 
-  // The decks in the shoe; a click cycles 1, 2, 3 and the reader recounts the cards seen.
-  function renderDecks(decks) {
-    return `<button class="key" data-action="cycle_decks" title="Decks in the shoe: click for 1, 2, or 3">`
-      + `<span class="deckcount">${decks}</span><span class="action">Deck${decks > 1 ? "s" : ""}</span></button>`;
-  }
-
-  // A button when the page has one, a set of buttons for 1-5 (with the current player count
-  // filled in) and for < >, and a grey entry for a key without a button.
-  function renderKey(entry, players) {
-    const label = `<kbd>${esc(entry.key)}</kbd><span class="action">${esc(sentence(entry.label))}</span>`;
-    if (entry.buttons.length === 1) {
-      return `<button class="key" data-action="${esc(entry.buttons[0].action)}">${label}</button>`;
-    }
-    if (entry.buttons.length > 1) {
-      const choices = entry.buttons.map((button) => {
-        const current = button.text === String(players) ? " class=\"current\"" : "";
-        return `<button data-action="${esc(button.action)}"${current}>${esc(button.text)}</button>`;
-      });
-      return `<div class="key choices"><span class="label">${label}</span><span class="options">${choices.join("")}</span></div>`;
-    }
-    return `<div class="key plain">${label}</div>`;
+  function renderRound() {
+    return ROUND_ACTIONS.map(([action, label, key]) =>
+      `<button data-action="${action}" title="${label} (${key})">${label}</button>`).join("");
   }
 
   // body: {action: "<name>"} plus any string fields the action takes
@@ -836,8 +847,7 @@
     if (!model.choices.some((choice) => choice.path === model.current)) {
       options.unshift(`<option value="" selected disabled>${esc(modelName(model))}</option>`);
     }
-    return `<label class="key picker"><span>Model</span>`
-      + `<select id="modelSelect">${options.join("")}</select></label>`;
+    return `<select id="modelSelect" aria-label="Model">${options.join("")}</select>`;
   }
 
   // The name of the counting system the reader counts in.
@@ -846,30 +856,39 @@
     return choice ? choice.name : countSystem.current;
   }
 
-  // A dropdown of the counting systems, with the one the reader counts in selected.
-  function renderCountSystem(countSystem) {
-    const options = countSystem.choices.map((choice) => {
-      const selected = choice.id === countSystem.current ? " selected" : "";
-      return `<option value="${esc(choice.id)}"${selected}>${esc(choice.name)}</option>`;
-    });
-    return `<label class="key picker"><span>Count</span>`
-      + `<select id="countSelect">${options.join("")}</select></label>`;
+  // The Settings popover: the model dropdown, the counting system and the camera as buttons (the
+  // current one lit), the camera's Retry and Next, and Quit. A video file has no other cameras, so
+  // its camera buttons are off; a file or a stream is named before them.
+  function renderSettings(snapshot) {
+    const counts = snapshot.count_system.choices.map((choice) => `<button data-system="${esc(choice.id)}"`
+      + `${choice.id === snapshot.count_system.current ? " class=\"current\"" : ""}>${esc(choice.name)}</button>`);
+    const camera = snapshot.camera;
+    const off = camera.label === "file" ? " disabled" : "";
+    const cameras = camera.choices.map((index) => `<button data-camera="${index}"`
+      + `${index === camera.current ? " class=\"current\"" : ""}${off} title="Camera ${index}">${index}</button>`);
+    const source = camera.current === null ? `<span>${esc(sentence(camera.label))}</span>` : "";
+    return `<div class="row"><span class="lbl">Model</span>${renderModel(snapshot.model)}</div>`
+      + `<div class="row"><span class="lbl">Count</span><span class="picks">${counts.join("")}</span></div>`
+      + `<div class="row"><span class="lbl">Camera</span>${source}<span class="picks">${cameras.join("")}</span>`
+      + `<button data-action="reconnect" title="Reopen this camera (C)">Retry</button>`
+      + `<button data-action="next_camera" title="The next camera that opens (Shift+C)">Next</button></div>`
+      + `<div class="row"><button data-action="quit" title="Quit the reader (Q)">Quit reader</button></div>`;
   }
 
-  // A dropdown of the camera numbers the reader can switch to, with the one it reads selected.
-  // A video file or stream shows as an extra first entry; a video file cannot switch, so its
-  // dropdown is disabled.
-  function renderCamera(camera) {
-    const options = camera.choices.map((index) => {
-      const selected = index === camera.current ? " selected" : "";
-      return `<option value="${index}"${selected}>Camera ${index}</option>`;
-    });
-    if (camera.current === null) {
-      options.unshift(`<option value="" selected disabled>${esc(sentence(camera.label))}</option>`);
+  // The key cheat sheet: every key by group, then the page's own keys.
+  const SHEET_GROUPS = { table: "Table", overlay: "Video overlay", image: "Picture", camera: "Camera", more: "More" };
+  const PAGE_KEYS = [["?", "this list of keys"], ["W  D  N", "in a mistake popup: wrong card, double count, not a card"],
+    ["Esc", "close a popup or panel"]];
+  function renderSheet(keys) {
+    const groups = new Map();
+    for (const entry of keys) {
+      if (!groups.has(entry.group)) groups.set(entry.group, []);
+      groups.get(entry.group).push([entry.key, sentence(entry.label)]);
     }
-    const disabled = camera.label === "file" ? " disabled" : "";
-    return `<label class="key picker"><span>Camera</span>`
-      + `<select id="cameraSelect"${disabled}>${options.join("")}</select></label>`;
+    groups.set("page", PAGE_KEYS.map(([key, label]) => [key, sentence(label)]));
+    const sets = [...groups].map(([group, entries]) => `<div class="keyset"><h3>${esc(SHEET_GROUPS[group] || "On this page")}</h3>`
+      + `<dl>${entries.map(([key, label]) => `<dt><kbd>${esc(key)}</kbd></dt><dd>${esc(label)}</dd>`).join("")}</dl></div>`);
+    return `<div class="keysets">${sets.join("")}</div>`;
   }
 
   // The video's size buttons, the current one filled in, then the size of the frames being sent.
@@ -888,6 +907,19 @@
       + `<button class="turn" data-action="turn_right" title="Turn clockwise (&gt;)" aria-label="Turn clockwise">`
       + `${turnArrow("clockwise")}</button></span>`;
     return `<span>Stream</span><span class="options">${buttons.join("")}</span>${size}${turns}`;
+  }
+
+  // The View row under the Stream bar: the overlay toggles (lit when on), the preprocess mode (a click
+  // moves to the next), the raw camera frame, and Save frame.
+  function renderView(snapshot) {
+    const toggle = (action, label, on, key) => `<button data-action="${action}"${on ? " class=\"current\"" : ""}`
+      + ` aria-pressed="${on}" title="${label} (${key})">${label}</button>`;
+    return `<span>View</span><span class="options">`
+      + toggle("grey_boxes", "Grey boxes", snapshot.view.grey_boxes, "G")
+      + toggle("placement_numbers", "Numbers", snapshot.view.numbers, "N")
+      + `<button data-action="preprocess" title="Preprocess mode: click for the next (P)">Prep: ${esc(snapshot.preprocess)}</button>`
+      + toggle("raw_or_enhanced", "Raw", snapshot.showing_raw, "Shift+V")
+      + `</span><span class="turns"><button data-action="save_frame" title="Save this frame for labelling (S)">Save frame</button></span>`;
   }
 
   const PENCIL = `<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor"`
@@ -949,7 +981,8 @@
   function render() {
     setHtml("status", renderStatus(latest));
     if (!latest) return;
-    setHtml("streamBody", renderStream(latest.stream, Boolean(latest.editing)));
+    setHtml("streamBody", `<div class="barrow">${renderStream(latest.stream, Boolean(latest.editing))}</div>`
+      + `<div class="barrow">${renderView(latest)}</div>`);
     setHtml("editHelp", renderEditHelp(latest));
     document.querySelector(".app").classList.toggle("editing", Boolean(latest.editing));
     document.querySelector(".app").classList.toggle("gaming", gameRunning());
@@ -966,9 +999,10 @@
       : renderDeck(latest.grid, latest.unrevealed, marked));
     document.getElementById("seatsTitle").textContent = `HANDS (${latest.players} player${latest.players > 1 ? "s" : ""})`;
     if (!renaming) setHtml("seatsBody", renderSeats(latest));  // rewriting would drop the name being typed
-    if (merging) return;  // rewriting would drop the numbers being typed
-    setHtml("keysBody", renderModel(latest.model) + renderCountSystem(latest.count_system)
-      + renderCamera(latest.camera) + renderKeys(latest.keys, latest.players, latest.decks));
+    setHtml("tableBody", renderPlayersDecks(latest));
+    if (!merging) setHtml("roundBody", renderRound());  // rewriting would drop the numbers being typed
+    // the open Settings follow the reader, but not while the model list is open
+    if (!settingsPanel.hidden && document.activeElement.id !== "modelSelect") setHtml("settingsPanel", renderSettings(latest));
   }
 
   function showFlash(message) {
@@ -1319,7 +1353,7 @@
   }
 
   function dialogOpen() {
-    return !popup.hidden || !summaryPanel.hidden;
+    return [popup, summaryPanel, settingsPanel, sheetPanel].some((dialog) => !dialog.hidden);
   }
 
   // This round's marks: the placement numbers marked (for the Hands chips) and the names read (for tiles).
@@ -1520,10 +1554,12 @@
 
   // While the popup or the summary is open, keys go to it: W, D, N, and Esc (the name field takes its own).
   document.addEventListener("keydown", (event) => {
-    if (!dialogOpen() || event.target.matches("input")) return;
+    if (!dialogOpen() || event.target.matches("input, select")) return;   // fields and the model list take their own keys
     const kind = POPUP_KEYS[event.key.toLowerCase()];
-    if (event.key === "Escape") {
+    if (event.key === "Escape" || (event.key === "?" && !sheetPanel.hidden)) {
       if (!summaryPanel.hidden) closeSummary();
+      else if (!sheetPanel.hidden) closeSheet();
+      else if (!settingsPanel.hidden) closeSettings();
       else closePopup();
     } else if (kind && !popup.hidden && popupTarget && !popupTarget.missed) {
       choose(kind);
@@ -1532,9 +1568,12 @@
     event.stopImmediatePropagation();
   }, true);
 
-  // A press outside the popup closes it.
+  // A press outside the popup, or outside Settings (other than on the gear), closes it.
   document.addEventListener("pointerdown", (event) => {
     if (!popup.hidden && !popup.contains(event.target)) closePopup();
+    if (!settingsPanel.hidden && !settingsPanel.contains(event.target) && !settingsButton.contains(event.target)) {
+      closeSettings();
+    }
   }, true);
 
   // A click on the video during a game picks the counted card of this round nearest the click, within
@@ -1646,7 +1685,13 @@
     celebrate(latest.hands);
     render();
   };
-  document.getElementById("keysBody").addEventListener("click", (event) => {
+  document.getElementById("tableBody").addEventListener("click", (event) => {
+    const button = event.target.closest("button");
+    if (!button) return;
+    if (button.dataset.decks) postAction({ action: "set_decks", decks: button.dataset.decks });
+    else postAction({ action: button.dataset.action });
+  });
+  document.getElementById("roundBody").addEventListener("click", (event) => {
     const button = event.target.closest("button[data-action]");
     if (!button) return;
     if (button.dataset.action === "merge") startMerge(button);
@@ -1658,9 +1703,9 @@
   // and so does leaving both fields.
   function startMerge(button) {
     const form = document.createElement("div");
-    form.className = "key merge";
-    form.innerHTML = `<kbd>M</kbd><input inputmode="numeric" aria-label="Card to fold in" placeholder="#">`
-      + `<span class="action">into</span><input inputmode="numeric" aria-label="Card it joins" placeholder="#">`;
+    form.className = "mergeform";
+    form.innerHTML = `Merge <input inputmode="numeric" aria-label="Card to fold in" placeholder="#">`
+      + ` into <input inputmode="numeric" aria-label="Card it joins" placeholder="#">`;
     const [from, to] = form.querySelectorAll("input");
     let closed = false;
     const close = (save) => {
@@ -1668,7 +1713,7 @@
       closed = true;
       if (save) postAction({ action: "merge", from: from.value.trim(), to: to.value.trim() });
       merging = false;
-      written.delete("keysBody");  // put the merge button back
+      written.delete("roundBody");  // put the merge button back
       render();
     };
     form.addEventListener("keydown", (event) => {
@@ -1685,58 +1730,78 @@
     from.focus();
   }
 
-  // Choosing a model asks the reader to load it. The dropdown goes back to the model the
-  // reader runs until the reader reports the new one, which takes as long as loading it.
-  // Choosing a counting system asks the reader to recount in it, which it does at once.
-  // Choosing a camera asks the reader to open it; a camera that does not open flashes and
-  // the dropdown goes back to the camera in use.
-  document.getElementById("keysBody").addEventListener("change", (event) => {
-    if (event.target.id === "modelSelect") {
-      const choice = event.target.selectedOptions[0];
-      showFlash({ text: `Loading ${choice.textContent} ...`, seconds: 30 });
-      postAction({ action: "switch_model", path: choice.value });
-    } else if (event.target.id === "countSelect") {
-      postAction({ action: "switch_count", system: event.target.value });
-    } else if (event.target.id === "cameraSelect") {
-      postAction({ action: "switch_camera", index: event.target.value });
-    } else {
-      return;
-    }
-    written.delete("keysBody");
+  // Settings open under the gear button. Choosing a model asks the reader to load it; the dropdown
+  // goes back to the model the reader runs until the reader reports the new one, which takes as long
+  // as loading it. A counting system recounts at once. A camera that does not open flashes, and the
+  // one in use stays lit. Esc, the gear again, or a press outside closes Settings.
+  const settingsPanel = document.getElementById("settingsPanel");
+  const settingsButton = document.getElementById("settingsButton");
+  settingsButton.innerHTML = `<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none"`
+    + ` stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/>`
+    + `<path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1l2.1-2.1M17 7l2.1-2.1"/></svg>`;
+  function openSettings() {
+    written.delete("settingsPanel");
+    settingsPanel.hidden = false;
+    setHtml("settingsPanel", renderSettings(latest));
+    const box = settingsButton.getBoundingClientRect();
+    const width = settingsPanel.getBoundingClientRect().width;
+    settingsPanel.style.top = `${box.bottom + 8}px`;
+    settingsPanel.style.left = `${Math.max(8, Math.min(box.right - width, innerWidth - width - 8))}px`;
+    settingsButton.setAttribute("aria-expanded", "true");
+  }
+  function closeSettings() {
+    settingsPanel.hidden = true;
+    settingsButton.setAttribute("aria-expanded", "false");
+  }
+  settingsButton.addEventListener("click", () => (settingsPanel.hidden && latest ? openSettings() : closeSettings()));
+  settingsPanel.addEventListener("click", (event) => {
+    const button = event.target.closest("button");
+    if (!button || button.disabled) return;
+    if (button.dataset.system) postAction({ action: "switch_count", system: button.dataset.system });
+    else if (button.dataset.camera) postAction({ action: "switch_camera", index: button.dataset.camera });
+    else postAction({ action: button.dataset.action });
+  });
+  settingsPanel.addEventListener("change", (event) => {
+    if (event.target.id !== "modelSelect") return;
+    const choice = event.target.selectedOptions[0];
+    showFlash({ text: `Loading ${choice.textContent} ...`, seconds: 30 });
+    postAction({ action: "switch_model", path: choice.value });
+    event.target.blur();
+    written.delete("settingsPanel");
   });
 
-  // The arrow by KEYS, or K anywhere on the page outside a text field or dropdown, folds the
-  // section to its title. The browser remembers the choice; one that cannot store it still folds.
-  const keysToggle = document.getElementById("keysToggle");
-  function setKeysCollapsed(collapsed) {
-    document.getElementById("keys").classList.toggle("collapsed", collapsed);
-    keysToggle.setAttribute("aria-expanded", String(!collapsed));
-    try { localStorage.setItem("keysCollapsed", collapsed ? "1" : "0"); } catch (error) { /* storage off */ }
+  // The key cheat sheet: the ? button or the ? key opens it; Esc, Close, or a press outside it closes it.
+  const sheetPanel = document.getElementById("sheetPanel");
+  function openSheet() {
+    if (!latest) return;
+    document.getElementById("sheetBody").innerHTML = renderSheet(latest.keys);
+    sheetPanel.hidden = false;
   }
-  function keysCollapsed() {
-    return keysToggle.getAttribute("aria-expanded") === "false";
+  function closeSheet() {
+    sheetPanel.hidden = true;
   }
-  keysToggle.addEventListener("click", () => setKeysCollapsed(!keysCollapsed()));
-  document.addEventListener("keydown", (event) => {
-    if (dialogOpen()) return;
-    if (event.key.toLowerCase() !== "k" || event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
-    if (document.activeElement.matches("input, select, textarea")) return;
-    setKeysCollapsed(!keysCollapsed());
+  document.getElementById("sheetButton").addEventListener("click", openSheet);
+  document.getElementById("sheetClose").addEventListener("click", closeSheet);
+  sheetPanel.addEventListener("click", (event) => {
+    if (event.target === sheetPanel) closeSheet();
   });
-  try { setKeysCollapsed(localStorage.getItem("keysCollapsed") === "1"); } catch (error) { /* storage off */ }
 
   // A key typed on the page goes to the reader: a character, Enter, Escape,
   // or Backspace. Not in a text field or dropdown, not with Cmd, Ctrl, or Alt (the browser's own
-  // shortcuts), and not while held down. K folds the keys list instead (above), q asks first like
-  // the Q button, and Enter or space on a focused button only presses that button.
+  // shortcuts), and not while held down. ? opens the key sheet instead, q asks first like the Quit
+  // button, and Enter or space on a focused button only presses that button.
   const NAMED_KEYS = new Set(["Enter", "Escape", "Backspace"]);
   document.addEventListener("keydown", (event) => {
     const key = event.key;
     if (dialogOpen() || event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
     if (document.activeElement.matches("input, select, textarea")) return;
-    if (key.toLowerCase() === "k" || (key.length !== 1 && !NAMED_KEYS.has(key))) return;
+    if (key.length !== 1 && !NAMED_KEYS.has(key)) return;
     if (document.activeElement.matches("button") && (key === "Enter" || key === " ")) return;
     event.preventDefault();
+    if (key === "?") {
+      openSheet();
+      return;
+    }
     if (key === "q") postAction({ action: "quit" });
     else postAction({ action: "key", key });
   });

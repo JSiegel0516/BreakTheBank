@@ -23,13 +23,16 @@ unseen cards favour, or a bet tip on an empty seat) and a row of odds from the u
 --no-display serves no page and draws nothing, for logging a video file; stop a live source
 with Ctrl+C.
 
-Most keys also have a button on the page (all but S; Shift+1-5 has its buttons on the hands),
-which does exactly what the key does. A key typed on the page, outside a text field or dropdown
-and without Cmd, Ctrl, or Alt, is pressed too (page_key_code). K stays the page's own key for
-folding its keys list, and q asks before quitting. Clicking a seat's name on the page renames
-it (up to 16 characters; empty restores P1 or DEALER). Names are saved in SEATS_FILE and shown
-on the page and the video; the terminal and --log keep the seat ids. The page's model
-dropdown lists every models/<run>/weights/best.pt (provenance.available_models) and
+Every key also has a button on the page, placed by what it changes: the Hands toolbar (players,
+decks, round actions), the Stream bar and its View row (zones, turns, overlay toggles, preprocess,
+raw frame, save frame), and Settings behind the gear (model, counting system, camera, quit);
+Shift+1-5 has its buttons on the hands. A button does exactly what its key does and names the key
+in its hover text. A key typed on the page, outside a text field or dropdown and without Cmd,
+Ctrl, or Alt, is pressed too (page_key_code). ? opens the page's key sheet, and q asks before
+quitting. Clicking a seat's name on the page renames it (up to 16 characters; empty restores P1
+or DEALER). Names are saved in SEATS_FILE and shown
+on the page and the video; the terminal and --log keep the seat ids. The model dropdown in
+the page's Settings lists every models/<run>/weights/best.pt (provenance.available_models) and
 its status line names the model running. Choosing one loads it in place of the
 current model (the video pauses for the load), prints and flashes its name, and
 keeps the tracker's cards; from capture mode it starts detection.
@@ -44,13 +47,13 @@ or 2 decks, a click on a card the reader got wrong logs the mistake (game_action
 End game saves the summary as a PNG (cardReader/gameSummary.py) and a CSV in GAMES_DIR.
 
 The count starts in COUNT_SYSTEM from settings.py (Hi-Lo, Hi-Opt II, or Uston APC).
-The page's counting-system dropdown, beside the model dropdown, switches it and
-recounts the cards already seen this shoe. The page, the terminal, and --log's
+The counting-system buttons in the page's Settings switch it and recount the cards already
+seen this shoe. The page, the terminal, and --log's
 running_count column all follow it; there is no key for it.
 The shoe holds DECKS decks from settings.py (1 to 3): each card may be counted
-once per deck before another read of it is reported as a duplicate. The page's
-decks button, in the table row of the keys, cycles 1, 2, 3 and recounts the
-cards already seen; there is no key for it.
+once per deck before another read of it is reported as a duplicate. The Decks buttons on
+the page's Hands panel set 1, 2, or 3 (set_decks) and recount the cards already seen; there
+is no key for it.
 
 A player holding a pair can split it: the split button on the page's hand, or
 Shift+1-5 for P1-P5. The seat then shows two hands, its name followed
@@ -92,9 +95,9 @@ If a live camera sends no new frame for two seconds (a cable pulled, the phone
 locked), the video says "no signal" over the last frame and the tracker waits: the
 time without a signal is left off its clock. Press c to reopen the same source.
 
-Shift+C (or the page's next camera button) switches to the next camera number that opens,
-from 0 to MAX_CAMERA_INDEX in cardReader/camera.py, wrapping around; the page's camera
-dropdown switches to the number chosen. Each number tried that does not open pauses the
+Shift+C (or Next in the page's Settings) switches to the next camera number that opens,
+from 0 to MAX_CAMERA_INDEX in cardReader/camera.py, wrapping around; the camera buttons in
+Settings switch to the number chosen. Each number tried that does not open pauses the
 video for a moment. A switch starts a new round and keeps the count, as R does, and a new
 frame size reloads the seat zones. The bottom bar names the source: "cam 1", "file", or
 "stream". A video file has no other cameras to switch to.
@@ -128,7 +131,7 @@ import cv2
 import numpy as np
 
 import settings
-from cardReader.blackjack import COUNT_SYSTEMS
+from cardReader.blackjack import COUNT_SYSTEMS, MAX_DECKS
 from cardReader.camera import MAX_CAMERA_INDEX, Camera, parse_source, rotate, snapshot_cameras
 from cardReader.cards import Card
 from cardReader.gameLog import GameLog, parse_card_name, save_csv
@@ -274,7 +277,7 @@ def next_camera(cam: Camera, reader: Reader, hud: Hud) -> bool:
 
 
 def switch_camera(cam: Camera, reader: Reader, hud: Hud, requested: str) -> bool:
-    """Switch to camera number `requested` (the page's camera dropdown, a number from 0 to MAX_CAMERA_INDEX
+    """Switch to camera number `requested` (a camera button in the page's Settings, 0 to MAX_CAMERA_INDEX
     as text). Returns False, with a flash and the current camera kept, for a video file, a number out of
     range, or a camera that does not open. Choosing the current camera does nothing."""
     if cam.is_file:
@@ -295,7 +298,7 @@ def switch_camera(cam: Camera, reader: Reader, hud: Hud, requested: str) -> bool
 
 
 def camera_snapshot(cam: Camera) -> dict:
-    """The page's camera dropdown: the current camera number (None for a video file or stream), the
+    """The camera buttons in the page's Settings: the current camera number (None for a video file or stream), the
     source's bottom-bar label, and every number that can be chosen."""
     current = cam.source if isinstance(cam.source, int) and not cam.is_file else None
     return {"current": current, "label": cam.label, "choices": list(range(MAX_CAMERA_INDEX + 1))}
@@ -345,7 +348,7 @@ class LiveDetector:
         return True
 
     def snapshot(self) -> dict:
-        """The page's model dropdown: the current weights path (None in capture mode) and every
+        """The model dropdown in the page's Settings: the current weights path (None in capture mode) and every
         choice as {"path", "label"}. Paths are relative to the project folder where they can be."""
         return {"current": _project_path(self.weights) if self.weights else None,
                 "choices": [{"path": _project_path(path), "label": label} for label, path in self.choices]}
@@ -413,7 +416,7 @@ def _project_path(path: Path) -> str:
 
 
 def model_name(models: LiveDetector) -> str:
-    """The running model's name for a game summary: its dropdown label, else its path, else capture mode."""
+    """The running model's name for a game summary: its Settings label, else its path, else capture mode."""
     snapshot = models.snapshot()
     labels = {choice["path"]: choice["label"] for choice in snapshot["choices"]}
     current = snapshot["current"]
@@ -560,6 +563,7 @@ def page_keys(actions: list[dict[str, str]], reader: Reader, models: LiveDetecto
     and "to", card numbers), rename_seat (with "seat" and "name"), split_seat and join_seat (with
     "seat"), switch_model (with "path"), switch_count (with "system", a COUNT_SYSTEMS id), switch_camera
     (with "index", a camera number), stream_scale (with "scale", a STREAM_SCALES name), cycle_decks,
+    set_decks (with "decks", 1 to MAX_DECKS),
     and the Game bar's GAME_ACTIONS (game_action) are done straight away and press no key. An unknown
     action name is printed and skipped."""
     keys = []
@@ -593,6 +597,11 @@ def page_keys(actions: list[dict[str, str]], reader: Reader, models: LiveDetecto
             zone_mouse(reader, action)
         elif name == "cycle_decks":
             reader.cycle_decks()
+        elif name == "set_decks":
+            if action.get("decks", "") in [str(n) for n in range(1, MAX_DECKS + 1)]:
+                reader.set_decks(int(action["decks"]))
+            else:
+                reader.hud.flash(f"decks are 1 to {MAX_DECKS}, not {action.get('decks', '')!r}", 2.5)
         elif name in GAME_ACTIONS:
             game_action(game, reader, models, action)
         else:

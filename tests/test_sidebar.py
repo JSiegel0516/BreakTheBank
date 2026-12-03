@@ -112,7 +112,9 @@ def test_snapshot_holds_the_count_grid_hands_and_status(reader):
     assert keys["X"]["buttons"] == [{"action": "rescan", "text": "x"}]
     assert [button["text"] for button in keys["1-5"]["buttons"]] == ["1", "2", "3", "4", "5"]
     assert keys["N"]["buttons"] == [{"action": "placement_numbers", "text": "n"}]
-    assert keys["S"]["buttons"] == [] and "V" not in keys and "L" not in keys   # the pixel sidebar's keys are gone
+    assert keys["S"]["buttons"] == [{"action": "save_frame", "text": "s"}]
+    assert "V" not in keys and "L" not in keys                                       # the pixel sidebar's keys are gone
+    assert snapshot["view"] == {"grey_boxes": True, "numbers": False}
     assert keys["E"]["buttons"] == [{"action": "edit_zones", "text": "e"}]
     assert (keys["1-5"]["group"], keys["G"]["group"], keys["E"]["group"]) == ("table", "overlay", "more")
     assert (snapshot["preprocess"], snapshot["showing_raw"], snapshot["no_signal"]) == ("off", True, False)
@@ -288,7 +290,8 @@ def test_cards_left_lies_across_under_a_landscape_video_and_stands_beside_a_port
     assert 'grid-template-areas: "video deck" "stream stream";' in page   # portrait: the Stream bar under both
     assert "const across = wideScreen.matches && !latest.portrait;" in page
     assert "setHtml(\"deckBody\", across ? renderDeckAcross(latest.grid, latest.unrevealed, marked)" in page
-    assert "grid-template-columns: 1.6em repeat(13, minmax(0, 1fr));" in page            # tiles fill the width
+    assert "grid-template-columns: 2.2em repeat(13, minmax(0, 1fr));" in page            # tiles fill the width
+    assert ".tile .face .pip { font-size: 2em;" in page and ".suitlabel { font-size: 2em;" in page   # big suits
     assert "grid-template-rows: var(--row) var(--row) repeat(4, minmax(var(--card), 1fr)) var(--row);" in page
 
 
@@ -297,7 +300,7 @@ def test_cards_left_fits_its_columns_height_at_any_turn_on_a_wide_screen():
     assert "grid-template-rows: auto auto minmax(var(--deck-min), 1fr);" in page        # landscape: the height left
     assert "#deck { container-type: size; display: flex; flex-direction: column; }" in page   # sized by its height
     assert "(100cqh - var(--deck-chrome)) / 15.2" in page and "(100cqh - var(--deck-chrome)) / 6.4" in page
-    assert "--card-w: calc(var(--card-h) / 1.4);" in page                               # tiles keep a card's shape
+    assert "--card-w: calc(var(--card-h) / 1.17);" in page                              # tiles keep a card-like shape
     assert "#zonePreview { position: absolute; left: 0; top: 0; width: 0; height: 0;" in page  # adds no height
 
 
@@ -334,7 +337,7 @@ def test_the_server_serves_a_saved_game_summary_and_nothing_outside_its_folder(t
 
 def test_the_page_logs_mistakes_from_the_video_hands_and_tiles_and_shows_the_summary():
     page = server_module.PAGE.read_text()
-    assert '<section id="game"><h2>GAME</h2><div id="gameBody"></div></section>' in page
+    assert '<div class="headrow"><h2>GAME</h2><span class="headtools">' in page and '<div id="gameBody"></div>' in page
     assert 'postAction({ action: "start_game", decks: startDecks, label });' in page
     assert "const POPUP_KEYS = { w: \"wrong\", d: \"double\", n: \"phantom\" };" in page
     assert 'const body = { action: "mark", kind, card: target.label };' in page
@@ -455,7 +458,7 @@ def test_every_button_presses_a_key_the_reader_handles():
     assert ACTION_KEYS["players_3"] == ord("3") and ACTION_KEYS["new_shoe"] == ord("R")
     assert set(ACTION_KEYS) == {f"players_{n}" for n in range(1, 6)} | {
         "placement_numbers", "grey_boxes", "new_round", "rescan", "undo", "merge", "new_shoe", "reconnect",
-        "next_camera", "preprocess", "raw_or_enhanced", "turn_left", "turn_right", "quit", "edit_zones"}
+        "next_camera", "preprocess", "raw_or_enhanced", "turn_left", "turn_right", "quit", "edit_zones", "save_frame"}
     assert set(BUTTONS) <= {key for key, _ in KEY_LIST}
 
 
@@ -476,11 +479,23 @@ def test_every_key_has_one_page_group_and_each_group_is_one_run_of_the_list():
     assert rows == ["table", "overlay", "image", "camera", "more"]   # each group's keys are consecutive
 
 
-def test_the_page_has_a_keys_fold_button_and_a_note_under_the_title():
+def test_controls_sit_by_purpose_with_plain_labels_and_keys_in_hover_text_and_a_sheet():
     page = server_module.PAGE.read_text()
-    assert '<button id="keysToggle" class="toggle" aria-expanded="true"' in page
-    assert '<p id="keysNote" class="note">' in page
-    assert 'localStorage.getItem("keysCollapsed")' in page
+    assert 'id="keys"' not in page and "keysCollapsed" not in page                  # the Keys section is gone
+    # the Hands toolbar: players and decks by the heading, the round's actions under it
+    assert '<h2 id="seatsTitle">HANDS</h2><div id="tableBody" class="toolbar"></div>' in page
+    assert '["new_round", "New round", "R"], ["rescan", "Rescan", "X"], ["undo", "Undo", "U"]' in page
+    assert '`<button data-action="${action}" title="${label} (${key})">${label}</button>`' in page
+    assert 'postAction({ action: "set_decks", decks: button.dataset.decks });' in page
+    # the View row under the Stream bar, its toggles lit when on
+    assert 'toggle("grey_boxes", "Grey boxes", snapshot.view.grey_boxes, "G")' in page
+    assert 'toggle("placement_numbers", "Numbers", snapshot.view.numbers, "N")' in page
+    assert 'data-action="save_frame" title="Save this frame for labelling (S)"' in page
+    # Settings behind the gear, and the ? key sheet
+    assert '<div id="settingsPanel" role="dialog" aria-label="Settings" hidden></div>' in page
+    assert 'postAction({ action: "switch_camera", index: button.dataset.camera });' in page
+    assert '<button id="sheetButton" title="Every key (?)" aria-label="Keys">?</button>' in page
+    assert "if (key === \"?\") {" in page and "renderSheet(latest.keys)" in page
 
 
 def test_the_page_colours_every_count_cue_and_stacks_hands_above_cards_left_when_narrow():
@@ -488,8 +503,8 @@ def test_the_page_colours_every_count_cue_and_stacks_hands_above_cards_left_when
     for true, tone in [(1.0, "favours-player"), (-1.0, "favours-dealer"), (0.0, "favours-neither")]:
         cue = count_cue(true)[0].replace(CUE_SEPARATOR, " \\u00b7 ")   # the page writes the dot as an escape
         assert f'"{cue}": "{tone}"' in page
-    assert 'grid-template-areas: "video" "stream" "game" "count" "seats" "deck" "keys" "status";' in page  # narrow
-    assert 'grid-template-areas: "game" "count" "seats" "keys" "status";' in page                          # wide, right
+    assert 'grid-template-areas: "video" "stream" "game" "count" "seats" "deck" "status";' in page  # narrow
+    assert 'grid-template-areas: "game" "count" "seats" "status";' in page                                 # wide, right
     assert "fraction(count.high_left, count.high_total)" in page
     assert "fraction(count.aces_left, count.aces_total)" in page
 
@@ -564,11 +579,10 @@ def test_cards_left_is_one_figure_with_face_down_cards_a_duplicate_and_fewer_dec
     assert reader.count.cards_left == 97                             # the true count's divisor leaves out both
 
 
-def test_the_page_offers_the_decks_button_in_the_table_row_and_dims_tiles_by_copies_seen():
+def test_the_page_offers_the_decks_on_the_hands_toolbar_and_dims_tiles_by_copies_seen():
     page = server_module.PAGE.read_text()
-    assert 'data-action="cycle_decks"' in page
-    assert "renderKeys(latest.keys, latest.players, latest.decks)" in page
-    assert 'if (entry.group === "table" && groupEnds) rows[rows.length - 1].push(renderDecks(decks));' in page
+    assert 'title="${n} deck${n > 1 ? "s" : ""} in the shoe">${n}</button>`' in page
+    assert 'setHtml("tableBody", renderPlayersDecks(latest));' in page
     assert "linear-gradient(to right, var(--seen-tint) var(--seen), #fff var(--seen))" in page
     assert "`${card.seen} of ${card.copies} seen`" in page
     assert "--seen: ${(100 * card.seen / card.copies).toFixed(1)}%" in page
@@ -682,10 +696,10 @@ def test_a_hand_finished_before_the_dealer_has_no_stand_figure_yet(tmp_path):
     assert hands["dealer"]["was"] is None
 
 
-def test_the_page_has_a_counting_system_dropdown_and_scales_the_row_shading():
+def test_the_page_offers_the_counting_systems_in_settings_and_scales_the_row_shading():
     page = server_module.PAGE.read_text()
-    assert '<select id="countSelect">' in page
-    assert 'postAction({ action: "switch_count", system: event.target.value });' in page
+    assert '`<button data-system="${esc(choice.id)}"`' in page
+    assert 'postAction({ action: "switch_count", system: button.dataset.system });' in page
     assert "TRUE COUNT \\u00b7 ${systemName(latest.count_system)}" in page
     assert "background: ${shade(row.value)}" in page and "color: ${valueColour(row.value)}" in page
     assert "row.hi_lo" not in page
@@ -713,17 +727,17 @@ def test_the_page_writes_labels_in_sentence_case_and_keeps_headings_and_tile_lab
                   "<span>Detect ${t.detect_ms.toFixed(1)} ms</span>",
                   "<span>Prep ${esc(snapshot.preprocess)} ${t.preprocess_ms.toFixed(1)} ms</span>",
                   "<span>Showing raw</span>", "${t.fps.toFixed(1)} fps", 'title="Click to rename"',
-                  '<span class="action">Deck${decks > 1 ? "s" : ""}</span>',
-                  "<span>Model</span>", "<span>Count</span>"]:
+                  '<span class="lbl">Model</span>', '<span class="lbl">Count</span>',
+                  '<span class="lbl">Players</span>', '<span class="lbl">Decks</span>']:
         assert label in page
     # labels the snapshot sends in lower case, and that the window shares, get a capital on the page
-    assert '<span class="action">${esc(sentence(entry.label))}</span>' in page
+    assert "groups.get(entry.group).push([entry.key, sentence(entry.label)]);" in page   # the key sheet
     assert '<span class="cue">${esc(sentence(count.cue))}</span>' in page
     assert "flash = sentence(message.text);" in page
     assert "${esc(sentence(hand.total))}" in page                                       # "Soft 18"
     assert "snapshot.edit_help.map((line) => esc(sentence(line)))" in page
     for heading in ["TRUE COUNT \\u00b7 ${systemName(latest.count_system)}", "<h2>CARDS LEFT</h2>",
-                    '<h2 id="seatsTitle">HANDS</h2>', ">KEYS</button></h2>"]:
+                    '<h2 id="seatsTitle">HANDS</h2>', "<b>KEYS</b>"]:
         assert heading in page
     assert 'statTile("BLACKJACK", hand.odds.blackjack)' in page and "<span class=\"group\">STAND</span>" in page
     assert ".tag {" in page and "text-transform: uppercase; vertical-align" not in page   # tags keep their case

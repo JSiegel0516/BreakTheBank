@@ -22,7 +22,7 @@ drawn on it by `cardReader/hud.py`:
 | `no signal: press C to reconnect` | the camera has sent no new frame for two seconds (see [Camera disconnects](#camera-disconnects)) |
 
 Around the video the page shows the Stream bar, Cards Left, True Count, Hands,
-Keys, and the status line.
+and the status line.
 
 The number is the placement order within the round: 1 is the first card
 confirmed (seen for `CONFIRM_SECONDS`, about half a second), 2 the next, and so on. A
@@ -83,27 +83,28 @@ same colours paler (see [Browser dashboard](#browser-dashboard)).
 
 ### Keys
 
-The bottom bar lists the main keys; the page's Keys section lists them all.
+The bottom bar lists the main keys. On the page, the `?` button beside the
+Settings gear, or the `?` key, opens a sheet that lists them all.
 
 | Key | Action | Page button |
 |---|---|---|
-| `1` to `5` | number of players; loads your saved layout for that count, or the template | yes, one per count |
-| `Shift+1` to `Shift+5` | split the pair of P1 to P5 into two hands, or join a split seat back into one (see [Split hands](#seats-hands-and-the-count)). On a US keyboard these send `!` `@` `#` `$` `%` | yes, `Split` or `Join` on the player's line under Hands |
-| `E` | edit zones by dragging on the page's video; press `E` again to save them and lock | yes, and the pencil `Edit zones` button on the Stream bar |
-| `G` | show or hide the thin grey boxes, the detections not matched to a confirmed card | yes |
-| `N` | show or hide the placement numbers on the video tags (hidden at start); the hands keep theirs | yes |
-| `R` | new round: forget the table, numbering restarts at 1, the count is kept | yes |
-| `X` | rescan: forget this round's cards and read the table again; the count keeps only earlier rounds | yes |
-| `U` | undo: take back the card placed last this round; every other card keeps its number (see Fixing one card below) | yes |
-| `M` | merge one card into another, one card placed twice: type `M`, the card to fold in, `Enter`, the card it joins, `Enter` (see Fixing one card below) | yes, with two number fields |
-| `Shift+R` | new shoe: after a reshuffle, the count goes back to 0 | yes |
-| `S` | save the current frame to `data/raw/frames/` for labelling | no |
-| `C` | reconnect the camera: reopen the same source after a cable or power interruption | yes |
-| `Shift+C` | next camera: switch to the next camera number that opens, from 0 to 5 and round again; a new round starts and the count is kept (see [Switching cameras](#switching-cameras)) | yes, and a `Camera` dropdown |
-| `P` | next preprocess mode: off, gamma, clahe, auto (see [Dim or washed-out tables](#dim-or-washed-out-tables)) | yes |
-| `Shift+V` | show the raw camera frame, or the preprocessed frame the detector gets | yes |
-| `<` / `>` | turn the view a quarter turn anticlockwise / clockwise; the message names the `CAMERA_ROTATION` that keeps it (see [Setting up the camera](#setting-up-the-camera)) | yes, one each, plus the circular arrows on the Stream bar |
-| `Q` | quit (or Ctrl+C in the terminal) | yes, after a confirmation |
+| `1` to `5` | number of players; loads your saved layout for that count, or the template | `Players` buttons on the Hands panel |
+| `Shift+1` to `Shift+5` | split the pair of P1 to P5 into two hands, or join a split seat back into one (see [Split hands](#seats-hands-and-the-count)). On a US keyboard these send `!` `@` `#` `$` `%` | `Split` or `Join` on the player's line under Hands |
+| `E` | edit zones by dragging on the page's video; press `E` again to save them and lock | the pencil `Edit zones` button on the Stream bar |
+| `G` | show or hide the thin grey boxes, the detections not matched to a confirmed card | `Grey boxes` in the View row |
+| `N` | show or hide the placement numbers on the video tags (hidden at start); the hands keep theirs | `Numbers` in the View row |
+| `R` | new round: forget the table, numbering restarts at 1, the count is kept | `New round` on the Hands toolbar |
+| `X` | rescan: forget this round's cards and read the table again; the count keeps only earlier rounds | `Rescan` on the Hands toolbar |
+| `U` | undo: take back the card placed last this round; every other card keeps its number (see Fixing one card below) | `Undo` on the Hands toolbar |
+| `M` | merge one card into another, one card placed twice: type `M`, the card to fold in, `Enter`, the card it joins, `Enter` (see Fixing one card below) | `Merge` on the Hands toolbar, with two number fields |
+| `Shift+R` | new shoe: after a reshuffle, the count goes back to 0 | `New shoe` on the Hands toolbar |
+| `S` | save the current frame to `data/raw/frames/` for labelling | `Save frame` in the View row |
+| `C` | reconnect the camera: reopen the same source after a cable or power interruption | `Retry` in Settings |
+| `Shift+C` | next camera: switch to the next camera number that opens, from 0 to 5 and round again; a new round starts and the count is kept (see [Switching cameras](#switching-cameras)) | `Next` in Settings, and the camera buttons there |
+| `P` | next preprocess mode: off, gamma, clahe, auto (see [Dim or washed-out tables](#dim-or-washed-out-tables)) | `Prep:` in the View row |
+| `Shift+V` | show the raw camera frame, or the preprocessed frame the detector gets | `Raw` in the View row |
+| `<` / `>` | turn the view a quarter turn anticlockwise / clockwise; the message names the `CAMERA_ROTATION` that keeps it (see [Setting up the camera](#setting-up-the-camera)) | the circular arrows on the Stream bar |
+| `Q` | quit (or Ctrl+C in the terminal) | `Quit reader` in Settings, after a confirmation |
 
 Type the keys on the page; it must have focus, not a text field or dropdown.
 The page's buttons (see [Browser dashboard](#browser-dashboard)) do exactly
@@ -235,7 +236,7 @@ video and everything else the reader shows.
 It reflows to fit the browser window without scrolling sideways. A window at
 least 1100 pixels wide splits into two columns, and each scrolls on its own.
 The left three fifths hold the video, its Stream bar, and Cards Left. The right
-holds True Count, Hands, Keys, and the status line. Where Cards Left goes
+holds True Count, Hands, and the status line. Where Cards Left goes
 depends on the picture's shape after any turn:
 
 - A landscape picture (0 or 180 degrees) puts Cards Left under the video,
@@ -245,15 +246,16 @@ depends on the picture's shape after any turn:
   a column of ranks, with the Stream bar under both.
 
 Either way Cards Left resizes to fit the window's height. Its tiles look like
-playing cards, with the rank above the suit, and grow and shrink with the window.
-Under a landscape video they stretch to fill the whole panel, so they are wider
-than a real card there. Beside a portrait video they keep a card's shape, 2.5
-wide by 3.5 tall. In a very short window
+playing cards, with a big suit symbol, twice the size of the rank, and they grow
+and shrink with the window. The suit labels beside the rows or above the columns
+are drawn at that size too. Under a landscape video the tiles stretch to fill the
+whole panel, with the rank beside its suit. Beside a portrait video they stay
+card-like, 3 wide by 3.5 tall, with the rank above the suit. In a very short window
 the rows stop at a readable minimum, and the left column scrolls instead.
 
 The page switches within a frame of a turn. A narrower window stacks
 everything in one column: the video, the Stream bar, True Count, Hands, Cards
-Left (as a column of ranks), Keys, and the status line.
+Left (as a column of ranks), and the status line.
 
 **Turning from the page.** The two circular-arrow buttons at the right of the
 Stream bar turn the view a quarter turn anticlockwise or clockwise. They do
@@ -286,7 +288,7 @@ time as `Stream ... ms`.
 `R` starts a new round, `M 4 Enter 2 Enter` merges, and so on. Typing goes to
 the reader only when no text field or dropdown has focus. Keys held with Cmd,
 Ctrl, or Alt stay the browser's own, so Cmd+R still reloads the page. A key
-held down counts once. `K` stays the page's key for folding Keys (see below),
+held down counts once. `?` opens the key sheet instead of going to the reader,
 and `Q` asks first, like its button. `Enter` or space on a focused button
 presses only that button.
 
@@ -294,8 +296,8 @@ The page is set in Inter, a font under the SIL Open Font License. The reader's
 own server serves it (`cardReader/sidebar/Inter-Regular.woff2`, licence in
 `Inter-OFL.txt`), so the page needs no internet connection. Only the regular
 weight is bundled; the browser thickens it for bold text. Until it loads, or if
-it cannot, the system font shows. Section headings (`TRUE COUNT`, `HANDS`,
-`CARDS LEFT`, `KEYS`) and tile labels (`BLACKJACK`, `STAND`, `WIN`) are in
+it cannot, the system font shows. Section headings (`GAME`, `TRUE COUNT`, `HANDS`,
+`CARDS LEFT`) and tile labels (`BLACKJACK`, `STAND`, `WIN`) are in
 capitals. Every other label and message starts with a capital and continues in
 lower case, such as `Running`, `New round`, and `Split`. The video's overlay
 keeps its own lower-case labels. The page is drawn on dark
@@ -309,7 +311,10 @@ grey-green at 0, and brown below, deeper for bigger values:
 | Cards Left | under the video, turned across, or beside a portrait video (see above): one row per rank (a column when across) with its value in the counting system, a mini card per suit, and how many of that rank are left. Unseen cards are white. A card counted this round has a yellow slash and border. A card counted in an earlier round has a red cross on a darkened tile. A duplicate is ringed in magenta. With two or three decks a card with copies left is dimmed from the left by the share seen, and its hover text says so (`KH: 1 of 2 seen, locked`); the column on the right counts copies. Below it: the face-down cards never revealed |
 | Hands | one line per seat: its name (click it to rename the seat, see below), its cards in placement order (a numbered badge, then the rank and suit), its total, and for a player seat a [tip](#tips): the play the unseen cards favour, how strongly, and its lead in hundredths of a bet, or a bet tip on an empty seat. A covered card is greyed out. A player holding a pair has a `Split` button; a split seat has two lines, `<name> 1` and `<name> 2`, each with a `Join` button. Lines glow and gain tags as hands finish (see Outcome cues below). A row of tiles under a hand gives its odds from the unseen cards (see Odds row below) |
 | Edit zones | while `E` is on, a yellow-bordered strip under the video lists the mouse controls for the zones (see [Adjusting the zones](#seats-hands-and-the-count)) |
-| Keys | first a `Model`, a `Count`, and a `Camera` dropdown (see below), then every key, as a button where the page has one (see the Page button column under [Keys](#keys)); the current number of players is filled in. The keys sit in five rows: table (`1-5`, `R`, `X`, `U`, `M`, `Shift+R`, `Shift+1-5`, then the decks button, see [Decks in the shoe](#decks-in-the-shoe)), overlay (`G`, `N`), image (`P`, `Shift+V`, `< >`), camera (`C Shift+C`, `Q`), and more (`E`, `S`). Each key sits above what it does; `1-5` and `< >` have their buttons below. A row wraps onto more lines when the page is narrow. `S` is grey: it has no button, so type it on the page. `Shift+1-5` is grey too, since its buttons are on the Hands lines instead. The arrow after `KEYS` folds the section to its title (see below) |
+| Hands toolbar | the heading reads `HANDS (2 players)`. Beside it, `Players` buttons `1` to `5` and `Decks` buttons `1` to `3` (see [Decks in the shoe](#decks-in-the-shoe)), the current ones lit yellow. The row below holds `New round`, `Rescan`, `Undo`, `Merge`, and `New shoe` |
+| View row | under the Stream bar, toggles lit yellow when on: `Grey boxes` (`G`), `Numbers` (`N`, the placement numbers), `Prep: <mode>` (`P`; a click moves to the next preprocess mode), and `Raw` (`Shift+V`, the raw camera frame). `Save frame` (`S`) sits at its right |
+| Settings | the gear button at the right of the `GAME` heading opens a panel: the `Model` dropdown, `Count` buttons (`Hi-Lo`, `Hi-Opt II`, `Uston APC`), `Camera` buttons `0` to `5` with `Retry` (`C`) and `Next` (`Shift+C`), and `Quit reader`. The current count and camera are lit (see below). `Esc`, the gear again, or a click outside closes it |
+| Key sheet | the `?` button beside the gear, or `?` on the page, lists every key in groups: Table, Video overlay, Picture, Camera, and More. `On this page` adds `?` for this list, `W D N` in a mistake popup, and `Esc` to close a popup or panel. `Esc`, `Close`, or a click outside closes it |
 | Status line | the model running, frames per second, detect and preprocess milliseconds, the preprocess mode, the video's milliseconds while it is shown (`Stream 2.3 ms`), `Showing raw`, `No signal`, and the messages the reader flashes, with a capital first letter (`New round`, `Camera turned ...`) |
 
 The page needs no reload. It changes within a frame of the reader, and a message
@@ -320,14 +325,17 @@ per second stay current. If the reader stops, the status line says
 
 **Buttons.** A button does exactly what its key does, with the same message on
 the page and on the video: new round, new shoe, players, reconnect, and so on.
+Buttons show plain labels; hover over one to see its key, such as
+`New round (R)`. Every key has a button except `Shift+1` to `Shift+5`, whose
+buttons are `Split` and `Join` on the Hands lines.
 The reader acts on it at its next frame. Several presses at once, or a button
 and a key together, are taken one per frame in order, so each sees what the one
 before did (a second turn turns the already-turned view) and each message
-shows. `Q` asks for confirmation first, since
+shows. `Quit reader` asks for confirmation first, since
 quitting cannot be undone from the page.
 
-**Merging from the page.** The `M` button opens two number fields in its
-place: the card to fold in, then the card it joins. `Enter` in the first field
+**Merging from the page.** The `Merge` button opens two number fields in its
+place, `Merge [#] into [#]`: the card to fold in, then the card it joins. `Enter` in the first field
 moves to the second, and `Enter` with both filled merges, as typing `M` does. `Esc`, or clicking away from both fields, closes them unchanged.
 
 **Outcome cues.** The Hands lines show how each hand stands. A player
@@ -377,13 +385,6 @@ then be incomplete. There is no `STAND` row for an empty seat or a one-card
 hand. Ten-value cards are 10,
 J, Q, and K. The odds are on the page only.
 
-**Folding the keys.** Click `KEYS` or its arrow, or press `K` on the page, to
-fold the Keys section to its title and give Hands the room. Do the same to
-open it again. The arrow points down when the section is open and right when
-it is folded. `K` does nothing while a seat name or a dropdown has the
-focus. The browser remembers the choice, so a reload keeps it. `K` is a page
-key only: the reader does not use it.
-
 **Renaming players.** Click a seat's name under Hands (`P1`, `DEALER`) to type
 the player's name, up to 16 characters. Enter saves it; Escape, or clicking away
 without a change, cancels. The new name shows on the page and in the video's
@@ -404,7 +405,7 @@ Clicking it does what `Shift+1` to `Shift+5` do, with the same
 message; a split line's `Join` button undoes it. The dealer and OTHER lines never
 have either button.
 
-**Switching models.** The `Model` dropdown lists every trained run in `models/`
+**Switching models.** The `Model` dropdown in Settings lists every trained run in `models/`
 that has `weights/best.pt`, by folder name, with the live model first as
 `Cards (live: <run>)`. The one running is selected, and the status line names it.
 Choose another to try it without restarting: the status line says
@@ -419,21 +420,24 @@ appears after the next switch. A path outside `models/`, a run without weights,
 or a file that fails to load is refused with a message, and the model running
 stays.
 
-**Switching counting systems.** The `Count` dropdown lists Hi-Lo, Hi-Opt II,
-and Uston APC (see [Counting systems](#seats-hands-and-the-count)). The reader starts on
-`COUNT_SYSTEM` in `settings.py`. Choose another and the reader recounts every
+**Switching counting systems.** The `Count` buttons in Settings are `Hi-Lo`,
+`Hi-Opt II`, and `Uston APC` (see [Counting systems](#seats-hands-and-the-count)),
+with the current one lit. The reader starts on
+`COUNT_SYSTEM` in `settings.py`. Click another and the reader recounts every
 card seen this shoe in it at once. The terminal prints
 `--- counting with Uston APC: running count +3 ---`, and the page and the
 video flash `counting with Uston APC`. The count title, the running and true
 counts, the grid's value column and shading, and the `--log` running count all
 follow. There is no key for it. The next start uses `COUNT_SYSTEM` again.
 
-**Switching cameras.** The `Camera` dropdown lists `Camera 0` to `Camera 5`, with
-the one in use selected; choosing one opens it, as `Shift+C` does for the next
-camera (see [Switching cameras](#switching-cameras)).
+**Switching cameras.** The `Camera` buttons in Settings run `0` to `5`, with
+the one in use lit; clicking one opens it, as `Shift+C` does for the next
+camera (see [Switching cameras](#switching-cameras)). `Retry` reopens the same
+camera, as `C` does, and `Next` does what `Shift+C` does. A video file shows
+`File` before the buttons and greys them out; a stream shows `Stream`.
 
-**Changing the decks.** The decks button ends the table row of the Keys
-section; see [Decks in the shoe](#decks-in-the-shoe).
+**Changing the decks.** The `Decks` buttons beside the Hands heading set 1, 2,
+or 3 decks; see [Decks in the shoe](#decks-in-the-shoe).
 
 **Without a page.** `--no-display` runs the reader headless: no page is served
 and nothing is drawn. Use it to log a video file, as in
@@ -514,8 +518,8 @@ the PNGs or the CSVs. For a recorded video, scoring after the fact with
 ### Decks in the shoe
 
 The reader starts with `DECKS` decks in the shoe, from `settings.py`: 1, 2, or
-3. The browser page's decks button, at the end of the table row of the Keys
-section, shows the current number and cycles 1, 2, 3, 1 on each click. The
+3. The browser page's `Decks` buttons, beside the Hands heading, set it
+directly; the current number is lit yellow. The
 terminal prints `--- 2 decks: running count +1, 103 cards left ---` (with
 `, 2 face down` before the dashes while face-down cards are unrevealed), and both
 the page and the video flash `2 decks`. There is no key for it.
@@ -650,8 +654,8 @@ A recorded video never shows no signal; it simply ends.
 #### Switching cameras
 
 Press `Shift+C` to switch to the next camera number that opens, counting up
-from the one in use to 5 and then from 0. On the page, the next camera button
-does the same, and the `Camera` dropdown switches straight to the number chosen.
+from the one in use to 5 and then from 0. On the page, `Next` in Settings
+does the same, and the `Camera` buttons there switch straight to the number chosen.
 The bottom bar names the camera in use (`cam 1`), and the terminal prints
 `switched to camera 1 at 1920x1080`.
 
@@ -667,7 +671,7 @@ The bottom bar names the camera in use (`cam 1`), and the terminal prints
 - The next start uses `--source` (or `CAMERA_SOURCE`) again. Set it to the
   camera number you settled on.
 - A recorded video (`--source clip.mp4`) has no other cameras: `Shift+C` only
-  flashes, and the dropdown is greyed out.
+  flashes, and the camera buttons in Settings are greyed out.
 
 #### Dim or washed-out tables
 
@@ -739,7 +743,7 @@ each edge. Drag on the page's video to edit them:
 A click grabs the nearest handle within reach, which is a little wider than the
 drawn handle. A drag past the frame edge stops at the edge.
 
-**On the browser page.** Start with `E`, the `E` button under Keys, or the pencil
+**On the browser page.** Start with `E` or the pencil
 `Edit zones` button on the Stream bar. While editing, the button is yellow
 and reads `Save zones`. The video gets a yellow outline and a crosshair
 pointer, and a strip under it lists the mouse controls. A drag works at every
@@ -785,7 +789,7 @@ hand has its own total and [tip](#tips).
 
 **Counting systems.** Every face card adds its value to the running count once
 per shoe. The reader starts on `COUNT_SYSTEM` in `settings.py` (`"hi_lo"`,
-`"hi_opt_ii"`, or `"uston_apc"`), and the page's `Count` dropdown switches it
+`"hi_opt_ii"`, or `"uston_apc"`), and the `Count` buttons in the page's Settings switch it
 live. Each system sums to zero over a deck:
 
 | Cards | Hi-Lo | Hi-Opt II | Uston APC |
@@ -1229,7 +1233,7 @@ however fast the camera.
 
 ## Known limitations
 
-- **At most three decks.** `DECKS` and the page's decks button allow 1 to 3.
+- **At most three decks.** `DECKS` and the page's `Decks` buttons allow 1 to 3.
   With more than one deck the reader tells a second copy from the same card by
   distance and by whether the first is in view. A card moved while it was covered
   or missed is the same card. A card picked up and put down far away after it was
