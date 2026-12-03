@@ -834,6 +834,35 @@ def test_a_merge_typed_on_the_page_reaches_the_reader_as_in_the_window(monkeypat
     assert calls == [("4", "2")]
 
 
+def test_a_drag_on_the_page_moves_a_zone_corner_and_e_saves_it(monkeypatch, capsys, tmp_path):
+    seats_file = tmp_path / "seats.json"
+    monkeypatch.setattr(read.settings, "SEATS_FILE", str(seats_file))
+    corners = []
+    monkeypatch.setattr(read.Reader, "toggle_edit",
+                        lambda self, toggle=read.Reader.toggle_edit: (corners.append(self), toggle(self))[1])
+
+    def drag(event, x, y):
+        return {"action": "zone_mouse", "event": event, "x": str(x), "y": str(y)}
+
+    # the dealer's first corner is at (W * 0.30, H * 0.03) of the 640x360 frame: (192, 10)
+    posts = {2: ["edit_zones"], 4: [drag("down", 193, 11), drag("move", 250, 40), drag("move", 260, 50),
+                                    drag("up", 260, 50)],
+             5: [drag("wiggle", 1, 2), drag("move", "x", 2)], 6: ["edit_zones"], 8: ["quit"]}
+    server, handled, _ = run_with_page(monkeypatch, tmp_path, posts, [255] * 12)
+
+    assert handled == [ord("e"), ord("e"), ord("q")]
+    reader = corners[0]
+    assert reader.layout.seats[0].polygon[0].tolist() == [260, 50]
+    editing = [snapshot["editing"] for snapshot in server.published]
+    assert editing[0] is None and editing[3]["zones"][0]["points"][0] == [192, 10]
+    assert editing[4]["zones"][0]["points"][0] == [260, 50] and editing[-1] is None
+    saved = json.loads(seats_file.read_text())
+    assert saved["layouts"]["3"][0]["polygon"][0] == [round(260 / 640, 5), round(50 / 360, 5)]   # saved as fractions
+    out = capsys.readouterr().out
+    assert "ignored zone drag {'action': 'zone_mouse', 'event': 'wiggle'" in out
+    assert "ignored zone drag {'action': 'zone_mouse', 'event': 'move', 'x': 'x'" in out
+
+
 def test_a_video_file_has_no_other_cameras(tmp_path):
     video = SimpleNamespace(is_file=True, source=str(tmp_path / "round1.mp4"), label="file")
     hud = Hud()

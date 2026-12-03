@@ -93,7 +93,7 @@ The bottom bar lists the main keys; the legend lists them all.
 |---|---|---|
 | `1` to `5` | number of players; loads your saved layout for that count, or the template | yes, one per count |
 | `Shift+1` to `Shift+5` | split the pair of P1 to P5 into two hands, or join a split seat back into one (see [Split hands](#seats-hands-and-the-count)). On a US keyboard these send `!` `@` `#` `$` `%` | yes, `Split` or `Join` on the player's line under Hands |
-| `E` | edit zones with the mouse; press `E` again to save them and lock | no |
+| `E` | edit zones with the mouse, in the window or on the page's video; press `E` again to save them and lock | yes, and the pencil `Edit zones` button on the Stream bar |
 | `V` | switch the sidebar between the Cards Left view and the Game view; the tabs and a message name the new one | no |
 | `L` | show or hide the legend and key list | no |
 | `G` | show or hide the thin grey boxes, the detections not matched to a confirmed card | yes |
@@ -311,7 +311,7 @@ grey-green at 0, and brown below, deeper for bigger values:
 | True count | the title names the counting system (`TRUE COUNT · Hi-Lo`); below it the true count in large type with what it means and whom it favours (`High cards left · favours player`, `Low cards left · favours dealer`, or `Even deck`), then the running count, cards left (`Left 39/52`, or `90/104` with two decks), tens and aces left (`Tens & aces 17/20`, out of 40 with two decks), and aces left (`Aces 3/4`, out of 8 with two decks). Labels are grey; values are bold, and the three fractions stack the count over a thin line over the total. Cards left is the sum of the Cards Left grid's right-hand column, and while face-down cards are still unrevealed a light grey note follows it (`Left 99/104 · 2 face down`). Tens and aces are 10, J, Q, K, and A; both figures match the Cards Left grid |
 | Cards Left | under the video, turned across, or beside a portrait video (see above): one row per rank (a column when across) with its value in the counting system, a mini card per suit, and how many of that rank are left. Unseen cards are white. A card counted this round has a yellow slash and border. A card counted in an earlier round has a red cross on a darkened tile. A duplicate is ringed in magenta. With two or three decks a card with copies left is dimmed from the left by the share seen, and its hover text says so (`KH: 1 of 2 seen, locked`); the column on the right counts copies. Below it: the face-down cards never revealed |
 | Hands | one line per seat: its name (click it to rename the seat, see below), its cards in placement order (a numbered badge, then the rank and suit), its total, and for a player seat a [tip](#tips): the play the unseen cards favour, how strongly, and its lead in hundredths of a bet, or a bet tip on an empty seat. A covered card is greyed out. A player holding a pair has a `Split` button; a split seat has two lines, `<name> 1` and `<name> 2`, each with a `Join` button. Lines glow and gain tags as hands finish (see Outcome cues below). A row of tiles under a hand gives its odds from the unseen cards (see Odds row below) |
-| Edit zones | while `E` is on, the mouse controls for the zones, which the window no longer has room for |
+| Edit zones | while `E` is on, a yellow-bordered strip under the video lists the mouse controls for the zones (see [Adjusting the zones](#seats-hands-and-the-count)) |
 | Keys | first a `Model`, a `Count`, and a `Camera` dropdown (see below), then every key, as a button where the page has one (see the Page button column under [Keys](#keys)); the current number of players is filled in. The keys sit in five rows: table (`1-5`, `R`, `X`, `U`, `M`, `Shift+R`, `Shift+1-5`, then the decks button, see [Decks in the shoe](#decks-in-the-shoe)), overlay (`G`, `N`), image (`P`, `Shift+V`, `< >`), camera (`C Shift+C`, `Q`), and window only (`E`, `V`, `L`, `S`). Each key sits above what it does; `1-5` and `< >` have their buttons below. A row wraps onto more lines when the page is narrow. `E`, `V`, `L`, and `S` are grey: they have no button, so type them on the page or in the window. `Shift+1-5` is grey too, since its buttons are on the Hands lines instead. The arrow after `KEYS` folds the section to its title (see below) |
 | Status line | the model running, frames per second, detect and preprocess milliseconds, the preprocess mode, the video's milliseconds while it is shown (`Stream 2.3 ms`), `Showing raw`, `No signal`, and the messages the window flashes, with a capital first letter (`New round`, `Camera turned ...`) |
 
@@ -327,8 +327,7 @@ The reader acts on it at its next frame. Several presses at once, or a button
 and a key together, are taken one per frame in order, so each sees what the one
 before did (a second turn turns the already-turned view) and each message
 shows. `Q` asks for confirmation first, since
-quitting cannot be undone from the page. Zone editing (`E`) still needs the
-window's mouse.
+quitting cannot be undone from the page.
 
 **Merging from the page.** The `M` button opens two number fields in its
 place: the card to fold in, then the card it joins. `Enter` in the first field
@@ -698,6 +697,18 @@ each edge:
 A click grabs the nearest handle within reach, which is a little wider than the
 drawn handle. A drag past the frame edge stops at the edge; a handle left on the
 right or bottom edge can be grabbed from just outside the video.
+
+**On the browser page.** With `--web`, the same mouse actions work on the
+page's video. Start with `E`, the `E` button under Keys, or the pencil
+`Edit zones` button on the Stream bar. While editing, the button is yellow
+and reads `Save zones`. The video gets a yellow outline and a crosshair
+pointer, and a strip under it lists the mouse controls. A drag works at every
+Stream size and with the view turned. A finger drag works the same on a
+tablet. The page draws the zone being dragged in yellow at once. The video
+catches up a frame or two later, and the yellow preview then disappears.
+What the reader shows, and saves, is the result. A right-click is not
+previewed; the video shows it a frame later. Editing in the OpenCV window
+still works as before.
 
 Press `E` again to save and lock. Layouts are saved to `data/seats.json`, **one
 per player count**, and work at any camera resolution:

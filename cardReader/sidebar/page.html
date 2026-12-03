@@ -82,6 +82,17 @@
     object-fit: contain; border-radius: .6rem; outline: 1px solid var(--line);
   }
   .app.portrait #videoFeed { aspect-ratio: auto 9 / 16; }
+  /* zone editing: drags on the picture go to the reader, and the zone being dragged is previewed on top */
+  .picture { position: relative; }
+  #zonePreview { position: absolute; pointer-events: none; overflow: visible; }
+  .app.editing .picture { cursor: crosshair; touch-action: none; user-select: none; }
+  .app.editing #videoFeed { outline: 3px solid var(--badge); }
+  .edithelp {
+    margin-top: .6rem; padding: .4rem .8rem; line-height: 1.6;
+    border: 2px solid var(--badge); border-radius: .5rem; background: var(--panel);
+  }
+  .edithelp:empty { display: none; }
+  .edithelp b { margin-right: .6rem; color: var(--badge); }
   .streambar {
     grid-area: stream; display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .8rem;
     padding: .35rem .6rem; color: var(--grey); background: var(--panel); border-radius: .6rem;
@@ -94,7 +105,10 @@
   }
   .streambar button:hover { border-color: var(--badge); }
   .streambar button.current { background: var(--badge); border-color: var(--badge); color: #000; font-weight: 700; }
-  .streambar button.turn { min-width: 2.6rem; display: inline-flex; align-items: center; justify-content: center; }
+  .streambar button.turn, .streambar button.editzones {
+    min-width: 2.6rem; display: inline-flex; align-items: center; justify-content: center; gap: .35rem;
+  }
+  .streambar button.editzones { padding: 0 .6rem; }
   .turn svg.anticlockwise { transform: scaleX(-1); }
   .streambar .size { font-variant-numeric: tabular-nums; }
 
@@ -213,8 +227,6 @@
   .unrevealed.some { color: var(--amber); }
 
   #seats { grid-area: seats; }
-  .edit { border: 2px solid var(--badge); border-radius: .5rem; padding: .5rem .8rem; margin-bottom: .8rem; }
-  .edit b { color: var(--badge); }
   .hand {
     display: grid;
     grid-template-columns: 5.5rem minmax(0, 1fr) auto auto;
@@ -398,7 +410,10 @@
 <div id="chips" aria-hidden="true"></div>
 <div class="app">
 <div class="stage">
-  <div id="video"><img id="videoFeed" alt="Live camera view"></div>
+  <div id="video">
+    <div class="picture"><img id="videoFeed" alt="Live camera view" draggable="false"><svg id="zonePreview" aria-hidden="true"></svg></div>
+    <div id="editHelp" class="edithelp"></div>
+  </div>
   <div id="streamBody" class="streambar"></div>
   <section id="deck"><h2>CARDS LEFT</h2><div id="deckBody"></div></section>
 </div>
@@ -566,9 +581,6 @@
 
   function renderSeats(snapshot) {
     let html = "";
-    if (snapshot.edit_help.length) {
-      html += `<div class="edit"><b>EDIT ZONES</b> (in the video window)<br>${snapshot.edit_help.map((line) => esc(sentence(line))).join("<br>")}</div>`;
-    }
     const playerLost = snapshot.hands.some((hand) => hand.kind === "player" && hand.outcome === "lose");
     for (const hand of snapshot.hands) {
       const empty = !hand.cards.length;
@@ -765,18 +777,30 @@
   }
 
   // The video's size buttons, the current one filled in, then the size of the frames being sent.
-  function renderStream(stream) {
+  // editing: zones are being edited, so the pencil button reads "Save zones", filled in.
+  function renderStream(stream, editing) {
     const buttons = stream.choices.map((scale) => {
       const current = scale === stream.scale ? " class=\"current\"" : "";
       return `<button data-scale="${esc(scale)}"${current}>${esc(sentence(scale))}</button>`;
     });
     const size = stream.size ? `<span class="size">${stream.size[0]} \u00d7 ${stream.size[1]}</span>` : "";
-    const turns = `<span class="turns">`
+    const pencil = `<button class="editzones${editing ? " current" : ""}" data-action="edit_zones"`
+      + ` title="${editing ? "Save the zones (E)" : "Edit the player zones (E)"}">${PENCIL}${editing ? "Save zones" : "Edit zones"}</button>`;
+    const turns = `<span class="turns">${pencil}`
       + `<button class="turn" data-action="turn_left" title="Turn anticlockwise (&lt;)" aria-label="Turn anticlockwise">`
       + `${turnArrow("anticlockwise")}</button>`
       + `<button class="turn" data-action="turn_right" title="Turn clockwise (&gt;)" aria-label="Turn clockwise">`
       + `${turnArrow("clockwise")}</button></span>`;
     return `<span>Stream</span><span class="options">${buttons.join("")}</span>${size}${turns}`;
+  }
+
+  const PENCIL = `<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor"`
+    + ` stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20l1-4L16 5l3 3L8 19z"/><path d="M14 7l3 3"/></svg>`;
+
+  // The mouse controls while zones are edited, in the strip under the video; empty (hidden) otherwise.
+  function renderEditHelp(snapshot) {
+    if (!snapshot.edit_help.length) return "";
+    return `<b>EDIT ZONES</b>${snapshot.edit_help.map((line) => esc(sentence(line))).join(" \u00b7 ")}`;
   }
 
   // A circular arrow turning clockwise; the anticlockwise one is drawn mirrored (see .turn svg).
@@ -829,7 +853,9 @@
   function render() {
     setHtml("status", renderStatus(latest));
     if (!latest) return;
-    setHtml("streamBody", renderStream(latest.stream));
+    setHtml("streamBody", renderStream(latest.stream, Boolean(latest.editing)));
+    setHtml("editHelp", renderEditHelp(latest));
+    document.querySelector(".app").classList.toggle("editing", Boolean(latest.editing));
     document.getElementById("countTitle").textContent = `TRUE COUNT \u00b7 ${systemName(latest.count_system)}`;
     setHtml("countBody", renderCount(latest.count, latest.unrevealed));
     // Cards Left lies across under a landscape video on a wide screen, else it stands as a column
@@ -958,6 +984,220 @@
     else postAction({ action: button.dataset.action });   // turn_left or turn_right, as < and >
   });
 
+  // Zone editing on the video. While the reader edits zones (latest.editing), each press, drag, and
+  // release on the picture is sent as a zone_mouse action in frame pixels, which read.py passes to
+  // ZoneEditor.on_mouse, exactly as the window's mouse. The page also previews the zone being dragged at
+  // once, applying ZoneEditor's own rules to a copy of the zones, until the reader's frames catch up.
+  const picture = document.querySelector(".picture");
+  const previewLayer = document.getElementById("zonePreview");
+  let dragging = false;
+  let pendingPoint = null;    // the newest pointer position not yet sent, one per animation frame
+  let moveFrame = null;
+  let preview = null;         // {frame, radius, zones, seat, corner | edge, lx, ly, releasedAt}
+
+  // Where the picture sits in the <img> box (object-fit: contain centres it), in page pixels.
+  function pictureRect() {
+    const box = videoFeed.getBoundingClientRect();
+    const naturalWidth = videoFeed.naturalWidth, naturalHeight = videoFeed.naturalHeight;
+    if (!naturalWidth || !naturalHeight) return null;
+    const scale = Math.min(box.width / naturalWidth, box.height / naturalHeight);
+    const width = naturalWidth * scale, height = naturalHeight * scale;
+    return { left: box.left + (box.width - width) / 2, top: box.top + (box.height - height) / 2, width, height };
+  }
+
+  // The pointer's position in whole frame pixels. Only the width sets the scale: the bottom bar
+  // below the frame adds height, not width.
+  function framePoint(event, rect) {
+    const perPixel = latest.editing.frame[0] / rect.width;
+    return [Math.round((event.clientX - rect.left) * perPixel), Math.round((event.clientY - rect.top) * perPixel)];
+  }
+
+  // Zone actions go one request at a time, in order, so a release never overtakes a move; moves still
+  // waiting merge into the newest. A move the reader refuses (its queue full) is dropped silently.
+  const zoneQueue = [];
+  let zoneSending = false;
+  function sendZone(event, [x, y]) {
+    const last = zoneQueue[zoneQueue.length - 1];
+    if (event === "move" && last && last.event === "move") {
+      last.x = String(x);
+      last.y = String(y);
+    } else {
+      zoneQueue.push({ action: "zone_mouse", event, x: String(x), y: String(y) });
+    }
+    if (!zoneSending) sendNextZone();
+  }
+  function sendNextZone() {
+    const body = zoneQueue.shift();
+    zoneSending = Boolean(body);
+    if (!body) return;
+    fetch("/action", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
+      .then((response) => {
+        if (!response.ok && body.event !== "move") showFlash({ text: "The reader did not take that drag", seconds: 2 });
+      })
+      .catch(() => { connected = false; })
+      .finally(sendNextZone);
+  }
+
+  const clamp = (value, low, high) => Math.min(Math.max(value, low), high);
+
+  // ZoneEditor.midpoints: the middle of each edge, edge i running from corner i to corner i + 1.
+  function midpoints(points) {
+    return points.map(([x, y], i) => {
+      const [nx, ny] = points[(i + 1) % points.length];
+      return [Math.trunc((x + nx) / 2), Math.trunc((y + ny) / 2)];
+    });
+  }
+
+  // ZoneEditor._nearest: [zone, handle] of the handle nearest (x, y) within r, the later zone on a tie.
+  function nearestHandle(handleLists, x, y, r) {
+    let best = null;
+    handleLists.forEach((points, zone) => {
+      let handle = 0, distance = Infinity;
+      points.forEach(([px, py], i) => {
+        const d = Math.hypot(px - x, py - y);
+        if (d < distance) [distance, handle] = [d, i];
+      });
+      if (distance <= r && (best === null || distance <= best[0])) best = [distance, zone, handle];
+    });
+    return best && best.slice(1);
+  }
+
+  function insidePolygon(points, x, y) {
+    let inside = false;
+    points.forEach(([ax, ay], i) => {
+      const [bx, by] = points[(i + 1) % points.length];
+      if ((ay > y) !== (by > y) && x < ax + (y - ay) * (bx - ax) / (by - ay)) inside = !inside;
+    });
+    return inside;
+  }
+
+  // ZoneEditor._hit: a corner, else a '+' (an edge's middle), else the inside of a zone, later zones first.
+  function zoneHit(zones, x, y, r) {
+    const corner = nearestHandle(zones.map((zone) => zone.points), x, y, r);
+    if (corner) return { seat: corner[0], corner: corner[1] };
+    const middle = nearestHandle(zones.map((zone) => midpoints(zone.points)), x, y, r);
+    if (middle) return { seat: middle[0], edge: middle[1] };
+    for (let i = zones.length - 1; i >= 0; i--) {
+      if (insidePolygon(zones[i].points, x, y)) return { seat: i };
+    }
+    return null;
+  }
+
+  // ZoneEditor.on_mouse's press and drag, on the page's copy of the zones.
+  function previewPress(x, y) {
+    const { frame, radius, zones } = latest.editing;
+    const hit = zoneHit(zones, x, y, radius);
+    if (!hit) {
+      preview = null;
+      return;
+    }
+    const copy = zones.map((zone) => ({ seat: zone.seat, points: zone.points.map((point) => point.slice()) }));
+    preview = { frame, radius, zones: copy, ...hit, lx: clamp(x, 0, frame[0] - 1), ly: clamp(y, 0, frame[1] - 1) };
+    drawPreview();
+  }
+  function previewDrag(x, y) {
+    if (!preview || preview.releasedAt) return;
+    const [width, height] = preview.frame;
+    x = clamp(x, 0, width - 1);
+    y = clamp(y, 0, height - 1);
+    const points = preview.zones[preview.seat].points;
+    if (preview.edge !== undefined) {   // the first move on a '+' adds the corner there
+      preview.corner = preview.edge + 1;
+      delete preview.edge;
+      points.splice(preview.corner, 0, [x, y]);
+    }
+    if (preview.corner !== undefined) {
+      points[preview.corner] = [x, y];
+    } else {                            // the whole zone, kept inside the frame
+      const xs = points.map((point) => point[0]), ys = points.map((point) => point[1]);
+      const dx = clamp(x - preview.lx, -Math.min(...xs), width - 1 - Math.max(...xs));
+      const dy = clamp(y - preview.ly, -Math.min(...ys), height - 1 - Math.max(...ys));
+      points.forEach((point) => { point[0] += dx; point[1] += dy; });
+      [x, y] = [preview.lx + dx, preview.ly + dy];
+    }
+    [preview.lx, preview.ly] = [x, y];
+    drawPreview();
+  }
+
+  // The dragged zone in yellow with its corners, over the picture, in frame pixels.
+  function drawPreview() {
+    const rect = pictureRect();
+    if (!preview || !rect) {
+      previewLayer.innerHTML = "";
+      return;
+    }
+    const holder = picture.getBoundingClientRect();
+    Object.assign(previewLayer.style, {
+      left: `${rect.left - holder.left}px`, top: `${rect.top - holder.top}px`,
+      width: `${rect.width}px`, height: `${rect.height}px`,
+    });
+    const width = preview.frame[0];
+    previewLayer.setAttribute("viewBox", `0 0 ${width} ${width * rect.height / rect.width}`);
+    const points = preview.zones[preview.seat].points;
+    previewLayer.innerHTML = `<polygon points="${points.map((point) => point.join(",")).join(" ")}"`
+      + ` fill="rgba(255, 220, 0, .15)" stroke="#ffdc00" stroke-width="3" vector-effect="non-scaling-stroke"/>`
+      + points.map(([x, y]) => `<circle cx="${x}" cy="${y}" r="${preview.radius / 3}" fill="#ffdc00"/>`).join("");
+  }
+
+  // A released preview stays until the reader's zones match it, so the video has caught up, or a second.
+  function settlePreview() {
+    if (!preview || !preview.releasedAt) return;
+    const zone = latest.editing && latest.editing.zones[preview.seat];
+    const caughtUp = zone && JSON.stringify(zone.points) === JSON.stringify(preview.zones[preview.seat].points);
+    if (!latest.editing || caughtUp || performance.now() - preview.releasedAt > 1000) {
+      preview = null;
+      drawPreview();
+    }
+  }
+
+  function flushMove() {
+    if (moveFrame === null) return;
+    cancelAnimationFrame(moveFrame);
+    moveFrame = null;
+    previewDrag(...pendingPoint);
+    sendZone("move", pendingPoint);
+  }
+
+  picture.addEventListener("pointerdown", (event) => {
+    const rect = latest && latest.editing ? pictureRect() : null;
+    if (!rect || (event.button !== 0 && event.button !== 2)) return;
+    event.preventDefault();
+    const point = framePoint(event, rect);
+    if (event.button === 2) {
+      sendZone("right", point);
+      return;
+    }
+    picture.setPointerCapture(event.pointerId);
+    dragging = true;
+    previewPress(...point);
+    sendZone("down", point);
+  });
+  picture.addEventListener("pointermove", (event) => {
+    const rect = dragging && latest.editing ? pictureRect() : null;
+    if (!rect) return;
+    pendingPoint = framePoint(event, rect);
+    if (moveFrame === null) {
+      moveFrame = requestAnimationFrame(() => {
+        moveFrame = null;
+        previewDrag(...pendingPoint);
+        sendZone("move", pendingPoint);
+      });
+    }
+  });
+  function release(event) {
+    if (!dragging) return;
+    dragging = false;
+    flushMove();
+    const rect = latest.editing ? pictureRect() : null;   // editing may have ended mid-drag
+    sendZone("up", rect ? framePoint(event, rect) : [0, 0]);
+    if (preview) preview.releasedAt = performance.now();
+  }
+  picture.addEventListener("pointerup", release);
+  picture.addEventListener("pointercancel", release);
+  picture.addEventListener("contextmenu", (event) => {
+    if (latest && latest.editing) event.preventDefault();   // a right-click edits instead
+  });
+
   // Decorative poker chips in casino colours, some alone and some stacked. The chip is the design of
   // react-pokerchip by yh54321 (MIT licence, PokerChip-LICENSE.txt beside this page), after a CodePen
   // by PMK, drawn with its CSS gradients rather than the React component.
@@ -1024,6 +1264,7 @@
   events.onmessage = (event) => {
     latest = JSON.parse(event.data);
     connected = true;
+    settlePreview();
     if (latest.flash) showFlash(latest.flash);
     celebrate(latest.hands);
     render();

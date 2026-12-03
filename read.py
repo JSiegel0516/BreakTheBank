@@ -41,7 +41,9 @@ keeps the tracker's cards; from capture mode it starts detection.
 The page also shows the video beside its sections, the same picture as the window's,
 sent as MJPEG (a JPEG per frame) and encoded only while a page has it open. Its Full,
 Half, and Quarter buttons shrink what is sent (STREAM_SCALE in settings.py at start);
-detection always sees the full frame. A key typed on the page, outside a text field or
+detection always sees the full frame. While zones are edited (E, or the page's pencil button),
+dragging on the page's video edits them as the mouse does in the window (zone_mouse). A key typed
+on the page, outside a text field or
 dropdown and without Cmd, Ctrl, or Alt, is pressed as in the window (page_key_code). K
 stays the page's own key for folding its keys list, and q asks before quitting.
 
@@ -149,6 +151,9 @@ EDIT_DETECT_EVERY = 3  # while editing zones, detect on one frame in this many a
 EDIT_MOUSE_MS = 40     # while editing zones, time per frame spent handling mouse events
 NO_KEY = 0xFF          # cv2.waitKey's -1 (no key pressed) after & 0xFF
 JPEG_QUALITY = 80      # the page's video, 0 to 100: lower sends less and blurs more
+# the page's zone_mouse events on the video -> the window's mouse events, for ZoneEditor.on_mouse
+ZONE_EVENTS = {"down": cv2.EVENT_LBUTTONDOWN, "move": cv2.EVENT_MOUSEMOVE, "up": cv2.EVENT_LBUTTONUP,
+               "right": cv2.EVENT_RBUTTONDOWN}
 # the page's keys that type no character -> the window's code for them
 PAGE_KEY_CODES = {"Enter": ENTER_KEYS[0], "Escape": ESCAPE_KEY, "Backspace": BACKSPACE_KEYS[0]}
 
@@ -398,6 +403,23 @@ def page_key_code(key: str) -> int | None:
     return None
 
 
+def zone_mouse(reader: Reader, action: dict[str, str]) -> bool:
+    """Pass one mouse event on the page's video to the zone editor, as the window's mouse would.
+
+    action: "event" (a ZONE_EVENTS name) and "x", "y", whole pixels of the turned frame, which may lie
+    past its edge (the editor clamps a drag there). Returns False, after printing it, for a bad one."""
+    event = ZONE_EVENTS.get(action.get("event", ""))
+    try:
+        x, y = int(action.get("x", "")), int(action.get("y", ""))
+    except ValueError:
+        event = None
+    if event is None:
+        print(f"ignored zone drag {action!r}")
+        return False
+    reader.editor.on_mouse(event, x, y)
+    return True
+
+
 def _project_path(path: Path) -> str:
     """path relative to the project folder, with forward slashes, or in full if it lies outside it."""
     path = Path(path).resolve()
@@ -410,11 +432,11 @@ def page_keys(actions: list[dict[str, str]], reader: Reader, models: LiveDetecto
     """The key codes for the page's button actions and typed keys, in order, to be pressed one per frame.
 
     key (with "key", a KeyboardEvent.key) presses that key as the window would (page_key_code); a key
-    the window has no code for is printed and skipped. merge (with "from" and "to", card numbers),
-    rename_seat (with "seat" and "name"), split_seat and join_seat (with "seat"), switch_model (with
-    "path"), switch_count (with "system", a COUNT_SYSTEMS id), switch_camera (with "index", a camera
-    number), stream_scale (with "scale", a STREAM_SCALES name), and cycle_decks are done straight away
-    and press no key. An unknown action name is printed and skipped."""
+    the window has no code for is printed and skipped. zone_mouse (see zone_mouse), merge (with "from"
+    and "to", card numbers), rename_seat (with "seat" and "name"), split_seat and join_seat (with
+    "seat"), switch_model (with "path"), switch_count (with "system", a COUNT_SYSTEMS id), switch_camera
+    (with "index", a camera number), stream_scale (with "scale", a STREAM_SCALES name), and cycle_decks
+    are done straight away and press no key. An unknown action name is printed and skipped."""
     keys = []
     for action in actions:
         name = action["action"]
@@ -442,6 +464,8 @@ def page_keys(actions: list[dict[str, str]], reader: Reader, models: LiveDetecto
             switch_camera(cam, reader, reader.hud, action.get("index", ""))
         elif name == "stream_scale":
             stream.set_scale(action.get("scale", ""))
+        elif name == "zone_mouse":
+            zone_mouse(reader, action)
         elif name == "cycle_decks":
             reader.cycle_decks()
         else:

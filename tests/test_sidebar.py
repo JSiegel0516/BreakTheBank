@@ -105,14 +105,15 @@ def test_snapshot_holds_the_count_grid_hands_and_status(reader):
     assert hands["P2"]["stand"] is None and hands["P3"]["stand"] is None and hands["P1"]["insurance"] is None
     assert hands["dealer"]["outcome"] is None and hands["P1"]["outcome"] is None and hands["P2"]["outcome"] is None
 
-    assert snapshot["players"] == 3 and snapshot["edit_help"] == []
+    assert snapshot["players"] == 3 and snapshot["edit_help"] == [] and snapshot["editing"] is None
     keys = {entry["key"]: entry for entry in snapshot["keys"]}
     assert [(entry["key"], entry["label"]) for entry in snapshot["keys"]] == KEY_LIST
     assert keys["R"]["buttons"] == [{"action": "new_round", "text": "r"}]
     assert keys["X"]["buttons"] == [{"action": "rescan", "text": "x"}]
     assert [button["text"] for button in keys["1-5"]["buttons"]] == ["1", "2", "3", "4", "5"]
     assert keys["N"]["buttons"] == [{"action": "placement_numbers", "text": "n"}]
-    assert keys["E"]["buttons"] == keys["S"]["buttons"] == keys["V"]["buttons"] == keys["L"]["buttons"] == []
+    assert keys["S"]["buttons"] == keys["V"]["buttons"] == keys["L"]["buttons"] == []
+    assert keys["E"]["buttons"] == [{"action": "edit_zones", "text": "e"}]
     assert (keys["1-5"]["group"], keys["G"]["group"], keys["E"]["group"]) == ("table", "overlay", "window")
     assert (snapshot["preprocess"], snapshot["showing_raw"], snapshot["no_signal"]) == ("off", True, False)
     assert snapshot["model"] == MODEL
@@ -129,6 +130,29 @@ def test_snapshot_shows_the_edit_help_while_editing(reader):
     reader.editor.active = True
     assert snapshot_of(reader)["edit_help"] == EDIT_HELP
     assert snapshot_of(reader)["flash"] is None
+
+
+def test_while_editing_the_snapshot_gives_the_page_the_zones_to_drag_in_frame_pixels(reader):
+    reader.editor.active = True
+    editing = snapshot_of(reader)["editing"]
+    layout = reader.layout
+    assert editing["frame"] == [layout.width, layout.height]
+    assert editing["radius"] == reader.editor.handle_radius()
+    assert [zone["seat"] for zone in editing["zones"]] == ["dealer", "P1", "P2", "P3"]   # dealer first, as _hit expects
+    assert editing["zones"][1]["points"] == layout.seats[1].polygon.tolist()
+    json.dumps(editing)                                                                  # plain JSON types
+
+
+def test_the_page_edits_zones_by_dragging_on_the_video_and_previews_the_drag():
+    page = server_module.PAGE.read_text()
+    assert 'data-action="edit_zones"' in page and '"Save zones" : "Edit zones"' in page
+    assert '<div id="editHelp" class="edithelp"></div>' in page
+    assert '<svg id="zonePreview" aria-hidden="true"></svg>' in page
+    for event in ("down", "move", "up", "right"):
+        assert f'sendZone("{event}"' in page
+    assert 'zoneQueue.push({ action: "zone_mouse", event, x: String(x), y: String(y) });' in page
+    assert "picture.setPointerCapture(event.pointerId);" in page
+    assert '<div class="edit">' not in page                       # the help left the Hands section
 
 
 def test_snapshot_hands_carry_the_seat_id_and_its_display_name(reader):
@@ -350,7 +374,7 @@ def test_a_slow_viewer_skips_to_the_newest_frame_and_waits_only_so_long_for_one(
 
 def test_the_page_shows_the_video_beside_the_sections_with_size_buttons_and_forwards_typed_keys():
     page = server_module.PAGE.read_text()
-    assert '<img id="videoFeed" alt="Live camera view">' in page
+    assert '<img id="videoFeed" alt="Live camera view" draggable="false">' in page
     assert "videoFeed.src = `/video?${Date.now()}`;" in page
     assert "grid-template-columns: minmax(0, 3fr) minmax(26rem, 2fr);" in page
     assert 'postAction({ action: "stream_scale", scale: button.dataset.scale });' in page
@@ -393,7 +417,7 @@ def test_every_button_presses_a_key_the_reader_handles():
     assert ACTION_KEYS["players_3"] == ord("3") and ACTION_KEYS["new_shoe"] == ord("R")
     assert set(ACTION_KEYS) == {f"players_{n}" for n in range(1, 6)} | {
         "placement_numbers", "grey_boxes", "new_round", "rescan", "undo", "merge", "new_shoe", "reconnect",
-        "next_camera", "preprocess", "raw_or_enhanced", "turn_left", "turn_right", "quit"}
+        "next_camera", "preprocess", "raw_or_enhanced", "turn_left", "turn_right", "quit", "edit_zones"}
     assert set(BUTTONS) <= {key for key, _ in KEY_LIST}
 
 

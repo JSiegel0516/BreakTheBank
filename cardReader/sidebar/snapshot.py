@@ -53,8 +53,8 @@ from ..table import OTHER, Hand
 from ..tips import Tip, bet_tip, tip
 
 # The page's buttons, by the KEY_LIST key they stand for: (action name, the key it presses).
-# Keys left out (E, V, L, S) have no button: type them in the window or on the page. Shift+1-5 has its
-# buttons on the hands instead.
+# Keys left out (V, L, S) have no button: type them in the window or on the page. Shift+1-5 has its
+# buttons on the hands instead. E's button sits in the Keys list, and the page's pencil button posts it too.
 # The merge button posts its card numbers rather than pressing M (see read.page_keys).
 BUTTONS = {
     f"1-{MAX_PLAYERS}": [(f"players_{n}", str(n)) for n in range(1, MAX_PLAYERS + 1)],
@@ -70,6 +70,7 @@ BUTTONS = {
     "Shift+V": [("raw_or_enhanced", "V")],
     "< >": [("turn_left", "<"), ("turn_right", ">")],
     "Q": [("quit", "q")],
+    "E": [("edit_zones", "e")],
 }
 ACTION_KEYS = {action: ord(key) for buttons in BUTTONS.values() for action, key in buttons}  # name -> key code
 # The page's row for each KEY_LIST key. Rows appear in KEY_LIST order, which keeps each group's keys together.
@@ -109,6 +110,9 @@ def build_snapshot(reader: Reader, *, fps: float, stage_ms: dict[str, float], no
     stream: the video's size buttons, {"scale": a STREAM_SCALES name, "choices": [names],
     "size": [width, height] of the last frame sent, or None} (read.VideoStream.snapshot), passed through as it is.
     portrait: the turned frame is taller than it is wide, so the page stands Cards Left beside the video.
+    editing: None, or while zones are edited (key E) what the page needs to send drags and preview them
+    (_editing): the frame's [width, height], the editor's handle radius, and each zone's corners, all
+    in pixels of the turned frame.
     """
     count = reader.count
     dealt = DealtCards.from_tracker(reader.tracker)
@@ -139,6 +143,7 @@ def build_snapshot(reader: Reader, *, fps: float, stage_ms: dict[str, float], no
         "players": reader.layout.players,
         "portrait": reader.layout.height > reader.layout.width,
         "edit_help": EDIT_HELP if reader.editor.active else [],
+        "editing": _editing(reader),
         "keys": [_key(key, label) for key, label in KEY_LIST],
         "preprocess": reader.preprocess,
         "showing_raw": showing_raw,
@@ -154,6 +159,20 @@ def build_snapshot(reader: Reader, *, fps: float, stage_ms: dict[str, float], no
             "preprocess_ms": round(stage_ms.get("preprocess", 0.0), 1),
             "stream_ms": round(stage_ms.get("stream", 0.0), 1),
         },
+    }
+
+
+def _editing(reader: Reader) -> dict | None:
+    """The zones being edited, for the page's drags and their preview; None when not editing.
+    Zones are listed dealer first, as SeatLayout.seats, which ZoneEditor's tie rules depend on."""
+    editor = reader.editor
+    if not editor.active:
+        return None
+    layout = editor.layout
+    return {
+        "frame": [layout.width, layout.height],
+        "radius": editor.handle_radius(),
+        "zones": [{"seat": seat.name, "points": seat.polygon.tolist()} for seat in layout.seats],
     }
 
 
