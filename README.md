@@ -28,12 +28,14 @@ the labelled photos from the team's shared folder (see [data/README.md](data/REA
 1. Set up the environment (see [Setup](#setup)).
 2. Point a camera straight down at the table (see [Setting up the camera](docs/reading.md#setting-up-the-camera)).
 3. Activate the environment (`source .venv/bin/activate`), then run `python read.py`.
-   Place cards one at a time. Each gets a number in the order placed.
+   It opens the reader's page in your browser (`http://127.0.0.1:8765/`): the video beside
+   the count, the Cards Left grid, every hand with a tip, the keys, and the status. Type the
+   keys below on the page. Place cards one at a time. Each gets a number in the order placed.
 4. Press `1` to `5` for the number of players. Rounds end on their own when the table is cleared.
    The tags on the video show each card's name; press `N` to add its placement number.
    When a player splits a pair, press `Shift+1` to `Shift+5` for that seat to track two hands.
    If a card is misread, press `X` before the round ends to read the round again; earlier
-   rounds stay counted. Press `Shift+R` after a reshuffle to reset the count, `Q` to quit. If the window says
+   rounds stay counted. Press `Shift+R` after a reshuffle to reset the count, `Q` to quit. If the video says
    `no signal`, reconnect the camera's cable or wake the phone and press `C` to reopen it.
    Press `Shift+C` to switch to the next camera; a new round starts and the count is kept.
    In a dim room or under uneven light, press `P` to cycle the preprocess modes (off, gamma,
@@ -42,21 +44,19 @@ the labelled photos from the team's shared folder (see [data/README.md](data/REA
    card's index pure white cannot be fixed in software. If the camera is mounted sideways or
    upside down, press `<` or `>` to turn the view a quarter turn, and set `CAMERA_ROTATION`
    in `settings.py` to the value the message names so it starts that way.
-5. The tabs at the top of the sidebar name its two views, CARDS LEFT and GAME, with the
-   current one highlighted. It starts in the Cards Left view: a rank by suit grid that
-   crosses off each card dealt this shoe. Press `V` for the Game view, each seat's hand,
-   and `L` to hide the legend and key list. All keys are in [docs/reading.md](docs/reading.md#keys).
-6. On a laptop screen, run `python read.py --web` instead and open the address it prints
-   (`http://127.0.0.1:8765/`) in a browser. The window then shows only the video, and the
-   page shows the count, the Cards Left grid, every hand with a tip, the keys, and the
-   status, sized to fit the browser window. A tip names the play the unseen cards favour
-   (`STAND.` when it is well ahead, `Close: hit` when it is nearly level) with its lead in
-   hundredths of a bet; an empty seat gets `Bet more`, `Bet less`, or `Bet flat` from the
-   true count. See [Tips](docs/reading.md#tips). Its buttons do what the keys do;
-   `python read.py --no-display --web` runs with the page alone. Click a seat's name
-   under Hands to give it the player's name; names are kept between runs. The `model`
-   dropdown switches to any trained run in `models/` without restarting.
-   See [Browser dashboard](docs/reading.md#browser-dashboard), which also covers opening it on a phone.
+5. Cards Left is a rank by suit grid that crosses off each card dealt this shoe. It lies
+   under a landscape video and beside a portrait one. The page's `Stream` buttons send the
+   video at full, half, or quarter size, and the circular arrows turn it. Press `E`, or the
+   pencil button, to drag the player zones on the video. All keys are in
+   [docs/reading.md](docs/reading.md#keys).
+6. A tip names the play the unseen cards favour (`STAND.` when it is well ahead, `Close: hit`
+   when it is nearly level) with its lead in hundredths of a bet; an empty seat gets
+   `Bet more`, `Bet less`, or `Bet flat` from the true count. See [Tips](docs/reading.md#tips).
+   The page's buttons do what the keys do. Click a seat's name under Hands to give it the
+   player's name; names are kept between runs. The `model` dropdown switches to any trained
+   run in `models/` without restarting. `python read.py --source round1.mp4 --log round1.csv
+   --no-display` runs headless, with no page. See
+   [Browser dashboard](docs/reading.md#browser-dashboard), which also covers opening it on a phone.
 7. A covered card turns grey and stays in its hand. After 5 seconds out of sight
    (`HIDDEN_SECONDS` in `settings.py`) it counts as picked up: it leaves its hand but stays
    in the count. Every time in `settings.py` is in seconds of real time, at any frame
@@ -88,8 +88,8 @@ The detector is the only learned part. Everything else is plain rules and is
 covered by `pytest`, including the pipeline that builds the training set.
 
 A dealer's hole card turned face up keeps its number and is renamed from `BACK`
-to its face. Cards left is the unseen copies, the same figure on the page, in
-the window, and in the Cards Left grid, with face-down cards never turned up
+to its face. Cards left is the unseen copies, the same figure on the page's
+count and in its Cards Left grid, with face-down cards never turned up
 named beside it (`Left 99/104 · 2 face down`). The true count leaves those
 face-down cards out and divides by at least a quarter deck, so it stays
 sensible near the end of the deck. Details are in
@@ -118,10 +118,10 @@ BreakTheBank/                 (the folder git clone creates)
 │   ├── blackjack.py          hand totals and the counting systems
 │   ├── strategy.py           basic strategy: hit, stand, double, or split for a hand
 │   ├── tips.py               the page's tips: each play's value against the unseen cards, and bet tips
-│   ├── sidebar/              the browser dashboard of read.py --web: snapshot, server, page.html
+│   ├── sidebar/              read.py's browser page: snapshot, server, page.html
 │   ├── tracker.py            detections -> cards in placement order (thresholds: TrackerConfig)
 │   ├── table.py              cards -> the hand at every seat
-│   ├── reader.py             per frame and per key: what read.py does between camera and window
+│   ├── reader.py             per frame and per key: what read.py does between camera and page
 │   ├── deck.py               the 53 class labels (52 faces + BACK)
 │   ├── dataset.py            combines data/raw into data/dataset          (used by train.py)
 │   ├── synthetic.py          renders card art onto tables as extra data    (used by train.py)

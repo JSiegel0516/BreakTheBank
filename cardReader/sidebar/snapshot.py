@@ -2,7 +2,7 @@
 and the buttons the page offers in place of keys.
 
 build_snapshot depends only on its arguments, so it can be tested without a camera,
-a window, or a server. Every value is a JSON type. "timing" changes on almost every
+a page, or a server. Every value is a JSON type. "timing" changes on almost every
 frame, so the server leaves it out when deciding whether anything changed.
 Each hand carries the figures for its odds tiles (see _hand): the next card's odds and the
 stand odds for a player hand, and the dealer's final totals and an insurance call for the dealer.
@@ -20,10 +20,13 @@ Choosing a camera posts "switch_camera" with its number as "index", for read.swi
 The decks button posts "cycle_decks", for Reader.cycle_decks; there is no key for it.
 The merge button opens two number fields on the page and posts "merge" with "from"
 (the card to fold in) and "to" (the card it joins), which read.py passes to
-Reader.merge_cards instead of pressing M, the window's way to type the numbers.
+Reader.merge_cards instead of pressing M, which starts typing the numbers.
+A key typed on the page posts "key" with the key's name (its KeyboardEvent.key), which
+read.page_key_code turns into a key code. The video's size buttons post
+"stream_scale" with a STREAM_SCALES name, for read.VideoStream.
 
 Each entry of the keys list names its group (KEY_GROUPS): table, overlay, image,
-camera, or window. The page shows each group's keys side by side on one row.
+camera, or more (E, S). The page shows each group's keys side by side on one row.
 """
 from __future__ import annotations
 
@@ -50,7 +53,8 @@ from ..table import OTHER, Hand
 from ..tips import Tip, bet_tip, tip
 
 # The page's buttons, by the KEY_LIST key they stand for: (action name, the key it presses).
-# Keys left out (E, V, L, S) work in the window only; Shift+1-5 has its buttons on the hands instead.
+# S has no button: type it on the page. Shift+1-5 has its
+# buttons on the hands instead. E's button sits in the Keys list, and the page's pencil button posts it too.
 # The merge button posts its card numbers rather than pressing M (see read.page_keys).
 BUTTONS = {
     f"1-{MAX_PLAYERS}": [(f"players_{n}", str(n)) for n in range(1, MAX_PLAYERS + 1)],
@@ -66,6 +70,7 @@ BUTTONS = {
     "Shift+V": [("raw_or_enhanced", "V")],
     "< >": [("turn_left", "<"), ("turn_right", ">")],
     "Q": [("quit", "q")],
+    "E": [("edit_zones", "e")],
 }
 ACTION_KEYS = {action: ord(key) for buttons in BUTTONS.values() for action, key in buttons}  # name -> key code
 # The page's row for each KEY_LIST key. Rows appear in KEY_LIST order, which keeps each group's keys together.
@@ -75,13 +80,13 @@ KEY_GROUPS = {
     "G": "overlay", "N": "overlay",
     "P": "image", "Shift+V": "image", "< >": "image",
     "C Shift+C": "camera", "Q": "camera",
-    "E": "window", "V": "window", "L": "window", "S": "window",
+    "E": "more", "S": "more",
 }
 
 
 def build_snapshot(reader: Reader, *, fps: float, stage_ms: dict[str, float], no_signal: bool,
                    capture_mode: bool, showing_raw: bool, flash: tuple[str, float] | None, model: dict,
-                   camera: dict) -> dict:
+                   camera: dict, stream: dict) -> dict:
     """The dashboard's view of reader (its tracker, layout, count, and modes) this frame.
 
     count: the true count as "headline" with its "cue" (hud.count_cue), the running count,
@@ -95,13 +100,19 @@ def build_snapshot(reader: Reader, *, fps: float, stage_ms: dict[str, float], no
     count_system: the counting-system dropdown, {"current": the COUNT_SYSTEMS id reader counts
     in, "choices": [{"id", "name"}]}. Each grid row's "value" is its rank's value in that system.
 
-    stage_ms: smoothed milliseconds per stage; "detect" and "preprocess" are shown.
-    showing_raw: the window shows the raw camera frame rather than the preprocessed one.
+    stage_ms: smoothed milliseconds per stage; "detect", "preprocess", and "stream" are shown.
+    showing_raw: the video shows the raw camera frame rather than the preprocessed one.
     flash: Hud.pop_flash(), a message (text, seconds) flashed since the last snapshot, or None.
     model: the model dropdown, {"current": weights path or None, "choices": [{"path", "label"}]}
     (read.LiveDetector.snapshot), passed through as it is.
     camera: the camera dropdown, {"current": camera number or None, "label", "choices": [numbers]}
     (read.camera_snapshot), passed through as it is.
+    stream: the video's size buttons, {"scale": a STREAM_SCALES name, "choices": [names],
+    "size": [width, height] of the last frame sent, or None} (read.VideoStream.snapshot), passed through as it is.
+    portrait: the turned frame is taller than it is wide, so the page stands Cards Left beside the video.
+    editing: None, or while zones are edited (key E) what the page needs to send drags and preview them
+    (_editing): the frame's [width, height], the editor's handle radius, and each zone's corners, all
+    in pixels of the turned frame.
     """
     count = reader.count
     dealt = DealtCards.from_tracker(reader.tracker)
@@ -130,25 +141,43 @@ def build_snapshot(reader: Reader, *, fps: float, stage_ms: dict[str, float], no
         "unrevealed": dealt.unrevealed,
         "hands": [_hand(hand, dealer_labels, reader.seat_names, unseen, bet) for hand in hands],
         "players": reader.layout.players,
+        "portrait": reader.layout.height > reader.layout.width,
         "edit_help": EDIT_HELP if reader.editor.active else [],
+        "editing": _editing(reader),
         "keys": [_key(key, label) for key, label in KEY_LIST],
         "preprocess": reader.preprocess,
         "showing_raw": showing_raw,
         "capture_mode": capture_mode,
         "model": model,
         "camera": camera,
+        "stream": stream,
         "no_signal": no_signal,
         "flash": {"text": flash[0], "seconds": flash[1]} if flash else None,
         "timing": {
             "fps": round(fps, 1),
             "detect_ms": round(stage_ms.get("detect", 0.0), 1),
             "preprocess_ms": round(stage_ms.get("preprocess", 0.0), 1),
+            "stream_ms": round(stage_ms.get("stream", 0.0), 1),
         },
     }
 
 
+def _editing(reader: Reader) -> dict | None:
+    """The zones being edited, for the page's drags and their preview; None when not editing.
+    Zones are listed dealer first, as SeatLayout.seats, which ZoneEditor's tie rules depend on."""
+    editor = reader.editor
+    if not editor.active:
+        return None
+    layout = editor.layout
+    return {
+        "frame": [layout.width, layout.height],
+        "radius": editor.handle_radius(),
+        "zones": [{"seat": seat.name, "points": seat.polygon.tolist()} for seat in layout.seats],
+    }
+
+
 def _key(key: str, label: str) -> dict:
-    """One entry of the keys list: its page buttons (none for a window-only key) and the row it sits on."""
+    """One entry of the keys list: its page buttons (none for a key without one) and the row it sits on."""
     buttons = [{"action": action, "text": text} for action, text in BUTTONS.get(key, [])]
     return {"key": key, "label": label, "buttons": buttons, "group": KEY_GROUPS[key]}
 

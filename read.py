@@ -1,14 +1,12 @@
 """The card reader. Point it at the table and it lists cards in the order they are placed.
 
-    python read.py                                   # camera and model from settings.py
+    python read.py                                   # camera and model from settings.py; opens the page
     python read.py --source 1                        # another camera or a capture card
-    python read.py --source round1.mp4 --log round1.csv --no-display
+    python read.py --web-host 0.0.0.0                # a phone on the same network can open the page too
+    python read.py --source round1.mp4 --log round1.csv --no-display   # headless: no page
     python read.py --list-cameras                    # which number is which camera?
     python read.py --preprocess auto                 # contrast help for a dim or washed-out table
     python read.py --conf 0.7                        # only boxes scoring 0.7 or more start a track
-    python read.py --web                             # the sidebar moves to a browser page; open the printed URL
-    python read.py --web --web-host 0.0.0.0          # ... which a phone on the same network can open too
-    python read.py --no-display --web                # no window: the page shows everything and has the buttons
 
 Per frame:  camera -> rotate -> preprocess -> detector -> tracker -> table (seats, hands, card count) -> overlay
 
@@ -17,38 +15,41 @@ round over) is printed as it happens, and appended to --log as CSV if given. Wit
 in capture mode: it shows the live feed and lets you press 's' to save frames
 for labelling.
 
-Tabs at the top of the sidebar name the two views, CARDS LEFT and GAME, and
-highlight the current one. It starts in the Cards Left view, a rank by suit grid
-of the deck: a card counted this round is slashed (pending), one counted in an
-earlier round is crossed off (locked), and a duplicate is ringed. Press v for
-the Game view, each seat's hand.
+The reader's screen is a browser page served on WEB_PORT in settings.py (cardReader/sidebar/),
+opened in the default browser at start. It shows the video with its overlay (cardReader/hud.py)
+beside the count, the Cards Left grid, every seat's hand with a tip (tips.py: the play the
+unseen cards favour, or a bet tip on an empty seat) and a row of odds from the unseen cards
+(blackjack.player_odds, dealer_odds), the keys, and the status. It updates as the reader runs.
+--no-display serves no page and draws nothing, for logging a video file; stop a live source
+with Ctrl+C.
 
-With --web the window shows the video and the bottom bar only, and a page served
-on WEB_PORT in settings.py (cardReader/sidebar/) shows the count, the Cards Left
-grid, every seat's hand with a tip (tips.py: the play the unseen cards favour,
-or a bet tip on an empty seat) and a row of odds from the
-unseen cards (blackjack.player_odds, dealer_odds), the keys, and the status. It
-updates as the reader runs. Most keys also have a button on the page (all but E, V,
-L, and S; Shift+1-5 has its buttons on the hands), which does exactly what the key
-does. Clicking a seat's name on the page renames it (up to 16 characters; empty
-restores P1 or DEALER). Names are saved in SEATS_FILE and shown on the page and in
-the window's Game view; the terminal and --log keep the seat ids. The page's model
+Most keys also have a button on the page (all but S; Shift+1-5 has its buttons on the hands),
+which does exactly what the key does. A key typed on the page, outside a text field or dropdown
+and without Cmd, Ctrl, or Alt, is pressed too (page_key_code). K stays the page's own key for
+folding its keys list, and q asks before quitting. Clicking a seat's name on the page renames
+it (up to 16 characters; empty restores P1 or DEALER). Names are saved in SEATS_FILE and shown
+on the page and the video; the terminal and --log keep the seat ids. The page's model
 dropdown lists every models/<run>/weights/best.pt (provenance.available_models) and
 its status line names the model running. Choosing one loads it in place of the
 current model (the video pauses for the load), prints and flashes its name, and
 keeps the tracker's cards; from capture mode it starts detection.
 
+The video is sent as MJPEG (a JPEG per frame) and encoded only while a page has it open. Its
+Full, Half, and Quarter buttons shrink what is sent (STREAM_SCALE in settings.py at start);
+detection always sees the full frame. While zones are edited (E, or the page's pencil button),
+dragging on the page's video edits them (zone_mouse, passed to the seats' ZoneEditor).
+
 The count starts in COUNT_SYSTEM from settings.py (Hi-Lo, Hi-Opt II, or Uston APC).
 The page's counting-system dropdown, beside the model dropdown, switches it and
-recounts the cards already seen this shoe. The page, the window, the terminal,
-and --log's running_count column all follow it; there is no key for it.
+recounts the cards already seen this shoe. The page, the terminal, and --log's
+running_count column all follow it; there is no key for it.
 The shoe holds DECKS decks from settings.py (1 to 3): each card may be counted
 once per deck before another read of it is reported as a duplicate. The page's
 decks button, in the table row of the keys, cycles 1, 2, 3 and recounts the
 cards already seen; there is no key for it.
 
 A player holding a pair can split it: the split button on the page's hand, or
-Shift+1-5 in the window for P1-P5. The seat then shows two hands, its name followed
+Shift+1-5 for P1-P5. The seat then shows two hands, its name followed
 by 1 and 2, each with its own total and tip; a later card joins the hand whose
 first card lies nearest. The join button, or the same key again, makes one hand.
 r, x, Shift+R, a player count change, and the end of a round clear every split.
@@ -56,14 +57,11 @@ The terminal and --log keep the seat id.
 
 Card tags on the video show only the card's name. Press n to add each card's
 placement number in a yellow badge, and n again to hide it; the hands on the page
-and in the Game view always show the numbers. Keys and buttons waiting together
-are pressed one per frame, in order, so each gets the frame a turn before it left and
-each message reaches the page. With --no-display --web there is no window and the
-page is the only way to drive the reader; its Q button quits.
+always show the numbers. Keys and buttons waiting together are pressed one per frame,
+in order, so each gets the frame a turn before it left and each message reaches the page.
 
 Keys: 1-5 number of players | Shift+1-5 split or join the pair of P1-P5 (! @ # $ % on a US layout)
-      e edit zones with the mouse (e again saves them)
-      v Cards Left or Game view | l legend and key list | g show or hide the grey boxes
+      e edit zones by dragging on the video (e again saves them) | g show or hide the grey boxes
       n show or hide the placement numbers on the video tags
       r new round | x rescan this round (fix a misread) | Shift+R new shoe (count back to 0)
       u undo the card placed last | m merge one card into another: m 4 Enter 2 Enter folds #4 into #2
@@ -73,7 +71,7 @@ Keys: 1-5 number of players | Shift+1-5 split or join the pair of P1-P5 (! @ # $
       < > turn the view a quarter turn anticlockwise or clockwise | q quit
 
 The detector always gets the preprocessed frame (cardReader/preprocess.py); the
-window shows it too unless Shift+V switches to the raw frame. s always saves the
+video shows it too unless Shift+V switches to the raw frame. s always saves the
 raw frame.
 
 Each camera frame is first turned by CAMERA_ROTATION in settings.py (0, 90, 180, or
@@ -87,7 +85,7 @@ frames are timed by their position in the file, so a replay times every card as 
 live run did.
 
 If a live camera sends no new frame for two seconds (a cable pulled, the phone
-locked), the window says "no signal" over the last frame and the tracker waits: the
+locked), the video says "no signal" over the last frame and the tracker waits: the
 time without a signal is left off its clock. Press c to reopen the same source.
 
 Shift+C (or the page's next camera button) switches to the next camera number that opens,
@@ -99,15 +97,15 @@ frame size reloads the seat zones. The bottom bar names the source: "cam 1", "fi
 
 The bottom bar shows the fps, the smoothed detect milliseconds, and the preprocess
 mode with its milliseconds. On quit the average milliseconds per stage are printed: read (the newest
-camera frame), preprocess, detect, and draw (the overlay and the window).
+camera frame), preprocess, detect, draw (the overlay), and stream (shrinking and encoding the
+page's video).
 
 While editing zones (key E) the detector runs on one frame in EDIT_DETECT_EVERY and the
-cards found are reused in between, and each frame spends EDIT_MOUSE_MS handling the mouse
-(counted in draw), so a drag starts where it was clicked even when detection is slow.
+cards found are reused in between, so a drag follows the pointer even when detection is slow.
 The frame after < or > is always detected, since reused cards would be in the old turn's
 coordinates.
 
-This file only owns the command line, the camera, and the window. What happens
+This file only owns the command line, the camera, and the page's server. What happens
 per frame and per key is cardReader/reader.py; the overlay is cardReader/hud.py.
 """
 from __future__ import annotations
@@ -115,6 +113,7 @@ from __future__ import annotations
 import argparse
 import csv
 import time
+import webbrowser
 from collections import deque
 from contextlib import ExitStack
 from dataclasses import replace
@@ -126,33 +125,23 @@ import numpy as np
 import settings
 from cardReader.blackjack import COUNT_SYSTEMS
 from cardReader.camera import MAX_CAMERA_INDEX, Camera, parse_source, rotate, snapshot_cameras
-from cardReader.hud import DealtCards, Hud
+from cardReader.hud import Hud
 from cardReader.preprocess import MODES, PreprocessConfig, enhance
 from cardReader.provenance import available_models, live_model
-from cardReader.reader import LOG_HEADER, Reader
+from cardReader.reader import BACKSPACE_KEYS, ENTER_KEYS, ESCAPE_KEY, LOG_HEADER, Reader
 from cardReader.seats import MAX_PLAYERS, SeatLayout
-from cardReader.sidebar.server import SidebarServer
+from cardReader.sidebar.server import STREAM_SCALES, SidebarServer
 from cardReader.sidebar.snapshot import ACTION_KEYS, build_snapshot
 from cardReader.tracker import CardTracker, TrackerConfig
 
-WINDOW = "card reader"
-STAGES = ("read", "preprocess", "detect", "draw")  # the timed parts of one pass of the loop
+STAGES = ("read", "preprocess", "detect", "draw", "stream")  # the timed parts of one pass of the loop
 EDIT_DETECT_EVERY = 3  # while editing zones, detect on one frame in this many and reuse its detections between
-EDIT_MOUSE_MS = 40     # while editing zones, time per frame spent handling mouse events
-NO_KEY = 0xFF          # cv2.waitKey's -1 (no key pressed) after & 0xFF
-
-
-def wait_key_draining_mouse(budget_ms: float) -> int:
-    """Call cv2.waitKey(1) until budget_ms have passed or a key is pressed; returns that key, else -1.
-
-    The macOS Cocoa backend handles one queued mouse event per waitKey call (each takes about
-    12 ms) and reports the pointer where it is when the event is handled. With one call per slow
-    frame, a click is handled after the pointer has left the handle, so the drag misses."""
-    deadline = time.perf_counter() + budget_ms / 1000
-    while True:
-        key = cv2.waitKey(1)
-        if key != -1 or time.perf_counter() >= deadline:
-            return key
+JPEG_QUALITY = 80      # the page's video, 0 to 100: lower sends less and blurs more
+# the page's zone_mouse events on the video -> OpenCV's mouse events, which ZoneEditor.on_mouse takes
+ZONE_EVENTS = {"down": cv2.EVENT_LBUTTONDOWN, "move": cv2.EVENT_MOUSEMOVE, "up": cv2.EVENT_LBUTTONUP,
+               "right": cv2.EVENT_RBUTTONDOWN}
+# the page's keys that type no character -> the key codes Reader.handle_key takes for them
+PAGE_KEY_CODES = {"Enter": ENTER_KEYS[0], "Escape": ESCAPE_KEY, "Backspace": BACKSPACE_KEYS[0]}
 
 
 class StageTimer:
@@ -350,6 +339,60 @@ class LiveDetector:
                 "choices": [{"path": _project_path(path), "label": label} for label, path in self.choices]}
 
 
+class VideoStream:
+    """The page's video: each drawn frame shrunk to the chosen STREAM_SCALES share of its size, as JPEG."""
+
+    def __init__(self, scale: str):
+        self.scale = scale
+        self.size: list[int] | None = None  # [width, height] of the last frame encoded
+
+    def encode(self, frame: np.ndarray) -> bytes:
+        factor = STREAM_SCALES[self.scale]
+        if factor != 1:
+            frame = cv2.resize(frame, None, fx=factor, fy=factor, interpolation=cv2.INTER_AREA)
+        self.size = [frame.shape[1], frame.shape[0]]
+        _, jpeg = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, JPEG_QUALITY])
+        return jpeg.tobytes()
+
+    def set_scale(self, requested: str):
+        """Send later frames at the STREAM_SCALES size `requested`; an unknown one is printed and ignored."""
+        if requested in STREAM_SCALES:
+            self.scale = requested
+        else:
+            print(f"ignored unknown video size {requested!r}")
+
+    def snapshot(self) -> dict:
+        """The page's size buttons: the current scale, every choice, and the last frame's size."""
+        return {"scale": self.scale, "choices": list(STREAM_SCALES), "size": self.size}
+
+
+def page_key_code(key: str) -> int | None:
+    """The key code Reader.handle_key takes for a key typed on the page, named by its KeyboardEvent.key:
+    a printable ASCII character, or Enter, Escape, or Backspace. None for any other key."""
+    if key in PAGE_KEY_CODES:
+        return PAGE_KEY_CODES[key]
+    if len(key) == 1 and " " <= key <= "~":
+        return ord(key)
+    return None
+
+
+def zone_mouse(reader: Reader, action: dict[str, str]) -> bool:
+    """Pass one mouse event on the page's video to the zone editor.
+
+    action: "event" (a ZONE_EVENTS name) and "x", "y", whole pixels of the turned frame, which may lie
+    past its edge (the editor clamps a drag there). Returns False, after printing it, for a bad one."""
+    event = ZONE_EVENTS.get(action.get("event", ""))
+    try:
+        x, y = int(action.get("x", "")), int(action.get("y", ""))
+    except ValueError:
+        event = None
+    if event is None:
+        print(f"ignored zone drag {action!r}")
+        return False
+    reader.editor.on_mouse(event, x, y)
+    return True
+
+
 def _project_path(path: Path) -> str:
     """path relative to the project folder, with forward slashes, or in full if it lies outside it."""
     path = Path(path).resolve()
@@ -357,20 +400,29 @@ def _project_path(path: Path) -> str:
     return path.relative_to(root).as_posix() if path.is_relative_to(root) else str(path)
 
 
-def page_keys(actions: list[dict[str, str]], reader: Reader, models: LiveDetector, cam: Camera) -> list[int]:
-    """The key codes for the page's button actions, in order, to be pressed one per frame.
+def page_keys(actions: list[dict[str, str]], reader: Reader, models: LiveDetector, cam: Camera,
+              stream: VideoStream) -> list[int]:
+    """The key codes for the page's button actions and typed keys, in order, to be pressed one per frame.
 
-    merge (with "from" and "to", card numbers), rename_seat (with "seat" and "name"), split_seat and
-    join_seat (with "seat"), switch_model (with "path"), switch_count (with "system", a COUNT_SYSTEMS id),
-    switch_camera (with "index", a camera number), and cycle_decks are done straight away and press
-    no key. An unknown action name is printed and skipped."""
+    key (with "key", a KeyboardEvent.key) presses that key (page_key_code); a key without a code is
+    printed and skipped. zone_mouse (see zone_mouse), merge (with "from"
+    and "to", card numbers), rename_seat (with "seat" and "name"), split_seat and join_seat (with
+    "seat"), switch_model (with "path"), switch_count (with "system", a COUNT_SYSTEMS id), switch_camera
+    (with "index", a camera number), stream_scale (with "scale", a STREAM_SCALES name), and cycle_decks
+    are done straight away and press no key. An unknown action name is printed and skipped."""
     keys = []
     for action in actions:
         name = action["action"]
-        if name == "merge":  # its button stands for M, which in the window starts typing the numbers instead
+        if name == "merge":  # its button stands for M, which as a key starts typing the numbers instead
             reader.merge_cards(action.get("from", ""), action.get("to", ""))
         elif name in ACTION_KEYS:
             keys.append(ACTION_KEYS[name])
+        elif name == "key":
+            code = page_key_code(action.get("key", ""))
+            if code is None:
+                print(f"ignored page key {action.get('key', '')!r}")
+            else:
+                keys.append(code)
         elif name == "rename_seat":
             reader.rename_seat(action.get("seat", ""), action.get("name", ""))
         elif name == "split_seat":
@@ -383,6 +435,10 @@ def page_keys(actions: list[dict[str, str]], reader: Reader, models: LiveDetecto
             reader.set_count_system(action.get("system", ""))
         elif name == "switch_camera":
             switch_camera(cam, reader, reader.hud, action.get("index", ""))
+        elif name == "stream_scale":
+            stream.set_scale(action.get("scale", ""))
+        elif name == "zone_mouse":
+            zone_mouse(reader, action)
         elif name == "cycle_decks":
             reader.cycle_decks()
         else:
@@ -391,7 +447,7 @@ def page_keys(actions: list[dict[str, str]], reader: Reader, models: LiveDetecto
 
 
 def press_key(key: int, reader: Reader, cam: Camera, hud: Hud, frame: np.ndarray) -> bool:
-    """Act on one key code, from the window or a page button. Returns False when the reader should quit.
+    """Act on one key code, typed on the page or from a page button. Returns False when the reader should quit.
 
     C reconnects a live camera and Shift+C switches to the next camera here, since read.py owns the
     camera; every other key goes to Reader.handle_key."""
@@ -405,7 +461,8 @@ def press_key(key: int, reader: Reader, cam: Camera, hud: Hud, frame: np.ndarray
 
 
 def start_web(host: str, port: int) -> SidebarServer:
-    """Start the browser dashboard's server and print where to open it. Exits with a message if the port is taken."""
+    """Start the page's server, print its address, and open it in the default browser.
+    Exits with a message if the port is taken."""
     try:
         server = SidebarServer(host, port)
     except OSError as error:
@@ -415,6 +472,7 @@ def start_web(host: str, port: int) -> SidebarServer:
     if host not in ("127.0.0.1", "localhost"):
         print(f"  from another device on this network: http://<this computer's address>:{port}/ "
               "(on macOS: ipconfig getifaddr en0)")
+    webbrowser.open(server.url)
     return server
 
 
@@ -437,10 +495,8 @@ def main():
                     help="contrast help before detection (default: PREPROCESS in settings.py; key P cycles it)")
     ap.add_argument("--log", default=None, help="append every event to this CSV file")
     ap.add_argument("--no-display", action="store_true",
-                    help="run without the window; with --web the page's buttons drive the reader")
+                    help="run headless: serve no page and draw nothing (for logging a video file)")
     ap.add_argument("--list-cameras", action="store_true", help="show a snapshot from every camera, then exit")
-    ap.add_argument("--web", action="store_true",
-                    help="show the sidebar on a browser page (port WEB_PORT in settings.py) instead of in the window")
     ap.add_argument("--web-host", default="127.0.0.1",
                     help="address the page is served on; 0.0.0.0 lets other devices on the network open it")
     args = ap.parse_args()
@@ -496,19 +552,17 @@ def main():
         models = LiveDetector(load, settings.PROJECT_ROOT / settings.MODELS_DIR, detector,
                               args.model if detector else None)
         del detector  # models owns it now, so switching away frees the start-up model's memory
-        server = start_web(args.web_host, settings.WEB_PORT) if args.web else None
+        server = None if args.no_display else start_web(args.web_host, settings.WEB_PORT)
         if server:
             cleanup.callback(server.close)
-        if not args.no_display:
-            cv2.namedWindow(WINDOW, cv2.WINDOW_NORMAL)  # resizable, so a 4K feed fits on a laptop screen
-            cv2.setMouseCallback(WINDOW, reader.editor.on_mouse)
+        stream = VideoStream(settings.STREAM_SCALE)
         timer = StageTimer()
         t_last, fps = time.time(), 0.0
         signal_lost = False
         lost_at, offline_seconds = 0.0, 0.0  # time without a signal is kept off the tracker's clock
         dets, frames_processed = [], 0
         dets_rotation = reader.rotation  # the turn the cached dets were detected at
-        pending_keys: deque[int] = deque()  # window keys and page buttons not pressed yet, oldest first
+        pending_keys: deque[int] = deque()  # page keys and buttons not pressed yet, oldest first
         try:
             while True:
                 start = time.perf_counter()
@@ -529,7 +583,7 @@ def main():
                 # alone, and its clock waits too, so no card times out over the gap.
                 no_signal = cam.stale
                 if no_signal and not signal_lost:
-                    print(f"no signal from source {cam.source}: press C in the window to reconnect")
+                    print(f"no signal from source {cam.source}: press C on the page to reconnect")
                     lost_at = captured
                 elif signal_lost and not no_signal:
                     print(f"signal back from source {cam.source}")
@@ -557,28 +611,23 @@ def main():
                 fps = 0.9 * fps + 0.1 / max(now - t_last, 1e-6)
                 t_last = now
                 shown = enhanced if reader.show_enhanced else frame
-                showing_raw = shown is not enhanced  # the window shows something other than what was detected
-                window_key = NO_KEY
-                if not args.no_display:
+                showing_raw = shown is not enhanced  # the video shows something other than what was detected
+                if server is not None and server.watching:
                     start = time.perf_counter()
-                    cv2.imshow(WINDOW, hud.draw(shown, dets, tracker.round, fps, reader.layout, reader.count,
-                                                bound=tracker.bound, capture_mode=models.detector is None,
-                                                editor=reader.editor, dealt=DealtCards.from_tracker(tracker),
-                                                stage_ms=timer.smoothed, no_signal=no_signal,
-                                                preprocess=reader.preprocess, showing_raw=showing_raw,
-                                                sidebar=server is None, seat_names=reader.seat_names,
-                                                splits=reader.table.splits, camera=cam.label))
-                    key = wait_key_draining_mouse(EDIT_MOUSE_MS) if reader.editor.active else cv2.waitKey(1)
-                    window_key = key & 0xFF
-                    timer.lap("draw", start)
+                    drawn = hud.draw(shown, dets, tracker.round, fps, reader.layout,
+                                     bound=tracker.bound, capture_mode=models.detector is None,
+                                     editor=reader.editor, stage_ms=timer.smoothed, no_signal=no_signal,
+                                     preprocess=reader.preprocess, showing_raw=showing_raw,
+                                     seat_names=reader.seat_names, camera=cam.label)
+                    start = timer.lap("draw", start)
+                    server.publish_frame(stream.encode(drawn))
+                    timer.lap("stream", start)
                 if server:
                     server.publish(build_snapshot(reader, fps=fps, stage_ms=timer.smoothed, no_signal=no_signal,
                                                   capture_mode=models.detector is None, showing_raw=showing_raw,
                                                   flash=hud.pop_flash(), model=models.snapshot(),
-                                                  camera=camera_snapshot(cam)))
-                    pending_keys.extend(page_keys(server.drain_actions(), reader, models, cam))
-                if window_key != NO_KEY:
-                    pending_keys.append(window_key)
+                                                  camera=camera_snapshot(cam), stream=stream.snapshot()))
+                    pending_keys.extend(page_keys(server.drain_actions(), reader, models, cam, stream))
                 # One key per frame: the next one gets the frame a turn leaves behind, and each key's
                 # message is published before the next key can replace it. The frame is turned but
                 # not preprocessed, so S saves what the camera sent.
@@ -586,7 +635,6 @@ def main():
                     break
         finally:
             cam.release()
-            cv2.destroyAllWindows()
             count = reader.count
             print("counted this shoe:", " ".join(tracker.shoe_seen) or "-")
             print(f"{COUNT_SYSTEMS[count.system].name} running count {count.running:+d}, "

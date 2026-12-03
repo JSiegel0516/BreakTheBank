@@ -18,7 +18,7 @@
   }
   /* Felt greens: card-table green behind the page, poker green for the sections. Every text
      colour keeps a contrast of at least 4.5:1 on the section green, so the coloured ones are
-     pale tints of their hues (pink for red, mint for green) rather than the window's colours. */
+     pale tints of their hues (pink for red, mint for green) rather than the video overlay's colours. */
   :root {
     --panel: #003F22;
     --card: #2A523E;
@@ -41,20 +41,99 @@
   * { box-sizing: border-box; }
   html, body { margin: 0; background: var(--panel); color: var(--text); }
   body { font: 16px/1.3 "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
-  main {
-    display: grid;
-    gap: 1rem;
-    padding: 1rem;
+  /* One column when narrow: the video, its Stream bar, then the sections. From 1100 pixels wide the
+     video, Stream bar, and Cards Left take the left three fifths and the other sections the right,
+     each side scrolling on its own. Cards Left lies across under a landscape video and stands
+     beside a portrait one (.portrait, from the snapshot). */
+  .app {
+    position: relative; z-index: 1;
+    display: grid; gap: 1rem; padding: 1rem;
     grid-template-columns: minmax(0, 1fr);
-    grid-template-areas: "count" "seats" "deck" "keys" "status";
+    grid-template-areas: "video" "stream" "count" "seats" "deck" "keys" "status";
   }
-  @media (min-width: 900px) {
-    main {
-      min-height: 100vh;
-      grid-template-columns: minmax(0, 6fr) minmax(0, 5fr);
-      grid-template-rows: auto 1fr auto auto;
-      grid-template-areas: "deck count" "deck seats" "deck keys" "status status";
+  .stage, .panels, main { display: contents; }
+  @media (min-width: 1100px) {
+    .app {
+      height: 100vh; gap: 0; padding: 0;
+      grid-template-columns: minmax(0, 3fr) minmax(26rem, 2fr);
+      grid-template-areas: "stage panels";
     }
+    .stage {
+      grid-area: stage; display: grid; gap: 1rem; padding: 1rem; overflow-y: auto; align-content: start;
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-areas: "video" "stream" "deck";
+    }
+    .app.portrait .stage { grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "video deck" "stream deck"; }
+    .panels { grid-area: panels; display: block; overflow-y: auto; }
+    main {
+      display: grid; gap: 1rem; padding: 1rem 1rem 1rem 0; min-height: 100%;
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: auto auto auto 1fr;   /* felt, and its chips, between Keys and the status line */
+      grid-template-areas: "count" "seats" "keys" "status";
+    }
+    #status { align-self: end; }
+    #deck { align-self: start; }
+    .app.portrait #videoFeed { width: auto; height: calc(100vh - 6rem); max-height: none; }
+  }
+  /* the letterbox stays clear, so the chips behind show beside a square or portrait picture */
+  #video { grid-area: video; min-width: 0; }
+  #videoFeed {
+    display: block; width: 100%; height: auto; max-height: 70vh; aspect-ratio: auto 16 / 9;
+    object-fit: contain; border-radius: .6rem; outline: 1px solid var(--line);
+  }
+  .app.portrait #videoFeed { aspect-ratio: auto 9 / 16; }
+  /* zone editing: drags on the picture go to the reader, and the zone being dragged is previewed on top */
+  .picture { position: relative; }
+  #zonePreview { position: absolute; pointer-events: none; overflow: visible; }
+  .app.editing .picture { cursor: crosshair; touch-action: none; user-select: none; }
+  .app.editing #videoFeed { outline: 3px solid var(--badge); }
+  .edithelp {
+    margin-top: .6rem; padding: .4rem .8rem; line-height: 1.6;
+    border: 2px solid var(--badge); border-radius: .5rem; background: var(--panel);
+  }
+  .edithelp:empty { display: none; }
+  .edithelp b { margin-right: .6rem; color: var(--badge); }
+  .streambar {
+    grid-area: stream; display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .8rem;
+    padding: .35rem .6rem; color: var(--grey); background: var(--panel); border-radius: .6rem;
+  }
+  .streambar .options, .streambar .turns { display: flex; gap: .3rem; }
+  .streambar .turns { margin-left: auto; }
+  .streambar button {
+    min-width: 4.5rem; min-height: 2rem; font: inherit; color: var(--text); background: var(--well);
+    border: 1px solid var(--line); border-radius: .4rem; cursor: pointer;
+  }
+  .streambar button:hover { border-color: var(--badge); }
+  .streambar button.current { background: var(--badge); border-color: var(--badge); color: #000; font-weight: 700; }
+  .streambar button.turn, .streambar button.editzones {
+    min-width: 2.6rem; display: inline-flex; align-items: center; justify-content: center; gap: .35rem;
+  }
+  .streambar button.editzones { padding: 0 .6rem; }
+  .turn svg.anticlockwise { transform: scaleX(-1); }
+  .streambar .size { font-variant-numeric: tabular-nums; }
+
+  /* Decorative poker chips, fixed behind the page (see drawChips). The sections' solid green hides
+     the ones under them, so they show only in the gaps and beside the picture. Each chip is drawn
+     at 151 pixels and scaled; its gradients assume content-box sizing. */
+  #chips { position: fixed; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; }
+  .chipspot { position: absolute; width: 151px; height: 151px; transform: translate(-50%, -50%) scale(var(--scale)); }
+  .chipspot * { box-sizing: content-box; }
+  .pokerchip {
+    position: absolute; left: 0; width: 151px; height: 151px; border-radius: 50%;
+    box-shadow: 0 7px 0 var(--rim), 0 9px 10px rgba(0, 0, 0, .55);   /* the chip's edge, and its shadow */
+  }
+  .chiptop {
+    position: absolute; inset: 0; border-radius: 50%; background-size: 151px 151px; background-position: center;
+    box-shadow: 0 0 3px 0 rgba(0, 0, 0, .4) inset;
+  }
+  .chiptop .ring {
+    position: absolute; top: 9px; left: 9px; width: 117px; height: 117px; border: 8px solid; border-radius: 50%;
+    background-size: 151px 151px; background-position: center;
+  }
+  .chiptop .chipface {
+    position: absolute; top: 20px; left: 20px; width: 111px; height: 111px; border-radius: 50%;
+    text-align: center; font: 700 50px/111px "Inter", system-ui, sans-serif; user-select: none;
+    text-shadow: -1px -1px 0 rgba(0, 0, 0, .3), 1px 1px 0 rgba(255, 255, 255, .2);
   }
   @media (max-width: 899px) {
     :root { --screen-row: clamp(2rem, 8.5vw, 3.5rem); }
@@ -139,12 +218,15 @@
   .tile.partial .face { background: #fff; }
   .tile.locked.partial::before { display: none; }
   .tile.duplicate { outline: .14em solid var(--duplicate); outline-offset: .1em; }
+  /* across, under a landscape video: a column per rank, its value above a tile per suit and the copies left below */
+  #deck.across #deckBody { --row: min(2.6rem, 4.2cqw); }
+  .grid.across { grid-template-columns: 1.6em repeat(13, minmax(0, 1fr)); column-gap: .3em; }
+  .grid.across .rank { justify-content: center; }
+  .grid.across .rowlabel { color: var(--grey); font-size: .7em; }
   .unrevealed { margin-top: .4em; text-align: center; color: var(--grey); }
   .unrevealed.some { color: var(--amber); }
 
   #seats { grid-area: seats; }
-  .edit { border: 2px solid var(--badge); border-radius: .5rem; padding: .5rem .8rem; margin-bottom: .8rem; }
-  .edit b { color: var(--badge); }
   .hand {
     display: grid;
     grid-template-columns: 5.5rem minmax(0, 1fr) auto auto;
@@ -295,7 +377,7 @@
   }
   .keylist button:hover { border-color: var(--badge); }
   .keylist button:active { background: var(--panel); }
-  .key.window { color: var(--grey); }
+  .key.plain { color: var(--grey); }
   /* the merge button's two number fields, open in its place */
   .key.merge { flex-direction: row; flex-wrap: wrap; gap: .3rem; }
   .merge input {
@@ -318,23 +400,36 @@
     grid-area: status;
     display: flex; flex-wrap: wrap; align-items: center; gap: .4rem 1.5rem;
     padding: .5rem 1rem; color: var(--grey); font-variant-numeric: tabular-nums;
+    background: var(--panel); border-radius: .6rem;  /* so no chip sits behind the text */
   }
   .alert { color: var(--amber); font-weight: 700; }
   .flash { color: var(--badge); font-weight: 700; }
 </style>
 </head>
 <body>
+<div id="chips" aria-hidden="true"></div>
+<div class="app">
+<div class="stage">
+  <div id="video">
+    <div class="picture"><img id="videoFeed" alt="Live camera view" draggable="false"><svg id="zonePreview" aria-hidden="true"></svg></div>
+    <div id="editHelp" class="edithelp"></div>
+  </div>
+  <div id="streamBody" class="streambar"></div>
+  <section id="deck"><h2>CARDS LEFT</h2><div id="deckBody"></div></section>
+</div>
+<div class="panels">
 <main>
   <section id="count"><h2 id="countTitle">TRUE COUNT</h2><div id="countBody">Waiting for read.py ...</div></section>
-  <section id="deck"><h2>CARDS LEFT</h2><div id="deckBody"></div></section>
   <section id="seats"><h2 id="seatsTitle">HANDS</h2><div id="seatsBody"></div></section>
   <section id="keys">
     <h2><button id="keysToggle" class="toggle" aria-expanded="true" aria-controls="keysNote keysBody" title="Fold or open (K)">KEYS</button></h2>
-    <p id="keysNote" class="note">Press them in the video window, or use the buttons. Grey ones work in the window only. K folds this section.</p>
+    <p id="keysNote" class="note">Type them on this page, or use the buttons. Grey ones have no button. K folds this section.</p>
     <div id="keysBody" class="keylist"></div>
   </section>
   <footer id="status"></footer>
 </main>
+</div>
+</div>
 <canvas id="confetti" aria-hidden="true"></canvas>
 <script>
   // Suit glyphs from their code points, so this file stays plain ASCII. FE0E asks for
@@ -374,7 +469,7 @@
   }
 
   // text with its first letter capitalised, for a label the snapshot sends in lower case
-  // because the window shares it, such as a key's action or the count cue
+  // because the video overlay shares it, such as a key's action or the count cue
   function sentence(text) {
     return text.charAt(0).toUpperCase() + text.slice(1);
   }
@@ -409,36 +504,66 @@
       </div>`;
   }
 
+  const SUIT_ORDER = ["S", "H", "D", "C"];   // the order of each grid row's cards
+  function suitHeading(suit) {
+    return `<span style="color: ${RED_SUITS.has(suit) ? "var(--red)" : "var(--text)"}">${SUIT[suit]}</span>`;
+  }
+  const LEFT_HEADING = `<span style="color: var(--grey); font-size: .7em">Left</span>`;
+
+  // One Cards Left tile in its state, placed at area ("row / column"), with its hover text.
+  function deckTile(card, area) {
+    const classes = ["tile", card.state];
+    if (RED_SUITS.has(card.suit)) classes.push("red");
+    if (card.duplicate) classes.push("duplicate");
+    // with copies left, the share seen is dimmed from the left
+    const partial = card.state !== "unseen" && card.seen < card.copies;
+    let fill = "";
+    if (partial) {
+      classes.push("partial");
+      fill = `; --seen: ${(100 * card.seen / card.copies).toFixed(1)}%`;
+    }
+    return `<div class="${classes.join(" ")}" style="grid-area: ${area}${fill}"`
+      + ` title="${esc(card.name)}: ${tileTitle(card)}"><span class="face">${esc(card.rank)}${SUIT[card.suit]}</span></div>`;
+  }
+
+  function signedValue(value) {
+    return `${value > 0 ? "+" : ""}${value}`;
+  }
+
+  function unrevealedNote(unrevealed) {
+    return `<div class="unrevealed${unrevealed ? " some" : ""}">Face down, never revealed: ${unrevealed}</div>`;
+  }
+
+  // Cards Left down the page: a row per rank, its value, a tile per suit, and the copies left.
   function renderDeck(grid, unrevealed) {
-    const header = ["", ""].concat(["S", "H", "D", "C"].map((suit) =>
-      `<span style="color: ${RED_SUITS.has(suit) ? "var(--red)" : "var(--text)"}">${SUIT[suit]}</span>`
-    ), [`<span style="color: var(--grey); font-size: .7em">Left</span>`]);
+    const header = ["", ""].concat(SUIT_ORDER.map(suitHeading), [LEFT_HEADING]);
     let cells = header.map((html) => `<div>${html}</div>`).join("");
     // Every cell below the header is placed explicitly, so the shading strip can sit under its row.
     grid.forEach((row, i) => {
       const line = i + 2;
       cells += `<div class="shade" style="grid-area: ${line} / 1 / ${line + 1} / -1; background: ${shade(row.value)}"></div>`;
       cells += `<div class="rank" style="grid-area: ${line} / 1">${esc(row.rank)}</div>`;
-      cells += `<div style="grid-area: ${line} / 2; color: ${valueColour(row.value)}">`
-        + `${row.value > 0 ? "+" : ""}${row.value}</div>`;
-      row.cards.forEach((card, column) => {
-        const classes = ["tile", card.state];
-        if (RED_SUITS.has(card.suit)) classes.push("red");
-        if (card.duplicate) classes.push("duplicate");
-        // with copies left, the share seen is dimmed from the left
-        const partial = card.state !== "unseen" && card.seen < card.copies;
-        let fill = "";
-        if (partial) {
-          classes.push("partial");
-          fill = `; --seen: ${(100 * card.seen / card.copies).toFixed(1)}%`;
-        }
-        cells += `<div class="${classes.join(" ")}" style="grid-area: ${line} / ${column + 3}${fill}"`
-          + ` title="${esc(card.name)}: ${tileTitle(card)}"><span class="face">${esc(card.rank)}${SUIT[card.suit]}</span></div>`;
-      });
+      cells += `<div style="grid-area: ${line} / 2; color: ${valueColour(row.value)}">${signedValue(row.value)}</div>`;
+      row.cards.forEach((card, column) => { cells += deckTile(card, `${line} / ${column + 3}`); });
       cells += `<div class="left${row.left ? "" : " none"}" style="grid-area: ${line} / 7">${row.left}</div>`;
     });
-    return `<div class="grid">${cells}</div>
-      <div class="unrevealed${unrevealed ? " some" : ""}">Face down, never revealed: ${unrevealed}</div>`;
+    return `<div class="grid">${cells}</div>${unrevealedNote(unrevealed)}`;
+  }
+
+  // Cards Left across the page, under a landscape video: a column per rank with its value on top,
+  // a tile per suit below it, and the copies left at the bottom. Rows: 1 rank, 2 value, 3-6 suits, 7 left.
+  function renderDeckAcross(grid, unrevealed) {
+    let cells = SUIT_ORDER.map((suit, i) => `<div style="grid-area: ${i + 3} / 1">${suitHeading(suit)}</div>`).join("");
+    cells += `<div style="grid-area: 7 / 1">${LEFT_HEADING}</div>`;
+    grid.forEach((row, i) => {
+      const column = i + 2;
+      cells += `<div class="shade" style="grid-area: 1 / ${column} / 8 / ${column + 1}; background: ${shade(row.value)}"></div>`;
+      cells += `<div class="rank" style="grid-area: 1 / ${column}">${esc(row.rank)}</div>`;
+      cells += `<div style="grid-area: 2 / ${column}; color: ${valueColour(row.value)}">${signedValue(row.value)}</div>`;
+      row.cards.forEach((card, suit) => { cells += deckTile(card, `${suit + 3} / ${column}`); });
+      cells += `<div class="left${row.left ? "" : " none"}" style="grid-area: 7 / ${column}">${row.left}</div>`;
+    });
+    return `<div class="grid across">${cells}</div>${unrevealedNote(unrevealed)}`;
   }
 
   // A tile's hover text: its state, and with more than one deck its copies seen ("1 of 2 seen, pending").
@@ -456,9 +581,6 @@
 
   function renderSeats(snapshot) {
     let html = "";
-    if (snapshot.edit_help.length) {
-      html += `<div class="edit"><b>EDIT ZONES</b> (in the video window)<br>${snapshot.edit_help.map((line) => esc(sentence(line))).join("<br>")}</div>`;
-    }
     const playerLost = snapshot.hands.some((hand) => hand.kind === "player" && hand.outcome === "lose");
     for (const hand of snapshot.hands) {
       const empty = !hand.cards.length;
@@ -584,7 +706,7 @@
   }
 
   // A button when the page has one, a set of buttons for 1-5 (with the current player count
-  // filled in) and for < >, and a grey entry for a key that works in the window only.
+  // filled in) and for < >, and a grey entry for a key without a button.
   function renderKey(entry, players) {
     const label = `<kbd>${esc(entry.key)}</kbd><span class="action">${esc(sentence(entry.label))}</span>`;
     if (entry.buttons.length === 1) {
@@ -597,7 +719,7 @@
       });
       return `<div class="key choices"><span class="label">${label}</span><span class="options">${choices.join("")}</span></div>`;
     }
-    return `<div class="key window">${label}</div>`;
+    return `<div class="key plain">${label}</div>`;
   }
 
   // body: {action: "<name>"} plus any string fields the action takes
@@ -654,6 +776,40 @@
       + `<select id="cameraSelect"${disabled}>${options.join("")}</select></label>`;
   }
 
+  // The video's size buttons, the current one filled in, then the size of the frames being sent.
+  // editing: zones are being edited, so the pencil button reads "Save zones", filled in.
+  function renderStream(stream, editing) {
+    const buttons = stream.choices.map((scale) => {
+      const current = scale === stream.scale ? " class=\"current\"" : "";
+      return `<button data-scale="${esc(scale)}"${current}>${esc(sentence(scale))}</button>`;
+    });
+    const size = stream.size ? `<span class="size">${stream.size[0]} \u00d7 ${stream.size[1]}</span>` : "";
+    const pencil = `<button class="editzones${editing ? " current" : ""}" data-action="edit_zones"`
+      + ` title="${editing ? "Save the zones (E)" : "Edit the player zones (E)"}">${PENCIL}${editing ? "Save zones" : "Edit zones"}</button>`;
+    const turns = `<span class="turns">${pencil}`
+      + `<button class="turn" data-action="turn_left" title="Turn anticlockwise (&lt;)" aria-label="Turn anticlockwise">`
+      + `${turnArrow("anticlockwise")}</button>`
+      + `<button class="turn" data-action="turn_right" title="Turn clockwise (&gt;)" aria-label="Turn clockwise">`
+      + `${turnArrow("clockwise")}</button></span>`;
+    return `<span>Stream</span><span class="options">${buttons.join("")}</span>${size}${turns}`;
+  }
+
+  const PENCIL = `<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor"`
+    + ` stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20l1-4L16 5l3 3L8 19z"/><path d="M14 7l3 3"/></svg>`;
+
+  // The mouse controls while zones are edited, in the strip under the video; empty (hidden) otherwise.
+  function renderEditHelp(snapshot) {
+    if (!snapshot.edit_help.length) return "";
+    return `<b>EDIT ZONES</b>${snapshot.edit_help.map((line) => esc(sentence(line))).join(" \u00b7 ")}`;
+  }
+
+  // A circular arrow turning clockwise; the anticlockwise one is drawn mirrored (see .turn svg).
+  function turnArrow(direction) {
+    return `<svg class="${direction}" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none"`
+      + ` stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">`
+      + `<path d="M19 13a7 7 0 1 1-2.05-4.95"/><path d="M17.5 3.5v4.5h-4.5"/></svg>`;
+  }
+
   // body: {action: "<name>"} plus any string fields the action takes
   function postAction(body) {
     if (body.action === "quit" && !confirm("Quit the card reader?")) return;
@@ -667,7 +823,7 @@
 
   function renderStatus(snapshot) {
     const parts = [];
-    if (!connected) parts.push(`<span class="alert">Not connected: is read.py --web running?</span>`);
+    if (!connected) parts.push(`<span class="alert">Not connected: is read.py running?</span>`);
     if (snapshot) {
       const t = snapshot.timing;
       if (snapshot.capture_mode) parts.push(`<span class="alert">CAPTURE MODE (no model)</span>`);
@@ -676,11 +832,14 @@
       parts.push(`<span>${t.fps.toFixed(1)} fps</span>`);
       parts.push(`<span>Detect ${t.detect_ms.toFixed(1)} ms</span>`);
       parts.push(`<span>Prep ${esc(snapshot.preprocess)} ${t.preprocess_ms.toFixed(1)} ms</span>`);
+      if (snapshot.stream.size) parts.push(`<span>Stream ${t.stream_ms.toFixed(1)} ms</span>`);
       if (snapshot.showing_raw) parts.push(`<span>Showing raw</span>`);
     }
     if (flash) parts.push(`<span class="flash">${esc(flash)}</span>`);
     return parts.join("");
   }
+
+  const wideScreen = matchMedia("(min-width: 1100px)");   // the width at which the video gets its own column
 
   // A section is only rewritten when its HTML changed: rewriting the keys on every
   // heartbeat would replace a button between press and release and lose the click.
@@ -694,9 +853,16 @@
   function render() {
     setHtml("status", renderStatus(latest));
     if (!latest) return;
+    setHtml("streamBody", renderStream(latest.stream, Boolean(latest.editing)));
+    setHtml("editHelp", renderEditHelp(latest));
+    document.querySelector(".app").classList.toggle("editing", Boolean(latest.editing));
     document.getElementById("countTitle").textContent = `TRUE COUNT \u00b7 ${systemName(latest.count_system)}`;
     setHtml("countBody", renderCount(latest.count, latest.unrevealed));
-    setHtml("deckBody", renderDeck(latest.grid, latest.unrevealed));
+    // Cards Left lies across under a landscape video on a wide screen, else it stands as a column
+    const across = wideScreen.matches && !latest.portrait;
+    document.querySelector(".app").classList.toggle("portrait", latest.portrait);
+    document.getElementById("deck").classList.toggle("across", across);
+    setHtml("deckBody", across ? renderDeckAcross(latest.grid, latest.unrevealed) : renderDeck(latest.grid, latest.unrevealed));
     document.getElementById("seatsTitle").textContent = `HANDS (${latest.players} player${latest.players > 1 ? "s" : ""})`;
     if (!renaming) setHtml("seatsBody", renderSeats(latest));  // rewriting would drop the name being typed
     if (merging) return;  // rewriting would drop the numbers being typed
@@ -789,12 +955,316 @@
     requestAnimationFrame(drawConfetti);
   }
 
+  // The video is an MJPEG stream shown in the <img>. It starts when the page connects to the reader,
+  // so it starts again when the reader comes back. It stops while the tab is hidden, so the reader
+  // need not encode for it, and is tried again a second after it fails.
+  const videoFeed = document.getElementById("videoFeed");
+  let videoRetry = null;
+  function startVideo() {
+    clearTimeout(videoRetry);
+    if (!document.hidden) videoFeed.src = `/video?${Date.now()}`;  // a new address opens a new stream
+  }
+  videoFeed.addEventListener("error", () => {
+    if (document.hidden || !videoFeed.getAttribute("src")) return;
+    clearTimeout(videoRetry);
+    videoRetry = setTimeout(startVideo, 1000);
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) {
+      startVideo();
+      return;
+    }
+    clearTimeout(videoRetry);
+    videoFeed.removeAttribute("src");
+  });
+  document.getElementById("streamBody").addEventListener("click", (event) => {
+    const button = event.target.closest("button");
+    if (!button) return;
+    if (button.dataset.scale) postAction({ action: "stream_scale", scale: button.dataset.scale });
+    else postAction({ action: button.dataset.action });   // turn_left or turn_right, as < and >
+  });
+
+  // Zone editing on the video. While the reader edits zones (latest.editing), each press, drag, and
+  // release on the picture is sent as a zone_mouse action in frame pixels, which read.py passes to
+  // ZoneEditor.on_mouse. The page also previews the zone being dragged at
+  // once, applying ZoneEditor's own rules to a copy of the zones, until the reader's frames catch up.
+  const picture = document.querySelector(".picture");
+  const previewLayer = document.getElementById("zonePreview");
+  let dragging = false;
+  let pendingPoint = null;    // the newest pointer position not yet sent, one per animation frame
+  let moveFrame = null;
+  let preview = null;         // {frame, radius, zones, seat, corner | edge, lx, ly, releasedAt}
+
+  // Where the picture sits in the <img> box (object-fit: contain centres it), in page pixels.
+  function pictureRect() {
+    const box = videoFeed.getBoundingClientRect();
+    const naturalWidth = videoFeed.naturalWidth, naturalHeight = videoFeed.naturalHeight;
+    if (!naturalWidth || !naturalHeight) return null;
+    const scale = Math.min(box.width / naturalWidth, box.height / naturalHeight);
+    const width = naturalWidth * scale, height = naturalHeight * scale;
+    return { left: box.left + (box.width - width) / 2, top: box.top + (box.height - height) / 2, width, height };
+  }
+
+  // The pointer's position in whole frame pixels. Only the width sets the scale: the bottom bar
+  // below the frame adds height, not width.
+  function framePoint(event, rect) {
+    const perPixel = latest.editing.frame[0] / rect.width;
+    return [Math.round((event.clientX - rect.left) * perPixel), Math.round((event.clientY - rect.top) * perPixel)];
+  }
+
+  // Zone actions go one request at a time, in order, so a release never overtakes a move; moves still
+  // waiting merge into the newest. A move the reader refuses (its queue full) is dropped silently.
+  const zoneQueue = [];
+  let zoneSending = false;
+  function sendZone(event, [x, y]) {
+    const last = zoneQueue[zoneQueue.length - 1];
+    if (event === "move" && last && last.event === "move") {
+      last.x = String(x);
+      last.y = String(y);
+    } else {
+      zoneQueue.push({ action: "zone_mouse", event, x: String(x), y: String(y) });
+    }
+    if (!zoneSending) sendNextZone();
+  }
+  function sendNextZone() {
+    const body = zoneQueue.shift();
+    zoneSending = Boolean(body);
+    if (!body) return;
+    fetch("/action", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
+      .then((response) => {
+        if (!response.ok && body.event !== "move") showFlash({ text: "The reader did not take that drag", seconds: 2 });
+      })
+      .catch(() => { connected = false; })
+      .finally(sendNextZone);
+  }
+
+  const clamp = (value, low, high) => Math.min(Math.max(value, low), high);
+
+  // ZoneEditor.midpoints: the middle of each edge, edge i running from corner i to corner i + 1.
+  function midpoints(points) {
+    return points.map(([x, y], i) => {
+      const [nx, ny] = points[(i + 1) % points.length];
+      return [Math.trunc((x + nx) / 2), Math.trunc((y + ny) / 2)];
+    });
+  }
+
+  // ZoneEditor._nearest: [zone, handle] of the handle nearest (x, y) within r, the later zone on a tie.
+  function nearestHandle(handleLists, x, y, r) {
+    let best = null;
+    handleLists.forEach((points, zone) => {
+      let handle = 0, distance = Infinity;
+      points.forEach(([px, py], i) => {
+        const d = Math.hypot(px - x, py - y);
+        if (d < distance) [distance, handle] = [d, i];
+      });
+      if (distance <= r && (best === null || distance <= best[0])) best = [distance, zone, handle];
+    });
+    return best && best.slice(1);
+  }
+
+  function insidePolygon(points, x, y) {
+    let inside = false;
+    points.forEach(([ax, ay], i) => {
+      const [bx, by] = points[(i + 1) % points.length];
+      if ((ay > y) !== (by > y) && x < ax + (y - ay) * (bx - ax) / (by - ay)) inside = !inside;
+    });
+    return inside;
+  }
+
+  // ZoneEditor._hit: a corner, else a '+' (an edge's middle), else the inside of a zone, later zones first.
+  function zoneHit(zones, x, y, r) {
+    const corner = nearestHandle(zones.map((zone) => zone.points), x, y, r);
+    if (corner) return { seat: corner[0], corner: corner[1] };
+    const middle = nearestHandle(zones.map((zone) => midpoints(zone.points)), x, y, r);
+    if (middle) return { seat: middle[0], edge: middle[1] };
+    for (let i = zones.length - 1; i >= 0; i--) {
+      if (insidePolygon(zones[i].points, x, y)) return { seat: i };
+    }
+    return null;
+  }
+
+  // ZoneEditor.on_mouse's press and drag, on the page's copy of the zones.
+  function previewPress(x, y) {
+    const { frame, radius, zones } = latest.editing;
+    const hit = zoneHit(zones, x, y, radius);
+    if (!hit) {
+      preview = null;
+      return;
+    }
+    const copy = zones.map((zone) => ({ seat: zone.seat, points: zone.points.map((point) => point.slice()) }));
+    preview = { frame, radius, zones: copy, ...hit, lx: clamp(x, 0, frame[0] - 1), ly: clamp(y, 0, frame[1] - 1) };
+    drawPreview();
+  }
+  function previewDrag(x, y) {
+    if (!preview || preview.releasedAt) return;
+    const [width, height] = preview.frame;
+    x = clamp(x, 0, width - 1);
+    y = clamp(y, 0, height - 1);
+    const points = preview.zones[preview.seat].points;
+    if (preview.edge !== undefined) {   // the first move on a '+' adds the corner there
+      preview.corner = preview.edge + 1;
+      delete preview.edge;
+      points.splice(preview.corner, 0, [x, y]);
+    }
+    if (preview.corner !== undefined) {
+      points[preview.corner] = [x, y];
+    } else {                            // the whole zone, kept inside the frame
+      const xs = points.map((point) => point[0]), ys = points.map((point) => point[1]);
+      const dx = clamp(x - preview.lx, -Math.min(...xs), width - 1 - Math.max(...xs));
+      const dy = clamp(y - preview.ly, -Math.min(...ys), height - 1 - Math.max(...ys));
+      points.forEach((point) => { point[0] += dx; point[1] += dy; });
+      [x, y] = [preview.lx + dx, preview.ly + dy];
+    }
+    [preview.lx, preview.ly] = [x, y];
+    drawPreview();
+  }
+
+  // The dragged zone in yellow with its corners, over the picture, in frame pixels.
+  function drawPreview() {
+    const rect = pictureRect();
+    if (!preview || !rect) {
+      previewLayer.innerHTML = "";
+      return;
+    }
+    const holder = picture.getBoundingClientRect();
+    Object.assign(previewLayer.style, {
+      left: `${rect.left - holder.left}px`, top: `${rect.top - holder.top}px`,
+      width: `${rect.width}px`, height: `${rect.height}px`,
+    });
+    const width = preview.frame[0];
+    previewLayer.setAttribute("viewBox", `0 0 ${width} ${width * rect.height / rect.width}`);
+    const points = preview.zones[preview.seat].points;
+    previewLayer.innerHTML = `<polygon points="${points.map((point) => point.join(",")).join(" ")}"`
+      + ` fill="rgba(255, 220, 0, .15)" stroke="#ffdc00" stroke-width="3" vector-effect="non-scaling-stroke"/>`
+      + points.map(([x, y]) => `<circle cx="${x}" cy="${y}" r="${preview.radius / 3}" fill="#ffdc00"/>`).join("");
+  }
+
+  // A released preview stays until the reader's zones match it, so the video has caught up, or a second.
+  function settlePreview() {
+    if (!preview || !preview.releasedAt) return;
+    const zone = latest.editing && latest.editing.zones[preview.seat];
+    const caughtUp = zone && JSON.stringify(zone.points) === JSON.stringify(preview.zones[preview.seat].points);
+    if (!latest.editing || caughtUp || performance.now() - preview.releasedAt > 1000) {
+      preview = null;
+      drawPreview();
+    }
+  }
+
+  function flushMove() {
+    if (moveFrame === null) return;
+    cancelAnimationFrame(moveFrame);
+    moveFrame = null;
+    previewDrag(...pendingPoint);
+    sendZone("move", pendingPoint);
+  }
+
+  picture.addEventListener("pointerdown", (event) => {
+    const rect = latest && latest.editing ? pictureRect() : null;
+    if (!rect || (event.button !== 0 && event.button !== 2)) return;
+    event.preventDefault();
+    const point = framePoint(event, rect);
+    if (event.button === 2) {
+      sendZone("right", point);
+      return;
+    }
+    picture.setPointerCapture(event.pointerId);
+    dragging = true;
+    previewPress(...point);
+    sendZone("down", point);
+  });
+  picture.addEventListener("pointermove", (event) => {
+    const rect = dragging && latest.editing ? pictureRect() : null;
+    if (!rect) return;
+    pendingPoint = framePoint(event, rect);
+    if (moveFrame === null) {
+      moveFrame = requestAnimationFrame(() => {
+        moveFrame = null;
+        previewDrag(...pendingPoint);
+        sendZone("move", pendingPoint);
+      });
+    }
+  });
+  function release(event) {
+    if (!dragging) return;
+    dragging = false;
+    flushMove();
+    const rect = latest.editing ? pictureRect() : null;   // editing may have ended mid-drag
+    sendZone("up", rect ? framePoint(event, rect) : [0, 0]);
+    if (preview) preview.releasedAt = performance.now();
+  }
+  picture.addEventListener("pointerup", release);
+  picture.addEventListener("pointercancel", release);
+  picture.addEventListener("contextmenu", (event) => {
+    if (latest && latest.editing) event.preventDefault();   // a right-click edits instead
+  });
+
+  // Decorative poker chips in casino colours, some alone and some stacked. The chip is the design of
+  // react-pokerchip by yh54321 (MIT licence, PokerChip-LICENSE.txt beside this page), after a CodePen
+  // by PMK, drawn with its CSS gradients rather than the React component.
+  const CHIP_COLOURS = {   // value -> [chip colour, edge-spot colour] as RGB
+    1: [[235, 235, 235], [40, 90, 210]],
+    5: [[210, 35, 40], [255, 255, 255]],
+    25: [[30, 140, 70], [255, 255, 255]],
+    100: [[60, 60, 60], [255, 255, 255]],
+    500: [[125, 55, 170], [255, 255, 255]],
+  };
+  // [x, y] as percentages of the window, value, chips in the stack, scale, turn in degrees. Fixed, so a
+  // reload never moves them; most lie along the edges and the gap between the two columns.
+  const CHIP_SPOTS = [
+    [1, 6, 5, 1, .5, 20], [2, 30, 25, 3, .45, -10], [.5, 62, 1, 1, .55, 45], [2.5, 92, 100, 4, .5, 12],
+    [16, 95, 500, 1, .55, -30], [33, 92, 5, 3, .5, 70], [45, 95, 25, 1, .55, 5], [30, 0, 100, 1, .45, 25],
+    [59.6, 12, 1, 1, .4, 0], [60, 47, 100, 1, .45, 33], [59.5, 80, 5, 3, .4, -20], [70, .5, 5, 1, .45, -15],
+    [68, 90, 1, 2, .55, 15], [80, 93, 25, 4, .55, -8], [91, 89, 500, 2, .5, 40], [99.5, 55, 5, 1, .55, -45],
+    [98.5, 22, 100, 3, .45, 10], [96, 1, 25, 1, .5, 60],
+  ];
+
+  function darken(colour, percent) {
+    return `rgb(${colour.map((c) => Math.round(c - c * percent / 100)).join(", ")})`;
+  }
+
+  // A stripe of colour across the 151-pixel chip at angle degrees, from..to pixels along it, on base.
+  function band(angle, from, to, colour, base) {
+    return `linear-gradient(${angle}deg, ${base} 0, ${base} ${from}px, ${colour} ${from}px, ${colour} ${to}px,`
+      + ` ${base} ${to}px, ${base} 151px)`;
+  }
+
+  // One chip seen from above, raised lift pixels on its stack and turned by turn degrees: a body
+  // with edge spots, a dashed inner ring, and the value in the middle.
+  function pokerChip(value, lift, turn) {
+    const [colour, spotColour] = CHIP_COLOURS[value];
+    const body = darken(colour, 25), spots = darken(spotColour, 0);
+    const ringSpots = darken(spotColour, 8), groove = darken(colour, 32);
+    const clear = "transparent";
+    const edge = [band(0, 67.5, 83.5, spots, clear), band(60, 97.4304, 113.4304, spots, clear),
+      band(120, 97.4304, 113.4304, spots, body)];
+    const ring = [band(0, 69.5, 81.5, ringSpots, clear), band(30, 98.7104, 110.7104, ringSpots, clear),
+      band(60, 98.7104, 110.7104, ringSpots, clear), band(90, 69.5, 81.5, ringSpots, clear),
+      band(120, 98.7104, 110.7104, ringSpots, clear), band(150, 98.7104, 110.7104, ringSpots, groove)];
+    const text = String(value);
+    return `<div class="pokerchip" style="top: ${-lift}px; --rim: ${darken(colour, 50)}">`
+      + `<div class="chiptop" style="transform: rotate(${turn}deg); background-image: ${edge.join(", ")}">`
+      + `<div class="ring" style="border-color: ${body}; background-image: ${ring.join(", ")}"></div>`
+      + `<div class="chipface" style="background: ${body}; color: ${groove}; font-size: ${text.length > 2 ? 40 : 50}px">`
+      + `${text}</div></div></div>`;
+  }
+
+  // Every spot's chip or stack; each chip up a stack sits 9 pixels higher and a little more turned.
+  function drawChips() {
+    document.getElementById("chips").innerHTML = CHIP_SPOTS.map(([x, y, value, count, scale, turn]) => {
+      const stack = Array.from({ length: count }, (_, i) => pokerChip(value, 9 * i, turn + 17 * i)).join("");
+      return `<div class="chipspot" style="left: ${x}%; top: ${y}%; --scale: ${scale}">${stack}</div>`;
+    }).join("");
+  }
+  drawChips();
+  wideScreen.addEventListener("change", render);
+
   const events = new EventSource("/events");
-  events.onopen = () => { connected = true; render(); };
+  events.onopen = () => { connected = true; startVideo(); render(); };
   events.onerror = () => { connected = false; render(); };
   events.onmessage = (event) => {
     latest = JSON.parse(event.data);
     connected = true;
+    settlePreview();
     if (latest.flash) showFlash(latest.flash);
     celebrate(latest.hands);
     render();
@@ -876,6 +1346,22 @@
     setKeysCollapsed(!keysCollapsed());
   });
   try { setKeysCollapsed(localStorage.getItem("keysCollapsed") === "1"); } catch (error) { /* storage off */ }
+
+  // A key typed on the page goes to the reader: a character, Enter, Escape,
+  // or Backspace. Not in a text field or dropdown, not with Cmd, Ctrl, or Alt (the browser's own
+  // shortcuts), and not while held down. K folds the keys list instead (above), q asks first like
+  // the Q button, and Enter or space on a focused button only presses that button.
+  const NAMED_KEYS = new Set(["Enter", "Escape", "Backspace"]);
+  document.addEventListener("keydown", (event) => {
+    const key = event.key;
+    if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (document.activeElement.matches("input, select, textarea")) return;
+    if (key.toLowerCase() === "k" || (key.length !== 1 && !NAMED_KEYS.has(key))) return;
+    if (document.activeElement.matches("button") && (key === "Enter" || key === " ")) return;
+    event.preventDefault();
+    if (key === "q") postAction({ action: "quit" });
+    else postAction({ action: "key", key });
+  });
 
   // Clicking a seat's name opens a text field in its place. Enter saves (an empty name
   // restores the default); Escape cancels, and so does leaving the field unchanged.

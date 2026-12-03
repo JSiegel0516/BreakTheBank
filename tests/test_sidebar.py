@@ -2,6 +2,7 @@ import http.client
 import json
 import queue
 import re
+import time
 import urllib.error
 import urllib.request
 
@@ -51,11 +52,13 @@ def reader(tmp_path):
 MODEL = {"current": "models/cards/weights/best.pt",
          "choices": [{"path": "models/cards/weights/best.pt", "label": "cards (live: model_5)"}]}
 CAMERA = {"current": 1, "label": "cam 1", "choices": [0, 1, 2, 3, 4, 5]}
+STREAM = {"scale": "half", "choices": ["full", "half", "quarter"], "size": [960, 540]}
 
 
 def snapshot_of(reader, flash=None):
-    return build_snapshot(reader, fps=12.345, stage_ms={"detect": 31.26, "preprocess": 0.44}, no_signal=False,
-                          capture_mode=False, showing_raw=True, flash=flash, model=MODEL, camera=CAMERA)
+    return build_snapshot(reader, fps=12.345, stage_ms={"detect": 31.26, "preprocess": 0.44, "stream": 4.26},
+                          no_signal=False, capture_mode=False, showing_raw=True, flash=flash, model=MODEL,
+                          camera=CAMERA, stream=STREAM)
 
 
 def test_snapshot_holds_the_count_grid_hands_and_status(reader):
@@ -102,22 +105,24 @@ def test_snapshot_holds_the_count_grid_hands_and_status(reader):
     assert hands["P2"]["stand"] is None and hands["P3"]["stand"] is None and hands["P1"]["insurance"] is None
     assert hands["dealer"]["outcome"] is None and hands["P1"]["outcome"] is None and hands["P2"]["outcome"] is None
 
-    assert snapshot["players"] == 3 and snapshot["edit_help"] == []
+    assert snapshot["players"] == 3 and snapshot["edit_help"] == [] and snapshot["editing"] is None
     keys = {entry["key"]: entry for entry in snapshot["keys"]}
     assert [(entry["key"], entry["label"]) for entry in snapshot["keys"]] == KEY_LIST
     assert keys["R"]["buttons"] == [{"action": "new_round", "text": "r"}]
     assert keys["X"]["buttons"] == [{"action": "rescan", "text": "x"}]
     assert [button["text"] for button in keys["1-5"]["buttons"]] == ["1", "2", "3", "4", "5"]
     assert keys["N"]["buttons"] == [{"action": "placement_numbers", "text": "n"}]
-    assert keys["E"]["buttons"] == keys["S"]["buttons"] == keys["V"]["buttons"] == keys["L"]["buttons"] == []
-    assert (keys["1-5"]["group"], keys["G"]["group"], keys["E"]["group"]) == ("table", "overlay", "window")
+    assert keys["S"]["buttons"] == [] and "V" not in keys and "L" not in keys   # the pixel sidebar's keys are gone
+    assert keys["E"]["buttons"] == [{"action": "edit_zones", "text": "e"}]
+    assert (keys["1-5"]["group"], keys["G"]["group"], keys["E"]["group"]) == ("table", "overlay", "more")
     assert (snapshot["preprocess"], snapshot["showing_raw"], snapshot["no_signal"]) == ("off", True, False)
     assert snapshot["model"] == MODEL
     assert snapshot["camera"] == CAMERA
+    assert snapshot["stream"] == STREAM
     assert keys["C Shift+C"]["buttons"] == [{"action": "reconnect", "text": "c"},
                                             {"action": "next_camera", "text": "C"}]
     assert snapshot["flash"] == {"text": "new round: numbering restarts at 1", "seconds": 1.5}
-    assert snapshot["timing"] == {"fps": 12.3, "detect_ms": 31.3, "preprocess_ms": 0.4}
+    assert snapshot["timing"] == {"fps": 12.3, "detect_ms": 31.3, "preprocess_ms": 0.4, "stream_ms": 4.3}
     assert json.loads(json.dumps(snapshot)) == snapshot
 
 
@@ -125,6 +130,29 @@ def test_snapshot_shows_the_edit_help_while_editing(reader):
     reader.editor.active = True
     assert snapshot_of(reader)["edit_help"] == EDIT_HELP
     assert snapshot_of(reader)["flash"] is None
+
+
+def test_while_editing_the_snapshot_gives_the_page_the_zones_to_drag_in_frame_pixels(reader):
+    reader.editor.active = True
+    editing = snapshot_of(reader)["editing"]
+    layout = reader.layout
+    assert editing["frame"] == [layout.width, layout.height]
+    assert editing["radius"] == reader.editor.handle_radius()
+    assert [zone["seat"] for zone in editing["zones"]] == ["dealer", "P1", "P2", "P3"]   # dealer first, as _hit expects
+    assert editing["zones"][1]["points"] == layout.seats[1].polygon.tolist()
+    json.dumps(editing)                                                                  # plain JSON types
+
+
+def test_the_page_edits_zones_by_dragging_on_the_video_and_previews_the_drag():
+    page = server_module.PAGE.read_text()
+    assert 'data-action="edit_zones"' in page and '"Save zones" : "Edit zones"' in page
+    assert '<div id="editHelp" class="edithelp"></div>' in page
+    assert '<svg id="zonePreview" aria-hidden="true"></svg>' in page
+    for event in ("down", "move", "up", "right"):
+        assert f'sendZone("{event}"' in page
+    assert 'zoneQueue.push({ action: "zone_mouse", event, x: String(x), y: String(y) });' in page
+    assert "picture.setPointerCapture(event.pointerId);" in page
+    assert '<div class="edit">' not in page                       # the help left the Hands section
 
 
 def test_snapshot_hands_carry_the_seat_id_and_its_display_name(reader):
@@ -248,6 +276,38 @@ def server():
     server.close()
 
 
+def test_the_snapshot_says_when_the_turned_frame_stands_portrait(reader):
+    assert snapshot_of(reader)["portrait"] is False
+    reader.turn(1, W, H)
+    assert snapshot_of(reader)["portrait"] is True
+
+
+def test_cards_left_lies_across_under_a_landscape_video_and_stands_beside_a_portrait_one():
+    page = server_module.PAGE.read_text()
+    assert 'grid-template-areas: "video" "stream" "deck";' in page
+    assert 'grid-template-areas: "video deck" "stream deck"; }' in page
+    assert "const across = wideScreen.matches && !latest.portrait;" in page
+    assert "across ? renderDeckAcross(latest.grid, latest.unrevealed) : renderDeck(" in page
+    assert '.grid.across { grid-template-columns: 1.6em repeat(13, minmax(0, 1fr)); column-gap: .3em; }' in page
+
+
+def test_the_rotate_buttons_turn_the_view_as_the_angle_keys_do():
+    page = server_module.PAGE.read_text()
+    assert 'data-action="turn_left" title="Turn anticlockwise (&lt;)" aria-label="Turn anticlockwise">' in page
+    assert 'data-action="turn_right" title="Turn clockwise (&gt;)" aria-label="Turn clockwise">' in page
+    assert (ACTION_KEYS["turn_left"], ACTION_KEYS["turn_right"]) == (ord("<"), ord(">"))
+
+
+def test_the_chips_are_decoration_behind_the_page_credited_in_their_licence():
+    page = server_module.PAGE.read_text()
+    assert '<div id="chips" aria-hidden="true"></div>' in page
+    assert "#chips { position: fixed; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; }" in page
+    assert "background: var(--panel); border-radius: .6rem;  /* so no chip sits behind the text */" in page
+    licence = server_module.PAGE.with_name("PokerChip-LICENSE.txt").read_text()
+    assert "react-pokerchip by yh54321" in licence and "MIT License" in licence
+    assert "Copyright (c) 2023 yh54321" in licence
+
+
 def test_server_serves_the_page_and_streams_the_last_snapshot(server):
     page = urllib.request.urlopen(server.url, timeout=5).read().decode()
     assert "new EventSource(\"/events\")" in page
@@ -267,6 +327,60 @@ def test_server_serves_the_page_and_streams_the_last_snapshot(server):
     line = response.readline().decode()
     assert line.startswith("data: ") and json.loads(line[len("data: "):]) == snapshot
     connection.close()
+
+
+def read_part(response) -> tuple[str, bytes]:
+    """The next part of a /video response: its content type and its body."""
+    assert response.readline() == b"--frame\r\n"
+    headers = {}
+    while (line := response.readline().decode().strip()):
+        name, value = line.split(": ", 1)
+        headers[name] = value
+    body = response.read(int(headers["Content-Length"]))
+    assert response.read(2) == b"\r\n"
+    return headers["Content-Type"], body
+
+
+def test_the_video_sends_the_last_frame_at_once_then_each_new_one_and_counts_its_viewers(server):
+    assert not server.watching
+    server.publish_frame(b"first")
+    port = int(server.url.rsplit(":", 1)[1].strip("/"))
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    connection.request("GET", "/video")
+    response = connection.getresponse()
+    assert response.getheader("Content-Type") == "multipart/x-mixed-replace; boundary=frame"
+    assert read_part(response) == ("image/jpeg", b"first")
+    assert server.watching
+    server.publish_frame(b"second")
+    assert read_part(response) == ("image/jpeg", b"second")
+
+    response.close()
+    connection.close()
+    deadline = time.monotonic() + 5
+    while server.watching and time.monotonic() < deadline:  # a closed stream is noticed when a frame is sent
+        server.publish_frame(b"more")
+        time.sleep(0.01)
+    assert not server.watching
+
+
+def test_a_slow_viewer_skips_to_the_newest_frame_and_waits_only_so_long_for_one(server, monkeypatch):
+    monkeypatch.setattr(server_module, "KEEPALIVE_SECONDS", 0.01)
+    assert server._next_frame(0) == (None, 0)
+    server.publish_frame(b"one")
+    server.publish_frame(b"two")
+    assert server._next_frame(0) == (b"two", 2)
+    assert server._next_frame(2) == (None, 2)
+
+
+def test_the_page_shows_the_video_beside_the_sections_with_size_buttons_and_forwards_typed_keys():
+    page = server_module.PAGE.read_text()
+    assert '<img id="videoFeed" alt="Live camera view" draggable="false">' in page
+    assert "videoFeed.src = `/video?${Date.now()}`;" in page
+    assert "grid-template-columns: minmax(0, 3fr) minmax(26rem, 2fr);" in page
+    assert 'postAction({ action: "stream_scale", scale: button.dataset.scale });' in page
+    assert 'if (key === "q") postAction({ action: "quit" });' in page   # q asks first, like the Q button
+    assert 'else postAction({ action: "key", key });' in page
+    assert "if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;" in page
 
 
 def post(server, body: bytes, content_type="application/json") -> int:
@@ -303,7 +417,7 @@ def test_every_button_presses_a_key_the_reader_handles():
     assert ACTION_KEYS["players_3"] == ord("3") and ACTION_KEYS["new_shoe"] == ord("R")
     assert set(ACTION_KEYS) == {f"players_{n}" for n in range(1, 6)} | {
         "placement_numbers", "grey_boxes", "new_round", "rescan", "undo", "merge", "new_shoe", "reconnect",
-        "next_camera", "preprocess", "raw_or_enhanced", "turn_left", "turn_right", "quit"}
+        "next_camera", "preprocess", "raw_or_enhanced", "turn_left", "turn_right", "quit", "edit_zones"}
     assert set(BUTTONS) <= {key for key, _ in KEY_LIST}
 
 
@@ -321,7 +435,7 @@ def test_every_key_has_one_page_group_and_each_group_is_one_run_of_the_list():
     assert set(KEY_GROUPS) == {key for key, _ in KEY_LIST}
     groups = [KEY_GROUPS[key] for key, _ in KEY_LIST]
     rows = [group for i, group in enumerate(groups) if i == 0 or group != groups[i - 1]]
-    assert rows == ["table", "overlay", "image", "camera", "window"]   # each group's keys are consecutive
+    assert rows == ["table", "overlay", "image", "camera", "more"]   # each group's keys are consecutive
 
 
 def test_the_page_has_a_keys_fold_button_and_a_note_under_the_title():
@@ -336,8 +450,8 @@ def test_the_page_colours_every_count_cue_and_stacks_hands_above_cards_left_when
     for true, tone in [(1.0, "favours-player"), (-1.0, "favours-dealer"), (0.0, "favours-neither")]:
         cue = count_cue(true)[0].replace(CUE_SEPARATOR, " \\u00b7 ")   # the page writes the dot as an escape
         assert f'"{cue}": "{tone}"' in page
-    assert 'grid-template-areas: "count" "seats" "deck" "keys" "status";' in page
-    assert 'grid-template-areas: "deck count" "deck seats" "deck keys" "status status";' in page
+    assert 'grid-template-areas: "video" "stream" "count" "seats" "deck" "keys" "status";' in page   # narrow
+    assert 'grid-template-areas: "count" "seats" "keys" "status";' in page                           # wide, right
     assert "fraction(count.high_left, count.high_total)" in page
     assert "fraction(count.aces_left, count.aces_total)" in page
 
@@ -556,7 +670,7 @@ def test_the_page_writes_labels_in_sentence_case_and_keeps_headings_and_tile_lab
                   '<span class="label">Tens &amp; aces</span>', '<span class="label">Aces</span>',
                   'title="Split into two hands">Split</button>', 'title="Make one hand again">Join</button>',
                   "Face down, never revealed: ${unrevealed}", '<div id="countBody">Waiting for read.py ...</div>',
-                  "Not connected: is read.py --web running?", "No signal: press C to reconnect",
+                  "Not connected: is read.py running?", "No signal: press C to reconnect",
                   "<span>Model ${esc(modelName(snapshot.model))}</span>",
                   "<span>Detect ${t.detect_ms.toFixed(1)} ms</span>",
                   "<span>Prep ${esc(snapshot.preprocess)} ${t.preprocess_ms.toFixed(1)} ms</span>",

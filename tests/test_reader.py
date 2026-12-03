@@ -271,7 +271,7 @@ def test_number_keys_switch_players_and_prefer_a_saved_layout(tmp_path):
     assert np.abs(r.layout.seats[1].polygon - moved).max() <= 1
 
 
-def test_round_shoe_legend_view_save_and_quit_keys(tmp_path):
+def test_round_shoe_save_and_quit_keys(tmp_path):
     r = make_reader(tmp_path)
     seat = r.layout.seats[1].polygon.mean(axis=0)
     dets = [Detection("KD", 0.9, float(seat[0]), float(seat[1]))]
@@ -282,14 +282,9 @@ def test_round_shoe_legend_view_save_and_quit_keys(tmp_path):
     assert r.tracker.round == [] and r.tracker.shoe_seen == ["KD"]
     r.handle_key(ord("R"), frame())
     assert r.tracker.shoe_seen == [] and r.count.running == 0
-    legend = r.hud.show_legend
-    r.handle_key(ord("l"), frame())
-    assert r.hud.show_legend is not legend
-    assert r.hud.view == "cards_left"
-    r.handle_key(ord("v"), frame())
-    assert r.hud.view == "game" and r.hud._message == "Game view"
-    r.handle_key(ord("v"), frame())
-    assert r.hud.view == "cards_left" and r.hud._message == "Cards Left view"
+    for removed in ("v", "l"):                          # the pixel sidebar's keys are gone
+        r.hud._message = ""
+        assert r.handle_key(ord(removed), frame()) is True and r.hud._message == ""
     r.handle_key(ord("s"), frame())
     assert len(list((tmp_path / "frames").glob("frame_*.jpg"))) == 1
     assert r.handle_key(ord("z"), frame()) is True       # unknown keys are ignored
@@ -399,8 +394,8 @@ def test_m_entry_takes_backspace_and_escape_or_another_key_cancels_it(tmp_path):
     press(r, ["m", "2", "5", 8, 32, 27])                 # 25, Backspace, space, then Escape
     assert r.hud._message == "merge cancelled" and r.merge_typing is None
     assert [c.order for c in r.tracker.round] == [1, 2] and r.layout.players == 3
-    press(r, ["m", "2", "v"])                            # any other key cancels and does what it does
-    assert r.merge_typing is None and r.hud.view == "game"
+    press(r, ["m", "2", "g"])                            # any other key cancels and does what it does
+    assert r.merge_typing is None and r.hud.show_unmatched is False
     press(r, ["m", 13, 13])                              # Enter with no number typed waits for one
     assert r.merge_typing == [""]
 
@@ -418,7 +413,6 @@ def test_p_cycles_the_preprocess_modes_and_shift_v_toggles_the_displayed_frame(t
     assert r.show_enhanced is False and r.hud._message == "showing the raw camera frame"
     r.handle_key(ord("V"), frame())
     assert r.show_enhanced is True and r.hud._message == "showing the frame the detector sees"
-    assert r.hud.view == "cards_left"                    # Shift+V is not V
 
 
 def test_g_hides_and_shows_the_unmatched_boxes(tmp_path):

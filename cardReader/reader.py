@@ -1,6 +1,6 @@
 """What the reader does with each frame and each key press.
 
-read.py owns the camera, the window, and the command line; this class owns
+read.py owns the camera, the browser page's server, and the command line; this class owns
 everything in between, so it can be driven in a test without either:
 
     reader = Reader(tracker, layout, hud, seats_file, frames_dir, log=csv_writer)
@@ -69,7 +69,7 @@ import numpy as np
 from .blackjack import COUNT_SYSTEMS, DEFAULT_COUNT_SYSTEM, MAX_DECKS, ShoeCount, is_pair, shoe_count
 from .cards import Card, Detection, Event
 from .deck import BACK
-from .hud import SPLIT_KEYS, VIEWS, DealtCards, Hud, seat_title
+from .hud import SPLIT_KEYS, DealtCards, Hud, seat_title
 from .preprocess import MODES
 from .seats import DEALER, MAX_PLAYERS, SeatLayout, ZoneEditor, load_seat_names, save_seat_names
 from .table import Table
@@ -96,7 +96,7 @@ class Reader:
         self.count_system = count_system  # the COUNT_SYSTEMS id every count is made in
         self.count: ShoeCount = self._recount()
         self.preprocess = preprocess  # read.py preprocesses each frame with this mode before detection
-        self.show_enhanced = True     # False: the window shows the raw camera frame instead (key Shift+V)
+        self.show_enhanced = True     # False: the video shows the raw camera frame instead (key Shift+V)
         self.rotation = rotation % 4  # read.py turns each camera frame this many quarter turns clockwise
         self.seat_names = load_seat_names(self.seats_file)  # seat id -> display name, for renamed seats only
         self.merge_typing: list[str] | None = None  # after key M: the card numbers typed so far, else None
@@ -158,7 +158,7 @@ class Reader:
         return decks
 
     def cards_left_text(self) -> str:
-        """Cards left for the terminal, as the page and the window show them: the unseen copies
+        """Cards left for the terminal, as the page shows them: the unseen copies
         (hud.DealtCards.unseen), then the face-down cards never revealed among them when there
         are any, e.g. "99 cards left, 2 face down"."""
         dealt = DealtCards.from_tracker(self.tracker)
@@ -214,7 +214,7 @@ class Reader:
                            round(card.x), round(card.y)])
 
     def handle_key(self, k: int, frame: np.ndarray) -> bool:
-        """Act on a key code from cv2.waitKey. Returns False when the reader should quit.
+        """Act on a key code (typed on the page, or a page button's key). Returns False when the reader should quit.
 
         frame: the camera frame as turned by rotation, before preprocessing; S saves it, and
         < and > turn from its size. After M, keys type the merge first (see type_merge_key)."""
@@ -228,17 +228,12 @@ class Reader:
             self.toggle_split(f"P{SPLIT_KEYS.index(chr(k)) + 1}")
         elif k == ord("e"):
             self.toggle_edit()
-        elif k == ord("l"):
-            self.hud.show_legend = not self.hud.show_legend
         elif k == ord("g"):
             self.hud.show_unmatched = not self.hud.show_unmatched
             self.hud.flash("unmatched boxes shown" if self.hud.show_unmatched else "unmatched boxes hidden")
         elif k == ord("n"):
             self.hud.show_order = not self.hud.show_order
             self.hud.flash("placement numbers shown" if self.hud.show_order else "placement numbers hidden")
-        elif k == ord("v"):
-            self.hud.view = "game" if self.hud.view == "cards_left" else "cards_left"
-            self.hud.flash(f"{VIEWS[self.hud.view]} view")
         elif k == ord("r"):
             self.new_round()
             self.hud.flash("new round: numbering restarts at 1")
@@ -326,7 +321,7 @@ class Reader:
         return True
 
     def type_merge_key(self, k: int) -> bool:
-        """One key of the window's merge after M: digits type a card number, Backspace deletes one,
+        """One key of the typed merge after M: digits type a card number, Backspace deletes one,
         and Enter or space ends the number. The first number is the card to fold in, the second the
         card it joins; ending the second merges them (merge_cards). Escape cancels. Returns False for
         any other key, which cancels the merge too and is then handled as usual."""
