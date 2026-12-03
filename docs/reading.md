@@ -4,98 +4,92 @@ Part of [BreakTheBank](../README.md). Training the detector is in [training.md](
 
 ## Reading
 
-`python read.py` opens a window with the live feed, an overlay on it, and a
-sidebar on the right so nothing covers the table (drawn by `cardReader/hud.py`):
+`python read.py` serves the reader's page on `WEB_PORT` (8765) and opens it in
+the default browser. The page is the reader's only screen (see
+[Browser dashboard](#browser-dashboard)). It shows the video with an overlay
+drawn on it by `cardReader/hud.py`:
 
-| On screen | Meaning |
+| On the video | Meaning |
 |---|---|
 | Seat outlines | the dealer strip at the top and the player seats on an arc below it (`cardReader/seats.py`), each labelled with the seat's display name (`P1` or `DEALER` until renamed), centred just below the middle of the zone's top-most edge |
-| Sidebar, top | tabs naming the two views, `CARDS LEFT` and `GAME`: the current one is filled in yellow, and `[V]` beside them is the key that switches (see below) |
-| Sidebar, under the tabs | `TRUE COUNT` followed by the counting system's name (`Hi-Lo` unless [switched on the page](#browser-dashboard)), the true count in large type, beside it what the count means and whom it favours (`high cards left` over `favours player`, `low cards left` over `favours dealer`, or `even deck`), then the running count and cards left out of the shoe (`38/52`, or `90/104` with two decks), the same figure as the page (see [Cards left](#seats-hands-and-the-count)), followed in grey by the face-down cards never revealed (`99/104 2 face down`) when there are any. On a video narrower than about 960 pixels the note moves to a line of its own under `left` |
-| Sidebar, below | the Cards Left view or the Game view (see below) |
 | Name on a card | that card's name: the rank followed by the suit's shape (`BACK` for a face-down card). `N` adds its placement number in a yellow badge before the name |
 | Grey name | a hidden card: covered right now, but still in its hand until it is removed (see [Rules the tracker assumes](#rules-the-tracker-assumes)), and in the count |
 | Magenta `?` after a name | two or three decks: a held copy, placed beside a card of its name but not counted until both have been seen together for `COPY_HOLD_SECONDS` (see [Decks in the shoe](#decks-in-the-shoe)) |
 | Coloured boxes | corner indices the tracker has matched to a confirmed card, in that card's colour: red for hearts and diamonds, white for spades and clubs, amber for face-down. A frame that misreads the corner (a 6H read as 9H) keeps the card's colour |
 | Thin grey boxes | detections not matched to a confirmed card: a card not confirmed yet, or a stray box away from every card. `G` hides them |
-| Sidebar, bottom | the legend for the current view, then every key (`L` hides it) |
 | `camera turned to 90 degrees: CAMERA_ROTATION = 90 keeps it` | `<` or `>` turned the view a quarter turn (see [Setting up the camera](#setting-up-the-camera)) |
-| Bottom bar | the main keys, the source (`cam 1`, or `file` or `stream`), frames per second, the milliseconds per frame spent detecting, and the preprocess mode with its milliseconds (`showing raw` when `Shift+V` shows the raw camera frame) |
+| Bottom bar | the main keys (`[R] round  [X] rescan  [Shift+R] shoe  [< >] turn  [E] zones  [Q] quit`), the source (`cam 1`, or `file` or `stream`), frames per second, the milliseconds per frame spent detecting, and the preprocess mode with its milliseconds (`showing raw` when `Shift+V` shows the raw camera frame) |
 | `no signal: press C to reconnect` | the camera has sent no new frame for two seconds (see [Camera disconnects](#camera-disconnects)) |
+
+Around the video the page shows the Stream bar, Cards Left, True Count, Hands,
+Keys, and the status line.
 
 The number is the placement order within the round: 1 is the first card
 confirmed (seen for `CONFIRM_SECONDS`, about half a second), 2 the next, and so on. A
 card that is covered keeps its number and comes back with it. The tags on the
 video leave the number out until `N` is pressed, so the table stays readable;
-the hands in the Game view and on the page always show it.
+the hands on the page always show it.
 
-### Cards Left view and Game view
+### Cards Left and Hands
 
-The tabs at the top of the sidebar always show which view is on. The reader
-starts in the **Cards Left view**: the whole deck as a grid, with one
-row per rank (2 to 10, J, Q, K, A) and one column per suit (spades, hearts,
-diamonds, clubs). Each cell is a small white card with its rank above its suit
-shape, red for hearts and diamonds and black for spades and clubs; when the
-window is small the rank is left out and the suit shape stays. It shows at a
-glance which cards have been dealt this shoe:
+The page's **Cards Left** grid shows the whole deck: one row per rank (2 to
+10, J, Q, K, A) and a mini card per suit (spades, hearts, diamonds, clubs).
+Under a landscape video it is turned across, with a column per rank. It shows
+at a glance which cards have been dealt this shoe:
 
-| Cell | Meaning |
+| Tile | Meaning |
 |---|---|
-| White card | not seen this shoe |
+| White | not seen this shoe |
 | Yellow slash and border | pending: counted this round, so a corrected misread can still change it |
-| Grey, crossed off | locked: counted in an earlier round of this shoe |
+| Red cross on a darkened tile | locked: counted in an earlier round of this shoe |
 | Magenta ring | a `duplicate` was reported for this card this shoe (a misread, or a reshuffle without `Shift+R`) |
-| Partly filled from the left | two or three decks: the share of this card's copies seen so far, dim yellow if one was counted this round, grey otherwise. One of two copies fills half the card; it is crossed off only once every copy is seen |
+| Dimmed from the left | two or three decks: the share of this card's copies seen so far. One of two copies dims half the tile; it is crossed off only once every copy is seen. Its hover text says so (`KH: 1 of 2 seen, locked`) |
 
-Rows are tinted and labelled with the rank's value in the counting system:
-green above 0, grey at 0, red below, and deeper for bigger values, so -3 is
-darker than -1. In Hi-Lo that is green for 2 to 6 (+1), grey for 7 to 9 (0),
-and red for 10 to A (-1). The legend lists each value with its ranks, so Hi-Opt
-II and Uston APC have longer legends. The column on the right gives
-how many cards of that rank are left, counting every copy. The line under the
-grid counts the face-down cards dealt and never turned over. `Shift+R` clears
-the grid. The grid shows the shoe of `DECKS` decks (see
-[Decks in the shoe](#decks-in-the-shoe)). In the Cards Left view the grid comes first: when
-the window is too small for both, the legend is left out.
+Each row is labelled with the rank's value in the counting system and tinted
+by it: emerald above 0, grey-green at 0, and brown below, deeper for bigger
+values, so -3 is darker than -1. In Hi-Lo that is emerald for 2 to 6 (+1),
+grey-green for 7 to 9 (0), and brown for 10 to A (-1). The column on the right
+gives how many cards of that rank are left, counting every copy. The line under
+the grid, `Face down, never revealed`, counts the face-down cards dealt and
+never turned over. `Shift+R` clears the grid. The grid shows the shoe of
+`DECKS` decks (see [Decks in the shoe](#decks-in-the-shoe)).
 
-The **Game view** lists each seat's total (`17`, `soft 18`, `BLACKJACK`,
-`BUST (24)`, `9 +1 hidden`) and its cards in placement order. Cards outside
-every seat are listed as OTHER. A split seat has two lines, its name followed
-by `1` and `2` (see [Split hands](#seats-hands-and-the-count)). The video, the card tags, and the zone editor
-look the same in both views. A card hidden longer than `HIDDEN_SECONDS` (5 s)
-leaves its seat's hand in the Game view, and its total, but stays in the count
-and in the Cards Left grid (see [Rules the tracker assumes](#rules-the-tracker-assumes)).
+The page's **Hands** section lists each seat's total (`17`, `Soft 18`,
+`BLACKJACK`, `BUST (24)`, `9 +1 hidden`) and its cards in placement order.
+Cards outside every seat are listed as OTHER. A split seat has two lines, its
+name followed by `1` and `2` (see [Split hands](#seats-hands-and-the-count)). A
+card hidden longer than `HIDDEN_SECONDS` (5 s) leaves its seat's hand on the
+page, and its total, but stays in the count and in the Cards Left grid (see
+[Rules the tracker assumes](#rules-the-tracker-assumes)).
 
 ### What the colours mean
 
-The legend at the bottom of the sidebar explains the colours of the current
-view. The Cards Left view's colours are in the table above.
+The Cards Left grid's colours are in the table above. The page draws the
+same colours paler (see [Browser dashboard](#browser-dashboard)).
 
 | Colour | Where | Meaning |
 |---|---|---|
-| Red box or name | corner index, tags, sidebar | a confirmed heart or diamond (the suit colour, not an error) |
+| Red box or name | corner index, tags, Hands | a confirmed heart or diamond (the suit colour, not an error) |
 | White box or name | same | a confirmed spade or club |
 | Amber box or name | same | a confirmed face-down card |
 | Thin grey box | corner index | a detection not matched to a confirmed card: it has not passed the [confirmation checks](#rules-the-tracker-assumes) yet, or it is away from every card (`G` hides these). A box scoring below `CONFIDENCE` that matches no track is not drawn |
-| Yellow badge | sidebar, and tags after `N` | the card's placement number; the Game legend lists it only while `N` shows it on the tags |
-| Grey badge and name | tags, sidebar | a hidden card: covered right now, still in its hand until it is removed, and in the count (the tag's badge only after `N`) |
-| Magenta `?` | tags | a held copy: on the table with its number, not in the count yet (the Game legend's `copy held, not counted`) |
+| Yellow badge | Hands, and tags after `N` | the card's placement number |
+| Grey badge and name | tags, Hands | a hidden card: covered right now, still in its hand until it is removed, and in the count (the tag's badge only after `N`) |
+| Magenta `?` | tags | a held copy: on the table with its number, not in the count yet |
 | Amber outline | zones | the dealer's zone |
 | Light blue outline | zones | a player's zone |
 | Yellow tint | zones, edit mode | the zone you last clicked |
-| Green or red count | sidebar | a positive count (high cards left, favours the player) or a negative one (low cards left, favours the dealer) |
+| Green or red count | True Count | a positive count (high cards left, favours the player) or a negative one (low cards left, favours the dealer) |
 
 ### Keys
 
-The bottom bar lists the main keys; the legend lists them all.
+The bottom bar lists the main keys; the page's Keys section lists them all.
 
 | Key | Action | Page button |
 |---|---|---|
 | `1` to `5` | number of players; loads your saved layout for that count, or the template | yes, one per count |
 | `Shift+1` to `Shift+5` | split the pair of P1 to P5 into two hands, or join a split seat back into one (see [Split hands](#seats-hands-and-the-count)). On a US keyboard these send `!` `@` `#` `$` `%` | yes, `Split` or `Join` on the player's line under Hands |
-| `E` | edit zones with the mouse, in the window or on the page's video; press `E` again to save them and lock | yes, and the pencil `Edit zones` button on the Stream bar |
-| `V` | switch the sidebar between the Cards Left view and the Game view; the tabs and a message name the new one | no |
-| `L` | show or hide the legend and key list | no |
+| `E` | edit zones by dragging on the page's video; press `E` again to save them and lock | yes, and the pencil `Edit zones` button on the Stream bar |
 | `G` | show or hide the thin grey boxes, the detections not matched to a confirmed card | yes |
 | `N` | show or hide the placement numbers on the video tags (hidden at start); the hands keep theirs | yes |
 | `R` | new round: forget the table, numbering restarts at 1, the count is kept | yes |
@@ -111,10 +105,9 @@ The bottom bar lists the main keys; the legend lists them all.
 | `<` / `>` | turn the view a quarter turn anticlockwise / clockwise; the message names the `CAMERA_ROTATION` that keeps it (see [Setting up the camera](#setting-up-the-camera)) | yes, one each, plus the circular arrows on the Stream bar |
 | `Q` | quit (or Ctrl+C in the terminal) | yes, after a confirmation |
 
-Keys work when the reader window is selected. The window can be resized.
-With `--web`, the page's buttons (see [Browser dashboard](#browser-dashboard))
-do exactly what their keys do, with the same message, and keys typed on the
-page work as they do in the window.
+Type the keys on the page; it must have focus, not a text field or dropdown.
+The page's buttons (see [Browser dashboard](#browser-dashboard)) do exactly
+what their keys do, with the same message.
 Every event is also printed in the terminal, with the seat and the count:
 
 ```
@@ -133,7 +126,7 @@ and on quitting: `counted this shoe: 10H 6C ...` with the final running and true
 count, then the average milliseconds per frame for each stage of the loop:
 
 ```
-average time per frame: read 0.4 ms, preprocess 0.1 ms, detect 31.2 ms, draw 6.8 ms
+average time per frame: read 0.4 ms, preprocess 0.1 ms, detect 31.2 ms, draw 6.8 ms, stream 3.0 ms
 ```
 
 The tracker times every frame by when it was captured, so its settings in
@@ -141,9 +134,9 @@ seconds take the time they say whatever the frames per second (see
 [Tuning the reader](#tuning-the-reader)).
 
 `read` is taking the newest camera frame, `preprocess` the contrast help (see
-[Dim or washed-out tables](#dim-or-washed-out-tables)), `detect` the model, and
-`draw` the overlay and the window. The bottom bar shows the same detect and
-preprocess times, smoothed, while it runs.
+[Dim or washed-out tables](#dim-or-washed-out-tables)), `detect` the model,
+`draw` the overlay, and `stream` shrinking and encoding the page's video. The
+bottom bar shows the same detect and preprocess times, smoothed, while it runs.
 
 At start-up the model line names the device the detector runs on, as in
 `model models/cards/weights/best.pt on mps`: `mps` (Apple GPU), `cuda` (NVIDIA
@@ -221,10 +214,9 @@ The command line:
 - `--players 5` sets the starting number of seats (`PLAYERS` in `settings.py`).
 - `--log round.csv` appends every event to a CSV, with its seat and the running count.
 - `--preprocess auto` picks the starting preprocess mode (`PREPROCESS` in `settings.py`): `off`, `gamma`, `clahe`, or `auto`.
-- `--no-display` runs without the window; stop it with Ctrl+C. With `--web` as well,
-  the page is the whole interface, and its `Q` button quits.
-- `--web` moves the sidebar to a browser page (see [Browser dashboard](#browser-dashboard)).
-- `--web-host 0.0.0.0` serves that page to other devices on the network too.
+- `--no-display` runs headless: no page is served and nothing is drawn. Use it
+  to log a video file; stop a live source with Ctrl+C.
+- `--web-host 0.0.0.0` serves the page to other devices on the network too.
 
 macOS asks for camera permission the first time OpenCV opens a camera from a
 terminal or VS Code. Grant it under System Settings > Privacy & Security > Camera.
@@ -232,16 +224,14 @@ terminal or VS Code. Grant it under System Settings > Privacy & Security > Camer
 ### Browser dashboard
 
 ```
-python read.py --web                        # page at http://127.0.0.1:8765/
-python read.py --web --web-host 0.0.0.0     # a phone or tablet on the same Wi-Fi can open it too
-python read.py --no-display --web           # no window at all: the page is the whole interface
+python read.py                              # page at http://127.0.0.1:8765/, opened in the default browser
+python read.py --web-host 0.0.0.0           # a phone or tablet on the same Wi-Fi can open it too
+python read.py --source round1.mp4 --log round1.csv --no-display   # headless: no page, for logging a video
 ```
 
-The window's sidebar is 30% of the video's width, and its text scales with the
-video, so on a laptop screen it is cramped. With `--web` the window shows only
-the video, its tags and zones, and the bottom bar. The reader prints
-`dashboard at http://127.0.0.1:8765/`; open that address in any browser. The
-page shows the video as well, and holds what the sidebar did, with real fonts.
+The reader prints `dashboard at http://127.0.0.1:8765/` and opens that address
+in the default browser; any other browser can open it too. The page shows the
+video and everything else the reader shows.
 It reflows to fit the browser window without scrolling sideways. A window at
 least 1100 pixels wide splits into two columns, and each scrolls on its own.
 The left three fifths hold the video, its Stream bar, and Cards Left. The right
@@ -270,8 +260,8 @@ text, and they stay in place when the page reloads. The chip's design comes
 from react-pokerchip by yh54321, after a design by PMK. The page redraws it in
 plain CSS, and its MIT licence is in `cardReader/sidebar/PokerChip-LICENSE.txt`.
 
-**Video on the page.** The video is the window's picture: the tags, zones, and
-bottom bar are drawn on it. The `Stream` buttons under it choose its size: `Full`,
+**Video on the page.** The tags, zones, and bottom bar are drawn on the video
+(see [Reading](#reading)). The `Stream` buttons under it choose its size: `Full`,
 `Half`, or `Quarter` of the camera's width and height. The current size is
 filled in yellow, followed by the size in pixels (`960 × 540`). `STREAM_SCALE`
 in `settings.py` sets the size at start (`"full"`). A smaller size costs the
@@ -285,7 +275,7 @@ Measured on the M4 Pro on a 1080p frame: about 3.0 ms per frame at `Full`,
 0.7 ms at `Half`, and 0.2 ms at `Quarter`. The status line shows the
 time as `Stream ... ms`.
 
-**Keys on the page.** A key typed on the page does what it does in the window:
+**Keys on the page.** Type the keys on the page:
 `R` starts a new round, `M 4 Enter 2 Enter` merges, and so on. Typing goes to
 the reader only when no text field or dropdown has focus. Keys held with Cmd,
 Ctrl, or Alt stay the browser's own, so Cmd+R still reloads the page. A key
@@ -300,9 +290,9 @@ weight is bundled; the browser thickens it for bold text. Until it loads, or if
 it cannot, the system font shows. Section headings (`TRUE COUNT`, `HANDS`,
 `CARDS LEFT`, `KEYS`) and tile labels (`BLACKJACK`, `STAND`, `WIN`) are in
 capitals. Every other label and message starts with a capital and continues in
-lower case, such as `Running`, `New round`, and `Split`. The window keeps its
-own lower-case labels. The page is drawn on dark
-casino-felt greens, so its colours are paler than the window's: red text is
+lower case, such as `Running`, `New round`, and `Split`. The video's overlay
+keeps its own lower-case labels. The page is drawn on dark
+casino-felt greens, so its colours are paler than the overlay's: red text is
 pink, green text is mint, and the grid rows are tinted emerald above 0,
 grey-green at 0, and brown below, deeper for bigger values:
 
@@ -312,8 +302,8 @@ grey-green at 0, and brown below, deeper for bigger values:
 | Cards Left | under the video, turned across, or beside a portrait video (see above): one row per rank (a column when across) with its value in the counting system, a mini card per suit, and how many of that rank are left. Unseen cards are white. A card counted this round has a yellow slash and border. A card counted in an earlier round has a red cross on a darkened tile. A duplicate is ringed in magenta. With two or three decks a card with copies left is dimmed from the left by the share seen, and its hover text says so (`KH: 1 of 2 seen, locked`); the column on the right counts copies. Below it: the face-down cards never revealed |
 | Hands | one line per seat: its name (click it to rename the seat, see below), its cards in placement order (a numbered badge, then the rank and suit), its total, and for a player seat a [tip](#tips): the play the unseen cards favour, how strongly, and its lead in hundredths of a bet, or a bet tip on an empty seat. A covered card is greyed out. A player holding a pair has a `Split` button; a split seat has two lines, `<name> 1` and `<name> 2`, each with a `Join` button. Lines glow and gain tags as hands finish (see Outcome cues below). A row of tiles under a hand gives its odds from the unseen cards (see Odds row below) |
 | Edit zones | while `E` is on, a yellow-bordered strip under the video lists the mouse controls for the zones (see [Adjusting the zones](#seats-hands-and-the-count)) |
-| Keys | first a `Model`, a `Count`, and a `Camera` dropdown (see below), then every key, as a button where the page has one (see the Page button column under [Keys](#keys)); the current number of players is filled in. The keys sit in five rows: table (`1-5`, `R`, `X`, `U`, `M`, `Shift+R`, `Shift+1-5`, then the decks button, see [Decks in the shoe](#decks-in-the-shoe)), overlay (`G`, `N`), image (`P`, `Shift+V`, `< >`), camera (`C Shift+C`, `Q`), and window only (`E`, `V`, `L`, `S`). Each key sits above what it does; `1-5` and `< >` have their buttons below. A row wraps onto more lines when the page is narrow. `E`, `V`, `L`, and `S` are grey: they have no button, so type them on the page or in the window. `Shift+1-5` is grey too, since its buttons are on the Hands lines instead. The arrow after `KEYS` folds the section to its title (see below) |
-| Status line | the model running, frames per second, detect and preprocess milliseconds, the preprocess mode, the video's milliseconds while it is shown (`Stream 2.3 ms`), `Showing raw`, `No signal`, and the messages the window flashes, with a capital first letter (`New round`, `Camera turned ...`) |
+| Keys | first a `Model`, a `Count`, and a `Camera` dropdown (see below), then every key, as a button where the page has one (see the Page button column under [Keys](#keys)); the current number of players is filled in. The keys sit in five rows: table (`1-5`, `R`, `X`, `U`, `M`, `Shift+R`, `Shift+1-5`, then the decks button, see [Decks in the shoe](#decks-in-the-shoe)), overlay (`G`, `N`), image (`P`, `Shift+V`, `< >`), camera (`C Shift+C`, `Q`), and more (`E`, `S`). Each key sits above what it does; `1-5` and `< >` have their buttons below. A row wraps onto more lines when the page is narrow. `S` is grey: it has no button, so type it on the page. `Shift+1-5` is grey too, since its buttons are on the Hands lines instead. The arrow after `KEYS` folds the section to its title (see below) |
+| Status line | the model running, frames per second, detect and preprocess milliseconds, the preprocess mode, the video's milliseconds while it is shown (`Stream 2.3 ms`), `Showing raw`, `No signal`, and the messages the reader flashes, with a capital first letter (`New round`, `Camera turned ...`) |
 
 The page needs no reload. It changes within a frame of the reader, and a message
 shorter than a frame still appears once. The reader sends the page an update
@@ -322,7 +312,7 @@ per second stay current. If the reader stops, the status line says
 `Not connected`, and the page catches up by itself once the reader is back.
 
 **Buttons.** A button does exactly what its key does, with the same message on
-the page and in the window: new round, new shoe, players, reconnect, and so on.
+the page and on the video: new round, new shoe, players, reconnect, and so on.
 The reader acts on it at its next frame. Several presses at once, or a button
 and a key together, are taken one per frame in order, so each sees what the one
 before did (a second turn turns the already-turned view) and each message
@@ -331,8 +321,7 @@ quitting cannot be undone from the page.
 
 **Merging from the page.** The `M` button opens two number fields in its
 place: the card to fold in, then the card it joins. `Enter` in the first field
-moves to the second, and `Enter` with both filled merges, as `M` does in the
-window. `Esc`, or clicking away from both fields, closes them unchanged.
+moves to the second, and `Enter` with both filled merges, as typing `M` does. `Esc`, or clicking away from both fields, closes them unchanged.
 
 **Outcome cues.** The Hands lines show how each hand stands. A player
 blackjack sets off confetti over the whole page for about 3.25 seconds, once
@@ -346,7 +335,7 @@ face down and a total of 17 or more, or bust. The dealer stands on soft 17. A
 blackjack pushes only against a dealer blackjack. When the operating system
 asks for reduced motion, the page skips the confetti and holds the dealer's
 amber outline still; the glows and tags stay. The cues are on the page only:
-the window, the terminal, and the `--log` CSV are unchanged.
+the video, the terminal, and the `--log` CSV are unchanged.
 
 **Odds row.** A row of tiles under a hand gives its chances as whole
 percentages. Each tile has a short bold label over a large percentage, so the
@@ -386,28 +375,25 @@ fold the Keys section to its title and give Hands the room. Do the same to
 open it again. The arrow points down when the section is open and right when
 it is folded. `K` does nothing while a seat name or a dropdown has the
 focus. The browser remembers the choice, so a reload keeps it. `K` is a page
-key only: the reader window does not use it.
+key only: the reader does not use it.
 
 **Renaming players.** Click a seat's name under Hands (`P1`, `DEALER`) to type
 the player's name, up to 16 characters. Enter saves it; Escape, or clicking away
-without a change, cancels. The new name shows on the page and in the window's
-Game view within a frame, with a message such as `P1 is now Ann`. Clear the
+without a change, cancels. The new name shows on the page and in the video's
+zone label within a frame, with a message such as `P1 is now Ann`. Clear the
 field and press Enter to go back to `P1`. A name longer than 16 characters, or a
 seat not at the table, is refused with a message. Names are saved in
 `data/seats.json`, so they come back when the reader restarts, and they belong to
-the seat, whatever the player count. The page, the Game view, and the zone
-labels on the video use them; the terminal and the `--log` CSV keep the seat ids
-(`P1`), so `evaluate.py` scores any run. In a small window the Game view
-shortens a long name to fit, ending it in `..`, so the cards keep their room. A
-zone label stays inside its zone: where the zone narrows towards its top edge, or
+the seat, whatever the player count. The page and the zone labels on the video
+use them; the terminal and the `--log` CSV keep the seat ids (`P1`), so
+`evaluate.py` scores any run. A zone label stays inside its zone: where the zone narrows towards its top edge, or
 an edited zone has a notch there, the label moves down, at most to the zone's middle, and a name that still crosses the
-outline is shortened the same way. A zone too small for any label shows none. The
-window draws letters outside plain ASCII (such as `é`) as `?`. OTHER cannot be renamed, and there is no renaming
-from the window. Both lines of a split seat rename the same seat.
+outline is shortened to fit, ending it in `..`. A zone too small for any label shows none. The
+video's labels draw letters outside plain ASCII (such as `é`) as `?`. OTHER cannot be renamed. Both lines of a split seat rename the same seat.
 
 **Splitting a pair.** A `Split` button appears on a player's line while it holds
 exactly two face-up cards of equal value (a jack and a queen are a pair of tens).
-Clicking it does what `Shift+1` to `Shift+5` do in the window, with the same
+Clicking it does what `Shift+1` to `Shift+5` do, with the same
 message; a split line's `Join` button undoes it. The dealer and OTHER lines never
 have either button.
 
@@ -430,10 +416,10 @@ stays.
 and Uston APC (see [Counting systems](#seats-hands-and-the-count)). The reader starts on
 `COUNT_SYSTEM` in `settings.py`. Choose another and the reader recounts every
 card seen this shoe in it at once. The terminal prints
-`--- counting with Uston APC: running count +3 ---`, and both the page and the
-window flash `counting with Uston APC`. The count title, the running and true
+`--- counting with Uston APC: running count +3 ---`, and the page and the
+video flash `counting with Uston APC`. The count title, the running and true
 counts, the grid's value column and shading, and the `--log` running count all
-follow. The window has no key for it. The next start uses `COUNT_SYSTEM` again.
+follow. There is no key for it. The next start uses `COUNT_SYSTEM` again.
 
 **Switching cameras.** The `Camera` dropdown lists `Camera 0` to `Camera 5`, with
 the one in use selected; choosing one opens it, as `Shift+C` does for the next
@@ -442,13 +428,10 @@ camera (see [Switching cameras](#switching-cameras)).
 **Changing the decks.** The decks button ends the table row of the Keys
 section; see [Decks in the shoe](#decks-in-the-shoe).
 
-**Without a window.** `--no-display --web` runs the reader with no window: the
-page shows the video and everything else, and its buttons and keys drive it. Quit with the page's `Q` button,
-or Ctrl+C in the terminal. Use it when the computer at the table has no screen
-to spare, or to watch from a phone across the room.
-
-`V` and `L` change only the window's sidebar, so with `--web` they do nothing
-you can see. Without `--web` the window looks exactly as before.
+**Without a page.** `--no-display` runs the reader headless: no page is served
+and nothing is drawn. Use it to log a video file, as in
+`python read.py --source round1.mp4 --log round1.csv --no-display`. Stop a live
+source with Ctrl+C.
 
 **Port.** The page is served on `WEB_PORT` in `settings.py` (8765). If another
 program has it, the reader stops with
@@ -476,7 +459,7 @@ The reader starts with `DECKS` decks in the shoe, from `settings.py`: 1, 2, or
 section, shows the current number and cycles 1, 2, 3, 1 on each click. The
 terminal prints `--- 2 decks: running count +1, 103 cards left ---` (with
 `, 2 face down` before the dashes while face-down cards are unrevealed), and both
-the page and the window flash `2 decks`. The window has no key for it.
+the page and the video flash `2 decks`. There is no key for it.
 
 Changing the number recounts the cards already seen against the new shoe.
 Nothing is cleared, so press `Shift+R` as well when the decks were reshuffled.
@@ -571,7 +554,7 @@ placed after every copy of its name was counted is not held: it is a
    Mac with a cable; it works the same way.
 
 **Camera permission (macOS).** The first time, macOS asks whether Terminal or
-VS Code may use the camera. If you missed it, the window stays black: allow it
+VS Code may use the camera. If you missed it, the page's video stays black: allow it
 under System Settings > Privacy & Security > Camera, then restart the terminal.
 
 **Sony a6700 (for a full table)**
@@ -588,7 +571,7 @@ under System Settings > Privacy & Security > Camera, then restart the terminal.
 #### Camera disconnects
 
 If a live camera sends no new frame for two seconds (a cable pulled, a capture
-card losing power, the iPhone unlocked or picked up), the window keeps the last
+card losing power, the iPhone unlocked or picked up), the video keeps the last
 frame and shows `no signal: press C to reconnect`. The terminal prints
 `no signal from source ...`. While there is no signal nothing is detected, so
 the cards, the round, and the count stay as they were. The tracker's clock
@@ -597,7 +580,7 @@ signal was lost.
 
 Fix the cable or wake the phone, then press `C`. The reader releases the camera
 and opens the same `--source` again at the same width and height. The terminal
-and the window say whether it worked; if not, press `C` again. A camera can
+and the page say whether it worked; if not, press `C` again. A camera can
 open and still send no picture: the no-signal message then stays until a new
 frame arrives, and `C` can be pressed again. `C` never
 switches to another camera number; `Shift+C` does (see below). If the numbers
@@ -614,7 +597,7 @@ The bottom bar names the camera in use (`cam 1`), and the terminal prints
 `switched to camera 1 at 1920x1080`.
 
 - The new camera is opened before the old one is let go. If it does not open,
-  the old one keeps running and the window flashes `camera 3 not found`, or
+  the old one keeps running and the page flashes `camera 3 not found`, or
   `no other camera found` when `Shift+C` finds none.
 - Each number that does not open pauses the video for a moment while it is tried.
 - A switch starts a new round, as `R` does. The count is kept, and cards
@@ -663,7 +646,7 @@ the highlights clipped to white), or `flat0.55` or `flat0.35` (hazy, low contras
 `--csv bench.csv` narrow or record a run. The full run takes about 11 minutes
 on a CPU; the results are in [results.md](results.md#preprocessing-for-dim-and-bright-light).
 
-The window shows the preprocessed frame, so you see what the detector sees.
+The video shows the preprocessed frame, so you see what the detector sees.
 Press `Shift+V` to compare with the raw camera frame; the bottom bar then says
 `showing raw`. The detector always gets the preprocessed frame, and `S` always
 saves the raw one, so saved frames stay true to the camera for labelling.
@@ -684,7 +667,7 @@ at the top of the image.
 
 **Adjusting the zones.** If the template does not fit your table, press `E`.
 Every zone gets a white handle on each corner and a yellow `+` at the middle of
-each edge:
+each edge. Drag on the page's video to edit them:
 
 | Mouse | Effect |
 |---|---|
@@ -695,11 +678,9 @@ each edge:
 | right-click inside a zone | resets it to the template shape, removing added corners |
 
 A click grabs the nearest handle within reach, which is a little wider than the
-drawn handle. A drag past the frame edge stops at the edge; a handle left on the
-right or bottom edge can be grabbed from just outside the video.
+drawn handle. A drag past the frame edge stops at the edge.
 
-**On the browser page.** With `--web`, the same mouse actions work on the
-page's video. Start with `E`, the `E` button under Keys, or the pencil
+**On the browser page.** Start with `E`, the `E` button under Keys, or the pencil
 `Edit zones` button on the Stream bar. While editing, the button is yellow
 and reads `Save zones`. The video gets a yellow outline and a crosshair
 pointer, and a strip under it lists the mouse controls. A drag works at every
@@ -707,8 +688,7 @@ Stream size and with the view turned. A finger drag works the same on a
 tablet. The page draws the zone being dragged in yellow at once. The video
 catches up a frame or two later, and the yellow preview then disappears.
 What the reader shows, and saves, is the result. A right-click is not
-previewed; the video shows it a frame later. Editing in the OpenCV window
-still works as before.
+previewed; the video shows it a frame later.
 
 Press `E` again to save and lock. Layouts are saved to `data/seats.json`, **one
 per player count**, and work at any camera resolution:
@@ -723,7 +703,7 @@ per player count**, and work at any camera resolution:
 
 Cards keep being read while you edit, and each card's seat follows the zones as you move them.
 While editing, the detector runs on one frame in three (`EDIT_DETECT_EVERY` in
-`read.py`), so the window keeps handling the mouse even when detection is slow.
+`read.py`), so the video keeps up with a drag even when detection is slow.
 
 **Hands.** Each seat's cards make one hand. Aces count 11 unless that busts,
 then 1. Face-down cards are left out of the total and shown as `+1 hidden`.
@@ -775,10 +755,10 @@ favours the dealer.
 - **Cards left** is 52 per deck in the shoe (see [Decks in the shoe](#decks-in-the-shoe))
   minus the face cards seen: the unseen copies, one per card per deck. It is
   the same figure everywhere: the page's `Left`, the sum of the Cards Left
-  grid's right-hand column, the window's count line, the terminal, and the pool
+  grid's right-hand column, the terminal, and the pool
   the odds draw from. Face-down cards that were dealt and never turned up (swept
   away face down, for example) stay in it, since any of them could be any unseen
-  card; the page, the window, and the terminal name them beside it
+  card; the page and the terminal name them beside it
   (`Left 99/104 · 2 face down`). They do not change the running count.
 - **The true count's decks left** leaves those face-down cards out: they are gone
   from the shoe. With 99 unseen and 2 face down, it divides by 97 cards.
@@ -797,7 +777,7 @@ favours the dealer.
 
 The [browser dashboard](#browser-dashboard) ends each player seat's line with a
 tip, a coloured pill: amber for hit, green for stand, blue for double, purple
-for split. The window shows no tips.
+for split.
 
 **Plays.** `cardReader/tips.py` works out what each play is worth on average,
 in bets, against the unseen cards (the same cards the odds use):
@@ -1172,7 +1152,7 @@ however fast the camera.
 | Problem | Likely cause | Fix |
 |---|---|---|
 | `ModuleNotFoundError: No module named 'cv2'` | another virtual environment is active | `deactivate`, then `source .venv/bin/activate` in the project folder; check `which python` |
-| Reader window is black | camera permission not granted | System Settings > Privacy & Security > Camera, allow Terminal or VS Code, restart it |
+| The page's video is black | camera permission not granted | System Settings > Privacy & Security > Camera, allow Terminal or VS Code, restart it |
 | Wrong camera opens | camera numbers change when an iPhone connects or disconnects | `python read.py --list-cameras` shows a snapshot from each number |
 | The phone's view is plain grey | it points at a plain surface, the lens is blocked, or it is too close to focus | aim it at the table from 50 cm or more; `--list-cameras` marks such a camera as nearly blank |
 | `Could not open video source` | the camera is in use or not connected | close other apps using it (FaceTime, Zoom, Photo Booth); wake the iPhone camera |
@@ -1180,14 +1160,12 @@ however fast the camera.
 | Bottom bar says CAPTURE MODE | no model at `MODEL_PATH` | check `models/cards/weights/best.pt` exists, or train one |
 | Cards on screen but none get a number | detections too weak, or the camera is too far | see [Tuning the reader](#tuning-the-reader); move the camera closer |
 | Thin grey boxes clutter the table | detections not matched to a confirmed card: cards still settling, or stray boxes | press `G` to hide them; a one-frame misread of a confirmed card's corner keeps the card's colour, not grey |
-| Keys do nothing | the terminal has focus, not the window | click the reader window first |
-| The window close button does not quit | OpenCV reopens the window | press `Q`, or Ctrl+C in the terminal |
+| Keys do nothing | the page does not have focus, or a text field or dropdown does | click the page outside its text fields and dropdowns |
 | Training stops with an out-of-memory error | batch too large for the GPU | `BATCH_SIZE = 4` in `settings.py` |
 | Training reports `device=cpu` and is very slow | wrong environment, or no GPU support | activate this project's `.venv`; on a Mac check `python -c "import torch; print(torch.backends.mps.is_available())"` |
 | An export says `skip ... boxes are whole cards` | it is labelled around whole cards, not corners | relabel the corners in Roboflow and export again |
 | Zones in odd places after starting | a layout saved earlier was loaded | press `E`, then right-click inside each zone to reset it, or delete `data/seats.json` |
-| Dragging misses the handles in a resized or Retina window | the window is scaled, so handles are drawn smaller than they are in the video | press on the handle's centre; the grab area is wider than the drawn handle |
-| A drag does nothing, or starts away from where you pressed | on macOS the window reads the pointer when it handles the click, which waits for the detector | hold still for a moment after pressing; if it persists, raise `EDIT_DETECT_EVERY` in `read.py` |
+| The video lags behind a zone drag | the detector is slow, so the reader's frames catch up late | the page's yellow preview shows the drag at once; if the lag bothers you, raise `EDIT_DETECT_EVERY` in `read.py` |
 | `yolo val` results end up in `runs/detect/` | relative `project=` path | use `project="$PWD/models"` as in [Validate a model on its own](training.md#5-validate-a-model-on-its-own) |
 
 ## Known limitations

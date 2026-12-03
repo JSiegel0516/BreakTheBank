@@ -2,7 +2,7 @@
 and the buttons the page offers in place of keys.
 
 build_snapshot depends only on its arguments, so it can be tested without a camera,
-a window, or a server. Every value is a JSON type. "timing" changes on almost every
+a page, or a server. Every value is a JSON type. "timing" changes on almost every
 frame, so the server leaves it out when deciding whether anything changed.
 Each hand carries the figures for its odds tiles (see _hand): the next card's odds and the
 stand odds for a player hand, and the dealer's final totals and an insurance call for the dealer.
@@ -20,13 +20,13 @@ Choosing a camera posts "switch_camera" with its number as "index", for read.swi
 The decks button posts "cycle_decks", for Reader.cycle_decks; there is no key for it.
 The merge button opens two number fields on the page and posts "merge" with "from"
 (the card to fold in) and "to" (the card it joins), which read.py passes to
-Reader.merge_cards instead of pressing M, the window's way to type the numbers.
+Reader.merge_cards instead of pressing M, which starts typing the numbers.
 A key typed on the page posts "key" with the key's name (its KeyboardEvent.key), which
-read.page_key_code turns into the window's key code. The video's size buttons post
+read.page_key_code turns into a key code. The video's size buttons post
 "stream_scale" with a STREAM_SCALES name, for read.VideoStream.
 
 Each entry of the keys list names its group (KEY_GROUPS): table, overlay, image,
-camera, or window. The page shows each group's keys side by side on one row.
+camera, or more (E, S). The page shows each group's keys side by side on one row.
 """
 from __future__ import annotations
 
@@ -53,7 +53,7 @@ from ..table import OTHER, Hand
 from ..tips import Tip, bet_tip, tip
 
 # The page's buttons, by the KEY_LIST key they stand for: (action name, the key it presses).
-# Keys left out (V, L, S) have no button: type them in the window or on the page. Shift+1-5 has its
+# S has no button: type it on the page. Shift+1-5 has its
 # buttons on the hands instead. E's button sits in the Keys list, and the page's pencil button posts it too.
 # The merge button posts its card numbers rather than pressing M (see read.page_keys).
 BUTTONS = {
@@ -80,7 +80,7 @@ KEY_GROUPS = {
     "G": "overlay", "N": "overlay",
     "P": "image", "Shift+V": "image", "< >": "image",
     "C Shift+C": "camera", "Q": "camera",
-    "E": "window", "V": "window", "L": "window", "S": "window",
+    "E": "more", "S": "more",
 }
 
 
@@ -101,7 +101,7 @@ def build_snapshot(reader: Reader, *, fps: float, stage_ms: dict[str, float], no
     in, "choices": [{"id", "name"}]}. Each grid row's "value" is its rank's value in that system.
 
     stage_ms: smoothed milliseconds per stage; "detect", "preprocess", and "stream" are shown.
-    showing_raw: the window shows the raw camera frame rather than the preprocessed one.
+    showing_raw: the video shows the raw camera frame rather than the preprocessed one.
     flash: Hud.pop_flash(), a message (text, seconds) flashed since the last snapshot, or None.
     model: the model dropdown, {"current": weights path or None, "choices": [{"path", "label"}]}
     (read.LiveDetector.snapshot), passed through as it is.
@@ -177,7 +177,7 @@ def _editing(reader: Reader) -> dict | None:
 
 
 def _key(key: str, label: str) -> dict:
-    """One entry of the keys list: its page buttons (none for a window-only key) and the row it sits on."""
+    """One entry of the keys list: its page buttons (none for a key without one) and the row it sits on."""
     buttons = [{"action": action, "text": text} for action, text in BUTTONS.get(key, [])]
     return {"key": key, "label": label, "buttons": buttons, "group": KEY_GROUPS[key]}
 

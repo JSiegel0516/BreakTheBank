@@ -10,7 +10,7 @@ Reading (read.py):
     hud.py       -> the overlay
     strategy.py  -> the basic strategy play for each hand
     tips.py      -> the page's tips: the play the unseen cards favour, and bet tips for empty seats
-    sidebar/     -> the browser dashboard (read.py --web): the count, grid, and hands on a web page
+    sidebar/     -> read.py's browser page: the video, count, grid, and hands
     cards.py holds the Detection, Card and Event types these pass around.
 
 Training (train.py):

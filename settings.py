@@ -67,7 +67,7 @@ ROUND_END_SECONDS = 3.0    # no card visible for this long ends the round
 COPY_HOLD_SECONDS = 1.5    # with DECKS above 1: a second copy placed beside a card of its name is counted only
                            # once both were seen together this long, so one card read twice is not counted twice.
                            # 0 counts it at once.
-WEB_PORT = 8765            # port of the browser dashboard (read.py --web); change it if another program uses it
+WEB_PORT = 8765            # port of read.py's browser page; change it if another program uses it
 STREAM_SCALE = "full"      # the page's video size at start: "full", "half", or "quarter" of the frame's width and
                            # height. Smaller costs less to send; detection always sees the full frame.
 

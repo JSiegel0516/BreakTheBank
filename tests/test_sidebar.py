@@ -112,9 +112,9 @@ def test_snapshot_holds_the_count_grid_hands_and_status(reader):
     assert keys["X"]["buttons"] == [{"action": "rescan", "text": "x"}]
     assert [button["text"] for button in keys["1-5"]["buttons"]] == ["1", "2", "3", "4", "5"]
     assert keys["N"]["buttons"] == [{"action": "placement_numbers", "text": "n"}]
-    assert keys["S"]["buttons"] == keys["V"]["buttons"] == keys["L"]["buttons"] == []
+    assert keys["S"]["buttons"] == [] and "V" not in keys and "L" not in keys   # the pixel sidebar's keys are gone
     assert keys["E"]["buttons"] == [{"action": "edit_zones", "text": "e"}]
-    assert (keys["1-5"]["group"], keys["G"]["group"], keys["E"]["group"]) == ("table", "overlay", "window")
+    assert (keys["1-5"]["group"], keys["G"]["group"], keys["E"]["group"]) == ("table", "overlay", "more")
     assert (snapshot["preprocess"], snapshot["showing_raw"], snapshot["no_signal"]) == ("off", True, False)
     assert snapshot["model"] == MODEL
     assert snapshot["camera"] == CAMERA
@@ -435,7 +435,7 @@ def test_every_key_has_one_page_group_and_each_group_is_one_run_of_the_list():
     assert set(KEY_GROUPS) == {key for key, _ in KEY_LIST}
     groups = [KEY_GROUPS[key] for key, _ in KEY_LIST]
     rows = [group for i, group in enumerate(groups) if i == 0 or group != groups[i - 1]]
-    assert rows == ["table", "overlay", "image", "camera", "window"]   # each group's keys are consecutive
+    assert rows == ["table", "overlay", "image", "camera", "more"]   # each group's keys are consecutive
 
 
 def test_the_page_has_a_keys_fold_button_and_a_note_under_the_title():
@@ -670,7 +670,7 @@ def test_the_page_writes_labels_in_sentence_case_and_keeps_headings_and_tile_lab
                   '<span class="label">Tens &amp; aces</span>', '<span class="label">Aces</span>',
                   'title="Split into two hands">Split</button>', 'title="Make one hand again">Join</button>',
                   "Face down, never revealed: ${unrevealed}", '<div id="countBody">Waiting for read.py ...</div>',
-                  "Not connected: is read.py --web running?", "No signal: press C to reconnect",
+                  "Not connected: is read.py running?", "No signal: press C to reconnect",
                   "<span>Model ${esc(modelName(snapshot.model))}</span>",
                   "<span>Detect ${t.detect_ms.toFixed(1)} ms</span>",
                   "<span>Prep ${esc(snapshot.preprocess)} ${t.preprocess_ms.toFixed(1)} ms</span>",

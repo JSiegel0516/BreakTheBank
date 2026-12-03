@@ -12,7 +12,7 @@ import pytest
 
 import read
 from cardReader.cards import Detection
-from cardReader.hud import SIDEBAR, Hud
+from cardReader.hud import Hud
 from cardReader.sidebar.server import SidebarServer
 from cardReader.tracker import TrackerConfig
 from read import STAGES, StageTimer, VideoStream, capture_time, page_key_code, reconnect
@@ -57,12 +57,41 @@ class FakeCamera:
         pass
 
 
-def run_reader(monkeypatch, tmp_path, cam, keys, detect, *args, make_detector=None):
-    """Run read.main() on a fake camera and detector with no real window, pressing one of `keys` per frame.
-    args: extra command-line arguments. Saved frames go to tmp_path / "frames". Every model load
-    returns detect, unless make_detector is given: then each load calls make_detector(weights).
-    The camera runs at the tracker's nominal rate: read n is captured at n * FRAME seconds.
-    Returns the arguments of every Detector built, in order: the positional ones, then a dict of the keywords."""
+class KeyServer:
+    """Stands in for SidebarServer: types one of `keys` on the page per frame (255: none), and records
+    what read.py publishes. `watching`: a page has the video open, so every frame is drawn and encoded."""
+
+    watching = True
+
+    def __init__(self, keys, host, port):
+        self.keys, self.host, self.port = iter(keys), host, port
+        self.published, self.frames, self.closed = [], [], False
+        self.url = f"http://{host}:{port}/"
+
+    def publish(self, snapshot):
+        self.published.append(snapshot)
+
+    def publish_frame(self, jpeg):
+        self.frames.append(cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_COLOR))
+
+    def drain_actions(self):
+        key = next(self.keys, None)
+        assert key is not None, "the test ran out of keys before q"
+        return [] if key == 255 else [{"action": "key", "key": chr(key)}]
+
+    def close(self):
+        self.closed = True
+
+
+def run_reader(monkeypatch, tmp_path, cam, keys, detect, *args, make_detector=None, server=None):
+    """Run read.main() on a fake camera and detector, typing one of `keys` on the page per frame.
+    server: makes the page's server from (host, port); default a KeyServer typing `keys`. Servers
+    made are in run_reader.servers. args: extra command-line arguments. Saved frames go to
+    tmp_path / "frames". Every model load returns detect, unless make_detector is given: then each
+    load calls make_detector(weights). The camera runs at the tracker's nominal rate: read n is
+    captured at n * FRAME seconds. The browser is never opened; the addresses it would open are in
+    run_reader.opened. Returns the arguments of every Detector built, in order: the positional ones,
+    then a dict of the keywords."""
     monkeypatch.setattr(read, "Camera", lambda *a: cam)
     monkeypatch.setattr(read, "capture_time", lambda camera: camera.reads * FRAME)
     detect.device_used = "mps"
@@ -78,10 +107,11 @@ def run_reader(monkeypatch, tmp_path, cam, keys, detect, *args, make_detector=No
     monkeypatch.setattr(read, "live_model", lambda path: None)
     monkeypatch.setattr(read.SeatLayout, "load", staticmethod(lambda *a: None))
     monkeypatch.setattr(read.settings, "FRAMES_DIR", str(tmp_path / "frames"))
-    pressed = iter(keys)
-    monkeypatch.setattr(read.cv2, "waitKey", lambda ms: next(pressed))
-    for name in ("imshow", "namedWindow", "setMouseCallback", "destroyAllWindows"):
-        monkeypatch.setattr(read.cv2, name, lambda *a: None)
+    run_reader.servers, run_reader.opened = [], []
+    make_server = server or (lambda host, port: KeyServer(keys, host, port))
+    monkeypatch.setattr(read, "SidebarServer", lambda *a: run_reader.servers.append(make_server(*a))
+                        or run_reader.servers[-1])
+    monkeypatch.setattr(read.webbrowser, "open", run_reader.opened.append)
     (tmp_path / "x.pt").touch()
     monkeypatch.setattr(sys, "argv", ["read.py", "--model", str(tmp_path / "x.pt"), "--players", "3", *args])
     read.main()
@@ -234,10 +264,10 @@ def test_a_turn_while_editing_detects_on_the_next_frame_so_cards_keep_their_numb
     assert events[0][2] == 1
 
 
-def test_editing_detects_every_third_frame_reuses_the_cards_and_drains_the_mouse(monkeypatch, tmp_path):
+def test_editing_detects_every_third_frame_and_reuses_the_cards(monkeypatch, tmp_path):
     cam = FakeCamera()
-    detected, fed, drained = [], [], []
-    process, drain = read.Reader.process, read.wait_key_draining_mouse
+    detected, fed = [], []
+    process = read.Reader.process
 
     def detect(frame):
         detected.append(cam.reads)
@@ -247,98 +277,58 @@ def test_editing_detects_every_third_frame_reuses_the_cards_and_drains_the_mouse
         fed.append(len(dets))
         return process(self, frame, dets, now)
 
-    def watched_drain(budget_ms):
-        drained.append(cam.reads)
-        return drain(budget_ms)
-
     monkeypatch.setattr(read.Reader, "process", watched_process)
-    monkeypatch.setattr(read, "wait_key_draining_mouse", watched_drain)
     monkeypatch.setattr(read.settings, "SEATS_FILE", str(tmp_path / "seats.json"))
     keys = [255, ord("e")] + [255] * 5 + [ord("e"), 255, ord("q")]  # E after read 2 starts editing, after 8 ends it
     run_reader(monkeypatch, tmp_path, cam, keys, detect)
 
     assert detected == [1, 2, 4, 7, 9, 10]   # every frame, then one in three while editing, then every frame again
     assert fed == [1] * 10                  # frames without a detection pass reuse the last cards
-    assert drained == [3, 4, 5, 6, 7, 8]
     assert (tmp_path / "seats.json").exists()
 
 
-def test_draining_the_mouse_stops_at_a_key_or_when_the_time_is_up(monkeypatch):
-    calls = []
-
-    def wait_key(ms):
-        calls.append(ms)
-        time.sleep(0.002)
-        return ord("v") if len(calls) == 3 else -1
-
-    monkeypatch.setattr(read.cv2, "waitKey", wait_key)
-    assert read.wait_key_draining_mouse(1000) == ord("v") and calls == [1, 1, 1]
-    calls.clear()
-    monkeypatch.setattr(read.cv2, "waitKey", lambda ms: calls.append(ms) or -1)
-    start = time.perf_counter()
-    assert read.wait_key_draining_mouse(20) == -1
-    assert time.perf_counter() - start >= 0.02 and len(calls) > 1
-
-
-class FakeServer:
-    """Stands in for SidebarServer: records what read.py publishes. `watching`: a page has the video open."""
-
-    watching = False
-
-    def __init__(self, host, port):
-        self.host, self.port, self.published, self.frames, self.closed = host, port, [], [], False
-        self.url = f"http://{host}:{port}/"
-
-    def publish(self, snapshot):
-        self.published.append(snapshot)
-
-    def publish_frame(self, jpeg):
-        self.frames.append(cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_COLOR))
-
-    def drain_actions(self):
-        return []
-
-    def close(self):
-        self.closed = True
-
-
-@pytest.mark.parametrize("web", [False, True])
-def test_web_moves_the_sidebar_to_the_page_and_publishes_every_frame(monkeypatch, capsys, tmp_path, web):
-    servers, widths = [], []
-    draw = read.Hud.draw
-
-    def watched_draw(self, *args, **kw):
-        canvas = draw(self, *args, **kw)
-        widths.append(canvas.shape[1])
-        return canvas
-
-    monkeypatch.setattr(read.Hud, "draw", watched_draw)
-    monkeypatch.setattr(read, "SidebarServer", lambda *a: servers.append(FakeServer(*a)) or servers[-1])
+def test_the_reader_serves_the_page_opens_it_and_publishes_every_frame(monkeypatch, capsys, tmp_path):
     keys = [255, ord("r"), 255, ord("q")]
-    run_reader(monkeypatch, tmp_path, FakeCamera(), keys, lambda frame: [], *(["--web"] if web else []))
+    run_reader(monkeypatch, tmp_path, FakeCamera(), keys, lambda frame: [])
 
-    if not web:
-        assert servers == [] and widths == [640 + round(SIDEBAR * 640)] * 4
-        return
-    server = servers[0]
+    (server,) = run_reader.servers
+    url = f"http://127.0.0.1:{read.settings.WEB_PORT}/"
     assert (server.host, server.port, server.closed) == ("127.0.0.1", read.settings.WEB_PORT, True)
-    assert f"dashboard at http://127.0.0.1:{read.settings.WEB_PORT}/" in capsys.readouterr().out
-    assert widths == [640] * 4
-    assert len(server.published) == 4
-    assert server.frames == []                              # no page has the video open: nothing is encoded
+    assert f"dashboard at {url}" in capsys.readouterr().out
+    assert run_reader.opened == [url]                         # opened in the default browser
+    assert len(server.published) == len(server.frames) == 4  # a snapshot and a video frame per frame
     flashes = [snapshot["flash"] for snapshot in server.published]
     assert flashes == [None, None, {"text": "new round: numbering restarts at 1", "seconds": 1.5}, None]
 
 
-class WatchedServer(FakeServer):
-    watching = True
+class FileCamera(FakeCamera):
+    """A video file of `frames` flat frames, after which read() fails."""
+
+    is_file, source, label = True, "round1.mp4", "file"
+
+    def __init__(self, frames):
+        super().__init__()
+        self.frames = frames
+
+    def read(self):
+        if self.reads >= self.frames:
+            return False, None
+        return super().read()
 
 
-@pytest.mark.parametrize(("scale", "size", "window"), [("full", (640, 360), True), ("quarter", (160, 90), True),
-                                                        ("half", (320, 180), False)])
-def test_a_watched_page_gets_every_drawn_frame_at_the_stream_scale_with_or_without_the_window(
-        monkeypatch, tmp_path, scale, size, window):
-    servers, drawn = [], []
+def test_no_display_runs_headless_with_no_page_and_nothing_drawn(monkeypatch, tmp_path):
+    drawn = []
+    monkeypatch.setattr(read.Hud, "draw", lambda *a, **kw: drawn.append(1))
+    cam = FileCamera(5)
+    detectors = run_reader(monkeypatch, tmp_path, cam, [], lambda frame: [], "--no-display")
+
+    assert len(detectors) == 1 and cam.reads == 5          # every frame of the file, then the end stops it
+    assert run_reader.servers == [] and run_reader.opened == [] and drawn == []
+
+
+@pytest.mark.parametrize(("scale", "size"), [("full", (640, 360)), ("quarter", (160, 90)), ("half", (320, 180))])
+def test_a_watched_page_gets_every_drawn_frame_at_the_stream_scale(monkeypatch, tmp_path, scale, size):
+    drawn = []
     draw = read.Hud.draw
 
     def watched_draw(self, *args, **kw):
@@ -347,18 +337,13 @@ def test_a_watched_page_gets_every_drawn_frame_at_the_stream_scale_with_or_witho
 
     monkeypatch.setattr(read.Hud, "draw", watched_draw)
     monkeypatch.setattr(read.settings, "STREAM_SCALE", scale)
-    monkeypatch.setattr(read, "SidebarServer", lambda *a: servers.append(WatchedServer(*a)) or servers[-1])
     cam = FakeCamera(level=200)
-    keys = [255, 255, ord("q")] if window else []
-    args = ["--web"] if window else ["--web", "--no-display"]
-    if not window:  # with no window, quit from the page after three frames
-        monkeypatch.setattr(WatchedServer, "drain_actions",
-                            lambda self: [{"action": "quit"}] if len(self.published) == 3 else [])
-    run_reader(monkeypatch, tmp_path, cam, keys, lambda frame: [], *args)
+    run_reader(monkeypatch, tmp_path, cam, [255, 255, ord("q")], lambda frame: [])
 
-    server = servers[0]
+    (server,) = run_reader.servers
     assert len(server.frames) == len(drawn) == 3
     assert {frame.shape[1::-1] for frame in server.frames} == {size}
+    assert {image.shape[1::-1] for image in drawn} == {(640, 360)}   # drawn at the frame's size, then shrunk
     assert abs(int(server.frames[0][10, 10, 0]) - int(drawn[0][10, 10, 0])) <= 3  # the drawn frame, as JPEG
     assert server.published[-1]["stream"] == {"scale": scale, "choices": ["full", "half", "quarter"],
                                               "size": list(size)}
@@ -405,6 +390,7 @@ class PostingCamera(FakeCamera):
         self.servers, self.posts = servers, posts
 
     def read(self):
+        assert self.reads < 200, "the test never posted quit"
         for action in self.posts.get(self.reads + 1, []):
             body = json.dumps(action if isinstance(action, dict) else {"action": action}).encode()
             request = urllib.request.Request(self.servers[0].url + "action", data=body,
@@ -413,7 +399,7 @@ class PostingCamera(FakeCamera):
         return super().read()
 
 
-def run_with_page(monkeypatch, tmp_path, posts, keys, *args, detect=lambda frame: [], make_detector=None):
+def run_with_page(monkeypatch, tmp_path, posts, *args, detect=lambda frame: [], make_detector=None):
     """Run read.main() with a real dashboard on a free port, pressing page buttons per `posts`.
     make_detector: as for run_reader.
     Returns (the server, the key codes Reader.handle_key received other than 255, the camera)."""
@@ -430,15 +416,14 @@ def run_with_page(monkeypatch, tmp_path, posts, keys, *args, detect=lambda frame
         servers.append(RecordingServer(host, 0))
         return servers[-1]
 
-    monkeypatch.setattr(read, "SidebarServer", open_server)
     cam = PostingCamera(servers, posts)
-    run_reader(monkeypatch, tmp_path, cam, keys, detect, "--web", *args, make_detector=make_detector)
+    run_reader(monkeypatch, tmp_path, cam, [], detect, *args, make_detector=make_detector, server=open_server)
     return servers[0], handled, cam
 
 
 def test_page_buttons_reach_the_key_handler_and_flash_like_their_keys(monkeypatch, capsys, tmp_path):
     posts = {2: ["new_round"], 3: ["players_5"], 4: ["reconnect"], 5: ["dance"], 6: ["quit"]}
-    server, handled, cam = run_with_page(monkeypatch, tmp_path, posts, [255] * 10)
+    server, handled, cam = run_with_page(monkeypatch, tmp_path, posts)
 
     assert handled == [ord("r"), ord("5"), ord("q")]       # reconnect is read.py's, like the C key
     assert cam.reopened == 1
@@ -453,7 +438,7 @@ def test_a_page_rename_reaches_the_reader_and_the_next_snapshot(monkeypatch, tmp
     monkeypatch.setattr(read.settings, "SEATS_FILE", str(seats_file))
     posts = {2: [{"action": "rename_seat", "seat": "P1", "name": "Ann"}],
              3: [{"action": "rename_seat", "seat": "P9", "name": "Bo"}], 4: ["quit"]}
-    server, handled, _ = run_with_page(monkeypatch, tmp_path, posts, [255] * 10)
+    server, handled, _ = run_with_page(monkeypatch, tmp_path, posts)
 
     assert handled == [ord("q")]                                     # a rename presses no key
     names = [{hand["seat"]: hand["name"] for hand in snapshot["hands"]} for snapshot in server.published]
@@ -468,7 +453,7 @@ def test_page_split_and_join_reach_the_reader_and_press_no_key(monkeypatch, tmp_
     monkeypatch.setattr(read.Reader, "split_seat", lambda self, seat: calls.append(("split", seat)))
     monkeypatch.setattr(read.Reader, "join_seat", lambda self, seat: calls.append(("join", seat)))
     posts = {2: [{"action": "split_seat", "seat": "P1"}], 3: [{"action": "join_seat", "seat": "P2"}], 4: ["quit"]}
-    _, handled, _ = run_with_page(monkeypatch, tmp_path, posts, [255] * 10)
+    _, handled, _ = run_with_page(monkeypatch, tmp_path, posts)
 
     assert handled == [ord("q")]
     assert calls == [("split", "P1"), ("join", "P2")]
@@ -478,7 +463,7 @@ def test_page_merge_reaches_the_reader_with_its_numbers_and_undo_presses_u(monke
     calls = []
     monkeypatch.setattr(read.Reader, "merge_cards", lambda self, source, target: calls.append((source, target)))
     posts = {2: [{"action": "merge", "from": "4", "to": "2"}], 3: ["undo"], 4: ["quit"]}
-    server, handled, _ = run_with_page(monkeypatch, tmp_path, posts, [255] * 10)
+    server, handled, _ = run_with_page(monkeypatch, tmp_path, posts)
 
     assert handled == [ord("u"), ord("q")]                  # merge presses no key: M would start typing it
     assert calls == [("4", "2")]
@@ -490,7 +475,7 @@ def test_a_page_count_switch_reaches_the_reader_and_presses_no_key(monkeypatch, 
     monkeypatch.setattr(read.settings, "COUNT_SYSTEM", "hi_opt_ii")
     posts = {2: [{"action": "switch_count", "system": "uston_apc"}],
              3: [{"action": "switch_count", "system": "ko"}], 4: ["quit"]}
-    server, handled, _ = run_with_page(monkeypatch, tmp_path, posts, [255] * 10)
+    server, handled, _ = run_with_page(monkeypatch, tmp_path, posts)
 
     assert handled == [ord("q")]
     systems = [snapshot["count_system"]["current"] for snapshot in server.published]
@@ -504,7 +489,7 @@ def test_a_page_count_switch_reaches_the_reader_and_presses_no_key(monkeypatch, 
 def test_the_page_decks_button_cycles_the_shoe_and_presses_no_key(monkeypatch, tmp_path):
     monkeypatch.setattr(read.settings, "DECKS", 2)
     posts = {2: [{"action": "cycle_decks"}], 3: [{"action": "cycle_decks"}], 4: ["quit"]}
-    server, handled, _ = run_with_page(monkeypatch, tmp_path, posts, [255] * 10)
+    server, handled, _ = run_with_page(monkeypatch, tmp_path, posts)
 
     assert handled == [ord("q")]
     shoes = [(snapshot["decks"], snapshot["count"]["deck_size"]) for snapshot in server.published]
@@ -513,12 +498,12 @@ def test_the_page_decks_button_cycles_the_shoe_and_presses_no_key(monkeypatch, t
     assert flashes == ["3 decks", "1 deck"]
 
 
-def test_no_display_with_web_runs_from_the_page_alone_and_quits_from_it(monkeypatch, tmp_path):
+def test_the_page_drives_the_reader_and_nothing_is_drawn_while_no_page_shows_the_video(monkeypatch, tmp_path):
     drawn = []
     monkeypatch.setattr(read.Hud, "draw", lambda *a, **kw: drawn.append(1))
-    server, handled, cam = run_with_page(monkeypatch, tmp_path, {3: ["new_shoe"], 4: ["quit"]}, [], "--no-display")
+    server, handled, cam = run_with_page(monkeypatch, tmp_path, {3: ["new_shoe"], 4: ["quit"]})
 
-    assert handled == [ord("R"), ord("q")]                  # no window: cv2.waitKey is never called
+    assert handled == [ord("R"), ord("q")]
     assert drawn == [] and cam.reads == 4
     assert [snapshot["flash"] for snapshot in server.published][-1] == {"text": "new shoe: count reset to 0",
                                                                          "seconds": 1.5}
@@ -526,7 +511,7 @@ def test_no_display_with_web_runs_from_the_page_alone_and_quits_from_it(monkeypa
 
 def test_buttons_pressed_together_each_flash_on_the_page(monkeypatch, tmp_path):
     posts = {2: ["new_round", "preprocess", "grey_boxes"], 6: ["quit"]}
-    server, handled, _ = run_with_page(monkeypatch, tmp_path, posts, [255] * 10, "--preprocess", "gamma")
+    server, handled, _ = run_with_page(monkeypatch, tmp_path, posts, "--preprocess", "gamma")
 
     assert handled == [ord("r"), ord("p"), ord("g"), ord("q")]
     flashes = [snapshot["flash"]["text"] for snapshot in server.published if snapshot["flash"]]
@@ -555,7 +540,7 @@ def test_queued_turns_and_a_turn_then_players_each_get_the_frame_the_turn_left(m
         return [Detection("KH", 0.9, 100, 50)] if len(cam_reads) <= 8 else []
 
     posts = {9: ["turn_right", "turn_right"], 12: ["turn_right", "players_4"], 14: ["quit"]}
-    run_with_page(monkeypatch, tmp_path, posts, [255] * 20, detect=detect)
+    run_with_page(monkeypatch, tmp_path, posts, detect=detect)
 
     assert turns == [(640, 360), (360, 640), (640, 360)]  # each turn sees the frame the one before left
     assert player_changes == [(4, 360, 640)]                # three quarter turns leave the frame 360 wide
@@ -683,7 +668,7 @@ def test_choosing_a_model_on_the_page_starts_detection_and_keeps_the_cards(monke
     monkeypatch.setattr(read.Reader, "process", watched_process)
     switch = {"action": "switch_model", "path": "models/model_1/weights/best.pt"}
     posts = {4: [switch], 20: [switch], 24: ["quit"]}
-    server, _, _ = run_with_page(monkeypatch, tmp_path, posts, [255] * 40, "--model", str(tmp_path / "none.pt"),
+    server, _, _ = run_with_page(monkeypatch, tmp_path, posts, "--model", str(tmp_path / "none.pt"),
                                  detect=lambda frame: [Detection("KH", 0.9, 100, 50)])
 
     capture = [snapshot["capture_mode"] for snapshot in server.published]
@@ -729,7 +714,7 @@ def test_the_start_up_model_is_freed_after_switching_away(monkeypatch, tmp_path)
 
     monkeypatch.setattr(read.Reader, "process", watched_process)
     posts = {3: [{"action": "switch_model", "path": "models/model_1/weights/best.pt"}], 6: ["quit"]}
-    run_with_page(monkeypatch, tmp_path, posts, [255] * 10, make_detector=make_detector)
+    run_with_page(monkeypatch, tmp_path, posts, make_detector=make_detector)
 
     assert len(refs) == 2                                           # the start-up model, then model_1
     assert alive[1] == [True]                                       # before the switch: the start-up model runs
@@ -797,7 +782,7 @@ def test_a_camera_of_another_size_reloads_the_zones_and_rescales_the_tracker(mon
 def test_the_page_camera_dropdown_and_next_button_switch_cameras_and_press_no_key(monkeypatch, tmp_path):
     posts = {2: [{"action": "switch_camera", "index": "3"}], 3: [{"action": "switch_camera", "index": "4"}],
              4: [{"action": "switch_camera", "index": "9"}], 5: ["next_camera"], 7: ["quit"]}
-    server, handled, cam = run_with_page(monkeypatch, tmp_path, posts, [255] * 10)
+    server, handled, cam = run_with_page(monkeypatch, tmp_path, posts)
 
     assert handled == [ord("q")]                             # the button's C is read.py's, like the key
     assert cam.tried == [3, 4, 4, 5, 0, 1]                   # after 3: 4 fails twice, next tries 4, 5, 0, then 1
@@ -813,7 +798,7 @@ def test_keys_typed_on_the_page_reach_the_key_handler_and_the_size_buttons_press
     posts = {2: [{"action": "key", "key": "r"}], 3: [{"action": "key", "key": "ArrowUp"}],
              4: [{"action": "stream_scale", "scale": "quarter"}], 5: [{"action": "stream_scale", "scale": "huge"}],
              6: [{"action": "key", "key": "q"}]}
-    server, handled, _ = run_with_page(monkeypatch, tmp_path, posts, [255] * 10)
+    server, handled, _ = run_with_page(monkeypatch, tmp_path, posts)
 
     assert handled == [ord("r"), ord("q")]
     scales = [snapshot["stream"]["scale"] for snapshot in server.published]
@@ -828,7 +813,7 @@ def test_a_merge_typed_on_the_page_reaches_the_reader_as_in_the_window(monkeypat
     monkeypatch.setattr(read.Reader, "merge_cards", lambda self, source, target: calls.append((source, target)))
     typed = ["m", "4", "Enter", "2", "Enter"]
     posts = {2: [{"action": "key", "key": key} for key in typed], 9: ["quit"]}
-    _, handled, _ = run_with_page(monkeypatch, tmp_path, posts, [255] * 12)
+    _, handled, _ = run_with_page(monkeypatch, tmp_path, posts)
 
     assert handled == [ord("m"), ord("4"), 13, ord("2"), 13, ord("q")]
     assert calls == [("4", "2")]
@@ -848,7 +833,7 @@ def test_a_drag_on_the_page_moves_a_zone_corner_and_e_saves_it(monkeypatch, caps
     posts = {2: ["edit_zones"], 4: [drag("down", 193, 11), drag("move", 250, 40), drag("move", 260, 50),
                                     drag("up", 260, 50)],
              5: [drag("wiggle", 1, 2), drag("move", "x", 2)], 6: ["edit_zones"], 8: ["quit"]}
-    server, handled, _ = run_with_page(monkeypatch, tmp_path, posts, [255] * 12)
+    server, handled, _ = run_with_page(monkeypatch, tmp_path, posts)
 
     assert handled == [ord("e"), ord("e"), ord("q")]
     reader = corners[0]
