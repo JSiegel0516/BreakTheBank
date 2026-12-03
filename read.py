@@ -8,7 +8,7 @@
     python read.py --conf 0.7                        # only boxes scoring 0.7 or more start a track
     python read.py --web                             # the sidebar moves to a browser page; open the printed URL
     python read.py --web --web-host 0.0.0.0          # ... which a phone on the same network can open too
-    python read.py --no-display --web                # no window: the page shows everything and has the buttons
+    python read.py --no-display --web                # no window: the page shows the video, everything, and the buttons
 
 Per frame:  camera -> rotate -> preprocess -> detector -> tracker -> table (seats, hands, card count) -> overlay
 
@@ -37,6 +37,13 @@ dropdown lists every models/<run>/weights/best.pt (provenance.available_models) 
 its status line names the model running. Choosing one loads it in place of the
 current model (the video pauses for the load), prints and flashes its name, and
 keeps the tracker's cards; from capture mode it starts detection.
+
+The page also shows the video beside its sections, the same picture as the window's,
+sent as MJPEG (a JPEG per frame) and encoded only while a page has it open. Its Full,
+Half, and Quarter buttons shrink what is sent (STREAM_SCALE in settings.py at start);
+detection always sees the full frame. A key typed on the page, outside a text field or
+dropdown and without Cmd, Ctrl, or Alt, is pressed as in the window (page_key_code). K
+stays the page's own key for folding its keys list, and q asks before quitting.
 
 The count starts in COUNT_SYSTEM from settings.py (Hi-Lo, Hi-Opt II, or Uston APC).
 The page's counting-system dropdown, beside the model dropdown, switches it and
@@ -99,7 +106,8 @@ frame size reloads the seat zones. The bottom bar names the source: "cam 1", "fi
 
 The bottom bar shows the fps, the smoothed detect milliseconds, and the preprocess
 mode with its milliseconds. On quit the average milliseconds per stage are printed: read (the newest
-camera frame), preprocess, detect, and draw (the overlay and the window).
+camera frame), preprocess, detect, draw (the overlay and the window), and stream (shrinking
+and encoding the page's video).
 
 While editing zones (key E) the detector runs on one frame in EDIT_DETECT_EVERY and the
 cards found are reused in between, and each frame spends EDIT_MOUSE_MS handling the mouse
@@ -129,17 +137,20 @@ from cardReader.camera import MAX_CAMERA_INDEX, Camera, parse_source, rotate, sn
 from cardReader.hud import DealtCards, Hud
 from cardReader.preprocess import MODES, PreprocessConfig, enhance
 from cardReader.provenance import available_models, live_model
-from cardReader.reader import LOG_HEADER, Reader
+from cardReader.reader import BACKSPACE_KEYS, ENTER_KEYS, ESCAPE_KEY, LOG_HEADER, Reader
 from cardReader.seats import MAX_PLAYERS, SeatLayout
-from cardReader.sidebar.server import SidebarServer
+from cardReader.sidebar.server import STREAM_SCALES, SidebarServer
 from cardReader.sidebar.snapshot import ACTION_KEYS, build_snapshot
 from cardReader.tracker import CardTracker, TrackerConfig
 
 WINDOW = "card reader"
-STAGES = ("read", "preprocess", "detect", "draw")  # the timed parts of one pass of the loop
+STAGES = ("read", "preprocess", "detect", "draw", "stream")  # the timed parts of one pass of the loop
 EDIT_DETECT_EVERY = 3  # while editing zones, detect on one frame in this many and reuse its detections between
 EDIT_MOUSE_MS = 40     # while editing zones, time per frame spent handling mouse events
 NO_KEY = 0xFF          # cv2.waitKey's -1 (no key pressed) after & 0xFF
+JPEG_QUALITY = 80      # the page's video, 0 to 100: lower sends less and blurs more
+# the page's keys that type no character -> the window's code for them
+PAGE_KEY_CODES = {"Enter": ENTER_KEYS[0], "Escape": ESCAPE_KEY, "Backspace": BACKSPACE_KEYS[0]}
 
 
 def wait_key_draining_mouse(budget_ms: float) -> int:
@@ -350,6 +361,43 @@ class LiveDetector:
                 "choices": [{"path": _project_path(path), "label": label} for label, path in self.choices]}
 
 
+class VideoStream:
+    """The page's video: each drawn frame shrunk to the chosen STREAM_SCALES share of its size, as JPEG."""
+
+    def __init__(self, scale: str):
+        self.scale = scale
+        self.size: list[int] | None = None  # [width, height] of the last frame encoded
+
+    def encode(self, frame: np.ndarray) -> bytes:
+        factor = STREAM_SCALES[self.scale]
+        if factor != 1:
+            frame = cv2.resize(frame, None, fx=factor, fy=factor, interpolation=cv2.INTER_AREA)
+        self.size = [frame.shape[1], frame.shape[0]]
+        _, jpeg = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, JPEG_QUALITY])
+        return jpeg.tobytes()
+
+    def set_scale(self, requested: str):
+        """Send later frames at the STREAM_SCALES size `requested`; an unknown one is printed and ignored."""
+        if requested in STREAM_SCALES:
+            self.scale = requested
+        else:
+            print(f"ignored unknown video size {requested!r}")
+
+    def snapshot(self) -> dict:
+        """The page's size buttons: the current scale, every choice, and the last frame's size."""
+        return {"scale": self.scale, "choices": list(STREAM_SCALES), "size": self.size}
+
+
+def page_key_code(key: str) -> int | None:
+    """The window's key code for a key typed on the page, named by its KeyboardEvent.key: a printable
+    ASCII character, or Enter, Escape, or Backspace. None for any other key."""
+    if key in PAGE_KEY_CODES:
+        return PAGE_KEY_CODES[key]
+    if len(key) == 1 and " " <= key <= "~":
+        return ord(key)
+    return None
+
+
 def _project_path(path: Path) -> str:
     """path relative to the project folder, with forward slashes, or in full if it lies outside it."""
     path = Path(path).resolve()
@@ -357,13 +405,16 @@ def _project_path(path: Path) -> str:
     return path.relative_to(root).as_posix() if path.is_relative_to(root) else str(path)
 
 
-def page_keys(actions: list[dict[str, str]], reader: Reader, models: LiveDetector, cam: Camera) -> list[int]:
-    """The key codes for the page's button actions, in order, to be pressed one per frame.
+def page_keys(actions: list[dict[str, str]], reader: Reader, models: LiveDetector, cam: Camera,
+              stream: VideoStream) -> list[int]:
+    """The key codes for the page's button actions and typed keys, in order, to be pressed one per frame.
 
-    merge (with "from" and "to", card numbers), rename_seat (with "seat" and "name"), split_seat and
-    join_seat (with "seat"), switch_model (with "path"), switch_count (with "system", a COUNT_SYSTEMS id),
-    switch_camera (with "index", a camera number), and cycle_decks are done straight away and press
-    no key. An unknown action name is printed and skipped."""
+    key (with "key", a KeyboardEvent.key) presses that key as the window would (page_key_code); a key
+    the window has no code for is printed and skipped. merge (with "from" and "to", card numbers),
+    rename_seat (with "seat" and "name"), split_seat and join_seat (with "seat"), switch_model (with
+    "path"), switch_count (with "system", a COUNT_SYSTEMS id), switch_camera (with "index", a camera
+    number), stream_scale (with "scale", a STREAM_SCALES name), and cycle_decks are done straight away
+    and press no key. An unknown action name is printed and skipped."""
     keys = []
     for action in actions:
         name = action["action"]
@@ -371,6 +422,12 @@ def page_keys(actions: list[dict[str, str]], reader: Reader, models: LiveDetecto
             reader.merge_cards(action.get("from", ""), action.get("to", ""))
         elif name in ACTION_KEYS:
             keys.append(ACTION_KEYS[name])
+        elif name == "key":
+            code = page_key_code(action.get("key", ""))
+            if code is None:
+                print(f"ignored page key {action.get('key', '')!r}")
+            else:
+                keys.append(code)
         elif name == "rename_seat":
             reader.rename_seat(action.get("seat", ""), action.get("name", ""))
         elif name == "split_seat":
@@ -383,6 +440,8 @@ def page_keys(actions: list[dict[str, str]], reader: Reader, models: LiveDetecto
             reader.set_count_system(action.get("system", ""))
         elif name == "switch_camera":
             switch_camera(cam, reader, reader.hud, action.get("index", ""))
+        elif name == "stream_scale":
+            stream.set_scale(action.get("scale", ""))
         elif name == "cycle_decks":
             reader.cycle_decks()
         else:
@@ -502,6 +561,7 @@ def main():
         if not args.no_display:
             cv2.namedWindow(WINDOW, cv2.WINDOW_NORMAL)  # resizable, so a 4K feed fits on a laptop screen
             cv2.setMouseCallback(WINDOW, reader.editor.on_mouse)
+        stream = VideoStream(settings.STREAM_SCALE)
         timer = StageTimer()
         t_last, fps = time.time(), 0.0
         signal_lost = False
@@ -559,24 +619,31 @@ def main():
                 shown = enhanced if reader.show_enhanced else frame
                 showing_raw = shown is not enhanced  # the window shows something other than what was detected
                 window_key = NO_KEY
-                if not args.no_display:
+                watching = server is not None and server.watching
+                if not args.no_display or watching:
                     start = time.perf_counter()
-                    cv2.imshow(WINDOW, hud.draw(shown, dets, tracker.round, fps, reader.layout, reader.count,
-                                                bound=tracker.bound, capture_mode=models.detector is None,
-                                                editor=reader.editor, dealt=DealtCards.from_tracker(tracker),
-                                                stage_ms=timer.smoothed, no_signal=no_signal,
-                                                preprocess=reader.preprocess, showing_raw=showing_raw,
-                                                sidebar=server is None, seat_names=reader.seat_names,
-                                                splits=reader.table.splits, camera=cam.label))
-                    key = wait_key_draining_mouse(EDIT_MOUSE_MS) if reader.editor.active else cv2.waitKey(1)
-                    window_key = key & 0xFF
+                    drawn = hud.draw(shown, dets, tracker.round, fps, reader.layout, reader.count,
+                                     bound=tracker.bound, capture_mode=models.detector is None,
+                                     editor=reader.editor, dealt=DealtCards.from_tracker(tracker),
+                                     stage_ms=timer.smoothed, no_signal=no_signal,
+                                     preprocess=reader.preprocess, showing_raw=showing_raw,
+                                     sidebar=server is None, seat_names=reader.seat_names,
+                                     splits=reader.table.splits, camera=cam.label)
+                    if not args.no_display:
+                        cv2.imshow(WINDOW, drawn)
+                        key = wait_key_draining_mouse(EDIT_MOUSE_MS) if reader.editor.active else cv2.waitKey(1)
+                        window_key = key & 0xFF
                     timer.lap("draw", start)
+                    if watching:
+                        start = time.perf_counter()
+                        server.publish_frame(stream.encode(drawn))
+                        timer.lap("stream", start)
                 if server:
                     server.publish(build_snapshot(reader, fps=fps, stage_ms=timer.smoothed, no_signal=no_signal,
                                                   capture_mode=models.detector is None, showing_raw=showing_raw,
                                                   flash=hud.pop_flash(), model=models.snapshot(),
-                                                  camera=camera_snapshot(cam)))
-                    pending_keys.extend(page_keys(server.drain_actions(), reader, models, cam))
+                                                  camera=camera_snapshot(cam), stream=stream.snapshot()))
+                    pending_keys.extend(page_keys(server.drain_actions(), reader, models, cam, stream))
                 if window_key != NO_KEY:
                     pending_keys.append(window_key)
                 # One key per frame: the next one gets the frame a turn leaves behind, and each key's

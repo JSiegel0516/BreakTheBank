@@ -85,6 +85,8 @@ def test_focus_defaults_are_the_eight_misread_cards_with_two_extra_copies_and_no
     ("FOCUS_EXTRA_COPIES", -1, "whole number of 0 or more"),
     ("FOCUS_EXTRA_COPIES", 1.5, "whole number of 0 or more"),
     ("FOCUS_EXTRA_COPIES", True, "whole number of 0 or more"),
+    ("STREAM_SCALE", "huge", "one of 'full', 'half', 'quarter'"),
+    ("STREAM_SCALE", 0.5, "one of 'full', 'half', 'quarter'"),
 ])
 def test_invalid_value_is_reported_with_its_name_and_allowed_range(name, value, allowed):
     with pytest.raises(ValueError) as error:

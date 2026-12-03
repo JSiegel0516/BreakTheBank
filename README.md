@@ -47,9 +47,10 @@ the labelled photos from the team's shared folder (see [data/README.md](data/REA
    crosses off each card dealt this shoe. Press `V` for the Game view, each seat's hand,
    and `L` to hide the legend and key list. All keys are in [docs/reading.md](docs/reading.md#keys).
 6. On a laptop screen, run `python read.py --web` instead and open the address it prints
-   (`http://127.0.0.1:8765/`) in a browser. The window then shows only the video, and the
-   page shows the count, the Cards Left grid, every hand with a tip, the keys, and the
-   status, sized to fit the browser window. A tip names the play the unseen cards favour
+   (`http://127.0.0.1:8765/`) in a browser. The page shows the video beside the count, the
+   Cards Left grid, every hand with a tip, the keys, and the status, sized to fit the
+   browser window. Its `Stream` buttons send the video at full, half, or quarter size, and
+   keys typed on the page work as in the window. A tip names the play the unseen cards favour
    (`STAND.` when it is well ahead, `Close: hit` when it is nearly level) with its lead in
    hundredths of a bet; an empty seat gets `Bet more`, `Bet less`, or `Bet flat` from the
    true count. See [Tips](docs/reading.md#tips). Its buttons do what the keys do;

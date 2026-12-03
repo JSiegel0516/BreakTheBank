@@ -108,12 +108,13 @@ The bottom bar lists the main keys; the legend lists them all.
 | `Shift+C` | next camera: switch to the next camera number that opens, from 0 to 5 and round again; a new round starts and the count is kept (see [Switching cameras](#switching-cameras)) | yes, and a `Camera` dropdown |
 | `P` | next preprocess mode: off, gamma, clahe, auto (see [Dim or washed-out tables](#dim-or-washed-out-tables)) | yes |
 | `Shift+V` | show the raw camera frame, or the preprocessed frame the detector gets | yes |
-| `<` / `>` | turn the view a quarter turn anticlockwise / clockwise; the message names the `CAMERA_ROTATION` that keeps it (see [Setting up the camera](#setting-up-the-camera)) | yes, one each |
+| `<` / `>` | turn the view a quarter turn anticlockwise / clockwise; the message names the `CAMERA_ROTATION` that keeps it (see [Setting up the camera](#setting-up-the-camera)) | yes, one each, plus the circular arrows on the Stream bar |
 | `Q` | quit (or Ctrl+C in the terminal) | yes, after a confirmation |
 
 Keys work when the reader window is selected. The window can be resized.
 With `--web`, the page's buttons (see [Browser dashboard](#browser-dashboard))
-do exactly what their keys do, with the same message.
+do exactly what their keys do, with the same message, and keys typed on the
+page work as they do in the window.
 Every event is also printed in the terminal, with the seat and the count:
 
 ```
@@ -240,10 +241,57 @@ The window's sidebar is 30% of the video's width, and its text scales with the
 video, so on a laptop screen it is cramped. With `--web` the window shows only
 the video, its tags and zones, and the bottom bar. The reader prints
 `dashboard at http://127.0.0.1:8765/`; open that address in any browser. The
-page holds what the sidebar did, with real fonts, and reflows to fit the browser
-window without scrolling sideways. A wide window puts Cards Left on the left and
-True Count, Hands, and Keys on the right. Under 900 pixels wide the sections
-stack in one column: True Count, Hands, Cards Left, Keys.
+page shows the video as well, and holds what the sidebar did, with real fonts.
+It reflows to fit the browser window without scrolling sideways. A window at
+least 1100 pixels wide splits into two columns, and each scrolls on its own.
+The left three fifths hold the video, its Stream bar, and Cards Left. The right
+holds True Count, Hands, Keys, and the status line. Where Cards Left goes
+depends on the picture's shape after any turn:
+
+- A landscape picture (0 or 180 degrees) puts Cards Left under the video,
+  turned across: a column per rank, its count value on top, a tile per suit
+  below it, and the copies left at the bottom.
+- A portrait picture (90 or 270 degrees) puts Cards Left beside the video, as
+  a column of ranks.
+
+The page switches within a frame of a turn. A narrower window stacks
+everything in one column: the video, the Stream bar, True Count, Hands, Cards
+Left (as a column of ranks), Keys, and the status line.
+
+**Turning from the page.** The two circular-arrow buttons at the right of the
+Stream bar turn the view a quarter turn anticlockwise or clockwise. They do
+exactly what `<` and `>` do, with the same message.
+
+**Chips.** Poker chips in casino colours lie scattered and stacked on the felt:
+white 1, red 5, green 25, black 100, and purple 500. They are decoration only.
+They sit behind the sections, so they show only in the gaps: the gutters,
+beside a square or portrait picture, and below a short column. They never cover
+text, and they stay in place when the page reloads. The chip's design comes
+from react-pokerchip by yh54321, after a design by PMK. The page redraws it in
+plain CSS, and its MIT licence is in `cardReader/sidebar/PokerChip-LICENSE.txt`.
+
+**Video on the page.** The video is the window's picture: the tags, zones, and
+bottom bar are drawn on it. The `Stream` buttons under it choose its size: `Full`,
+`Half`, or `Quarter` of the camera's width and height. The current size is
+filled in yellow, followed by the size in pixels (`960 × 540`). `STREAM_SCALE`
+in `settings.py` sets the size at start (`"full"`). A smaller size costs the
+reader less time per frame and sends less over the network. Detection always
+uses the full frame, so a smaller size never changes what is read. The reader
+encodes the video only while a page shows it. A hidden browser tab stops it,
+and it starts again when the tab is shown. If the reader stops and comes back,
+the video starts again by itself.
+
+Measured on the M4 Pro on a 1080p frame: about 3.0 ms per frame at `Full`,
+0.7 ms at `Half`, and 0.2 ms at `Quarter`. The status line shows the
+time as `Stream ... ms`.
+
+**Keys on the page.** A key typed on the page does what it does in the window:
+`R` starts a new round, `M 4 Enter 2 Enter` merges, and so on. Typing goes to
+the reader only when no text field or dropdown has focus. Keys held with Cmd,
+Ctrl, or Alt stay the browser's own, so Cmd+R still reloads the page. A key
+held down counts once. `K` stays the page's key for folding Keys (see below),
+and `Q` asks first, like its button. `Enter` or space on a focused button
+presses only that button.
 
 The page is set in Inter, a font under the SIL Open Font License. The reader's
 own server serves it (`cardReader/sidebar/Inter-Regular.woff2`, licence in
@@ -261,11 +309,11 @@ grey-green at 0, and brown below, deeper for bigger values:
 | On the page | Meaning |
 |---|---|
 | True count | the title names the counting system (`TRUE COUNT · Hi-Lo`); below it the true count in large type with what it means and whom it favours (`High cards left · favours player`, `Low cards left · favours dealer`, or `Even deck`), then the running count, cards left (`Left 39/52`, or `90/104` with two decks), tens and aces left (`Tens & aces 17/20`, out of 40 with two decks), and aces left (`Aces 3/4`, out of 8 with two decks). Labels are grey; values are bold, and the three fractions stack the count over a thin line over the total. Cards left is the sum of the Cards Left grid's right-hand column, and while face-down cards are still unrevealed a light grey note follows it (`Left 99/104 · 2 face down`). Tens and aces are 10, J, Q, K, and A; both figures match the Cards Left grid |
-| Cards Left | the largest part of the page: one row per rank with its value in the counting system, a mini card per suit, and how many of that rank are left. Unseen cards are white. A card counted this round has a yellow slash and border. A card counted in an earlier round has a red cross on a darkened tile. A duplicate is ringed in magenta. With two or three decks a card with copies left is dimmed from the left by the share seen, and its hover text says so (`KH: 1 of 2 seen, locked`); the column on the right counts copies. Below it: the face-down cards never revealed |
+| Cards Left | under the video, turned across, or beside a portrait video (see above): one row per rank (a column when across) with its value in the counting system, a mini card per suit, and how many of that rank are left. Unseen cards are white. A card counted this round has a yellow slash and border. A card counted in an earlier round has a red cross on a darkened tile. A duplicate is ringed in magenta. With two or three decks a card with copies left is dimmed from the left by the share seen, and its hover text says so (`KH: 1 of 2 seen, locked`); the column on the right counts copies. Below it: the face-down cards never revealed |
 | Hands | one line per seat: its name (click it to rename the seat, see below), its cards in placement order (a numbered badge, then the rank and suit), its total, and for a player seat a [tip](#tips): the play the unseen cards favour, how strongly, and its lead in hundredths of a bet, or a bet tip on an empty seat. A covered card is greyed out. A player holding a pair has a `Split` button; a split seat has two lines, `<name> 1` and `<name> 2`, each with a `Join` button. Lines glow and gain tags as hands finish (see Outcome cues below). A row of tiles under a hand gives its odds from the unseen cards (see Odds row below) |
 | Edit zones | while `E` is on, the mouse controls for the zones, which the window no longer has room for |
-| Keys | first a `Model`, a `Count`, and a `Camera` dropdown (see below), then every key, as a button where the page has one (see the Page button column under [Keys](#keys)); the current number of players is filled in. The keys sit in five rows: table (`1-5`, `R`, `X`, `U`, `M`, `Shift+R`, `Shift+1-5`, then the decks button, see [Decks in the shoe](#decks-in-the-shoe)), overlay (`G`, `N`), image (`P`, `Shift+V`, `< >`), camera (`C Shift+C`, `Q`), and window only (`E`, `V`, `L`, `S`). Each key sits above what it does; `1-5` and `< >` have their buttons below. A row wraps onto more lines when the page is narrow. `E`, `V`, `L`, and `S` are grey: they work in the window only. `Shift+1-5` is grey too, since its buttons are on the Hands lines instead. The arrow after `KEYS` folds the section to its title (see below) |
-| Status line | the model running, frames per second, detect and preprocess milliseconds, the preprocess mode, `Showing raw`, `No signal`, and the messages the window flashes, with a capital first letter (`New round`, `Camera turned ...`) |
+| Keys | first a `Model`, a `Count`, and a `Camera` dropdown (see below), then every key, as a button where the page has one (see the Page button column under [Keys](#keys)); the current number of players is filled in. The keys sit in five rows: table (`1-5`, `R`, `X`, `U`, `M`, `Shift+R`, `Shift+1-5`, then the decks button, see [Decks in the shoe](#decks-in-the-shoe)), overlay (`G`, `N`), image (`P`, `Shift+V`, `< >`), camera (`C Shift+C`, `Q`), and window only (`E`, `V`, `L`, `S`). Each key sits above what it does; `1-5` and `< >` have their buttons below. A row wraps onto more lines when the page is narrow. `E`, `V`, `L`, and `S` are grey: they have no button, so type them on the page or in the window. `Shift+1-5` is grey too, since its buttons are on the Hands lines instead. The arrow after `KEYS` folds the section to its title (see below) |
+| Status line | the model running, frames per second, detect and preprocess milliseconds, the preprocess mode, the video's milliseconds while it is shown (`Stream 2.3 ms`), `Showing raw`, `No signal`, and the messages the window flashes, with a capital first letter (`New round`, `Camera turned ...`) |
 
 The page needs no reload. It changes within a frame of the reader, and a message
 shorter than a frame still appears once. The reader sends the page an update
@@ -279,8 +327,8 @@ The reader acts on it at its next frame. Several presses at once, or a button
 and a key together, are taken one per frame in order, so each sees what the one
 before did (a second turn turns the already-turned view) and each message
 shows. `Q` asks for confirmation first, since
-quitting cannot be undone from the page. Zone editing (`E`) and saving frames
-(`S`) need the window.
+quitting cannot be undone from the page. Zone editing (`E`) still needs the
+window's mouse.
 
 **Merging from the page.** The `M` button opens two number fields in its
 place: the card to fold in, then the card it joins. `Enter` in the first field
@@ -396,7 +444,7 @@ camera (see [Switching cameras](#switching-cameras)).
 section; see [Decks in the shoe](#decks-in-the-shoe).
 
 **Without a window.** `--no-display --web` runs the reader with no window: the
-page shows everything and its buttons drive it. Quit with the page's `Q` button,
+page shows the video and everything else, and its buttons and keys drive it. Quit with the page's `Q` button,
 or Ctrl+C in the terminal. Use it when the computer at the table has no screen
 to spare, or to watch from a phone across the room.
 
@@ -417,7 +465,8 @@ password, so use it only on a network you trust. Then:
 3. If it does not load, macOS may be blocking incoming connections: allow
    Python under System Settings > Network > Firewall > Options.
 
-The page shows no video, so the phone needs little bandwidth. The phone's
+The video at `Full` can need several megabytes per second, so choose `Half` or
+`Quarter` on a phone; the choice applies to every page that has the video open. The phone's
 buttons work like the keys on the computer, so anyone who can open the page can
 also start a new shoe or quit the reader.
 

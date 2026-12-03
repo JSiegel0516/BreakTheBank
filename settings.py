@@ -68,6 +68,8 @@ COPY_HOLD_SECONDS = 1.5    # with DECKS above 1: a second copy placed beside a c
                            # once both were seen together this long, so one card read twice is not counted twice.
                            # 0 counts it at once.
 WEB_PORT = 8765            # port of the browser dashboard (read.py --web); change it if another program uses it
+STREAM_SCALE = "full"      # the page's video size at start: "full", "half", or "quarter" of the frame's width and
+                           # height. Smaller costs less to send; detection always sees the full frame.
 
 # Preprocessing: contrast help for dim or washed-out tables (key P in read.py cycles the mode).
 PREPROCESS = "auto"        # "off", "gamma" (brighten), "clahe" (local contrast), or "auto" (gamma by brightness).
@@ -106,6 +108,7 @@ def validate(config) -> None:
     from cardReader.deck import CLASSES
     from cardReader.preprocess import MODES
     from cardReader.seats import MAX_PLAYERS
+    from cardReader.sidebar.server import STREAM_SCALES
 
     rules = [
         (("INPUT_SIZE", "TRAIN_INPUT_SIZE", "BATCH_SIZE", "EPOCHS", "PATIENCE", "PREPROCESS_CLAHE_TILES"),
@@ -135,6 +138,8 @@ def validate(config) -> None:
         (("PREPROCESS",), lambda v: v in MODES, "one of " + ", ".join(repr(mode) for mode in MODES)),
         (("COUNT_SYSTEM",), lambda v: isinstance(v, str) and v in COUNT_SYSTEMS,
          "one of " + ", ".join(repr(system) for system in COUNT_SYSTEMS)),
+        (("STREAM_SCALE",), lambda v: isinstance(v, str) and v in STREAM_SCALES,
+         "one of " + ", ".join(repr(scale) for scale in STREAM_SCALES)),
         (("PREPROCESS_BRIGHTEN_GAMMA", "PREPROCESS_DARKEN_GAMMA", "PREPROCESS_CLAHE_CLIP"),
          lambda v: _is_number(v) and v > 0, "a number above 0"),
         (("PREPROCESS_DARK_BELOW", "PREPROCESS_BRIGHT_ABOVE"),

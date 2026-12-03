@@ -21,6 +21,9 @@ The decks button posts "cycle_decks", for Reader.cycle_decks; there is no key fo
 The merge button opens two number fields on the page and posts "merge" with "from"
 (the card to fold in) and "to" (the card it joins), which read.py passes to
 Reader.merge_cards instead of pressing M, the window's way to type the numbers.
+A key typed on the page posts "key" with the key's name (its KeyboardEvent.key), which
+read.page_key_code turns into the window's key code. The video's size buttons post
+"stream_scale" with a STREAM_SCALES name, for read.VideoStream.
 
 Each entry of the keys list names its group (KEY_GROUPS): table, overlay, image,
 camera, or window. The page shows each group's keys side by side on one row.
@@ -50,7 +53,8 @@ from ..table import OTHER, Hand
 from ..tips import Tip, bet_tip, tip
 
 # The page's buttons, by the KEY_LIST key they stand for: (action name, the key it presses).
-# Keys left out (E, V, L, S) work in the window only; Shift+1-5 has its buttons on the hands instead.
+# Keys left out (E, V, L, S) have no button: type them in the window or on the page. Shift+1-5 has its
+# buttons on the hands instead.
 # The merge button posts its card numbers rather than pressing M (see read.page_keys).
 BUTTONS = {
     f"1-{MAX_PLAYERS}": [(f"players_{n}", str(n)) for n in range(1, MAX_PLAYERS + 1)],
@@ -81,7 +85,7 @@ KEY_GROUPS = {
 
 def build_snapshot(reader: Reader, *, fps: float, stage_ms: dict[str, float], no_signal: bool,
                    capture_mode: bool, showing_raw: bool, flash: tuple[str, float] | None, model: dict,
-                   camera: dict) -> dict:
+                   camera: dict, stream: dict) -> dict:
     """The dashboard's view of reader (its tracker, layout, count, and modes) this frame.
 
     count: the true count as "headline" with its "cue" (hud.count_cue), the running count,
@@ -95,13 +99,16 @@ def build_snapshot(reader: Reader, *, fps: float, stage_ms: dict[str, float], no
     count_system: the counting-system dropdown, {"current": the COUNT_SYSTEMS id reader counts
     in, "choices": [{"id", "name"}]}. Each grid row's "value" is its rank's value in that system.
 
-    stage_ms: smoothed milliseconds per stage; "detect" and "preprocess" are shown.
+    stage_ms: smoothed milliseconds per stage; "detect", "preprocess", and "stream" are shown.
     showing_raw: the window shows the raw camera frame rather than the preprocessed one.
     flash: Hud.pop_flash(), a message (text, seconds) flashed since the last snapshot, or None.
     model: the model dropdown, {"current": weights path or None, "choices": [{"path", "label"}]}
     (read.LiveDetector.snapshot), passed through as it is.
     camera: the camera dropdown, {"current": camera number or None, "label", "choices": [numbers]}
     (read.camera_snapshot), passed through as it is.
+    stream: the video's size buttons, {"scale": a STREAM_SCALES name, "choices": [names],
+    "size": [width, height] of the last frame sent, or None} (read.VideoStream.snapshot), passed through as it is.
+    portrait: the turned frame is taller than it is wide, so the page stands Cards Left beside the video.
     """
     count = reader.count
     dealt = DealtCards.from_tracker(reader.tracker)
@@ -130,6 +137,7 @@ def build_snapshot(reader: Reader, *, fps: float, stage_ms: dict[str, float], no
         "unrevealed": dealt.unrevealed,
         "hands": [_hand(hand, dealer_labels, reader.seat_names, unseen, bet) for hand in hands],
         "players": reader.layout.players,
+        "portrait": reader.layout.height > reader.layout.width,
         "edit_help": EDIT_HELP if reader.editor.active else [],
         "keys": [_key(key, label) for key, label in KEY_LIST],
         "preprocess": reader.preprocess,
@@ -137,12 +145,14 @@ def build_snapshot(reader: Reader, *, fps: float, stage_ms: dict[str, float], no
         "capture_mode": capture_mode,
         "model": model,
         "camera": camera,
+        "stream": stream,
         "no_signal": no_signal,
         "flash": {"text": flash[0], "seconds": flash[1]} if flash else None,
         "timing": {
             "fps": round(fps, 1),
             "detect_ms": round(stage_ms.get("detect", 0.0), 1),
             "preprocess_ms": round(stage_ms.get("preprocess", 0.0), 1),
+            "stream_ms": round(stage_ms.get("stream", 0.0), 1),
         },
     }
 

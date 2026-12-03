@@ -15,7 +15,7 @@ from cardReader.cards import Detection
 from cardReader.hud import SIDEBAR, Hud
 from cardReader.sidebar.server import SidebarServer
 from cardReader.tracker import TrackerConfig
-from read import STAGES, StageTimer, capture_time, reconnect
+from read import STAGES, StageTimer, VideoStream, capture_time, page_key_code, reconnect
 
 FRAME = 1 / TrackerConfig.nominal_fps  # one frame at the tracker's nominal rate
 
@@ -281,14 +281,19 @@ def test_draining_the_mouse_stops_at_a_key_or_when_the_time_is_up(monkeypatch):
 
 
 class FakeServer:
-    """Stands in for SidebarServer: records what read.py publishes."""
+    """Stands in for SidebarServer: records what read.py publishes. `watching`: a page has the video open."""
+
+    watching = False
 
     def __init__(self, host, port):
-        self.host, self.port, self.published, self.closed = host, port, [], False
+        self.host, self.port, self.published, self.frames, self.closed = host, port, [], [], False
         self.url = f"http://{host}:{port}/"
 
     def publish(self, snapshot):
         self.published.append(snapshot)
+
+    def publish_frame(self, jpeg):
+        self.frames.append(cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_COLOR))
 
     def drain_actions(self):
         return []
@@ -320,8 +325,62 @@ def test_web_moves_the_sidebar_to_the_page_and_publishes_every_frame(monkeypatch
     assert f"dashboard at http://127.0.0.1:{read.settings.WEB_PORT}/" in capsys.readouterr().out
     assert widths == [640] * 4
     assert len(server.published) == 4
+    assert server.frames == []                              # no page has the video open: nothing is encoded
     flashes = [snapshot["flash"] for snapshot in server.published]
     assert flashes == [None, None, {"text": "new round: numbering restarts at 1", "seconds": 1.5}, None]
+
+
+class WatchedServer(FakeServer):
+    watching = True
+
+
+@pytest.mark.parametrize(("scale", "size", "window"), [("full", (640, 360), True), ("quarter", (160, 90), True),
+                                                        ("half", (320, 180), False)])
+def test_a_watched_page_gets_every_drawn_frame_at_the_stream_scale_with_or_without_the_window(
+        monkeypatch, tmp_path, scale, size, window):
+    servers, drawn = [], []
+    draw = read.Hud.draw
+
+    def watched_draw(self, *args, **kw):
+        drawn.append(draw(self, *args, **kw))
+        return drawn[-1]
+
+    monkeypatch.setattr(read.Hud, "draw", watched_draw)
+    monkeypatch.setattr(read.settings, "STREAM_SCALE", scale)
+    monkeypatch.setattr(read, "SidebarServer", lambda *a: servers.append(WatchedServer(*a)) or servers[-1])
+    cam = FakeCamera(level=200)
+    keys = [255, 255, ord("q")] if window else []
+    args = ["--web"] if window else ["--web", "--no-display"]
+    if not window:  # with no window, quit from the page after three frames
+        monkeypatch.setattr(WatchedServer, "drain_actions",
+                            lambda self: [{"action": "quit"}] if len(self.published) == 3 else [])
+    run_reader(monkeypatch, tmp_path, cam, keys, lambda frame: [], *args)
+
+    server = servers[0]
+    assert len(server.frames) == len(drawn) == 3
+    assert {frame.shape[1::-1] for frame in server.frames} == {size}
+    assert abs(int(server.frames[0][10, 10, 0]) - int(drawn[0][10, 10, 0])) <= 3  # the drawn frame, as JPEG
+    assert server.published[-1]["stream"] == {"scale": scale, "choices": ["full", "half", "quarter"],
+                                              "size": list(size)}
+
+
+def test_the_stream_shrinks_by_its_scale_and_ignores_an_unknown_one(capsys):
+    stream = VideoStream("full")
+    frame = np.full((360, 640, 3), 90, np.uint8)
+    assert stream.snapshot() == {"scale": "full", "choices": ["full", "half", "quarter"], "size": None}
+    stream.set_scale("half")
+    stream.set_scale("huge")
+    decoded = cv2.imdecode(np.frombuffer(stream.encode(frame), np.uint8), cv2.IMREAD_COLOR)
+    assert decoded.shape == (180, 320, 3) and stream.size == [320, 180]
+    assert stream.scale == "half"
+    assert "ignored unknown video size 'huge'" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(("key", "code"), [("r", ord("r")), ("R", ord("R")), ("!", ord("!")), (" ", 32),
+                                           ("<", ord("<")), ("Enter", 13), ("Escape", 27), ("Backspace", 8),
+                                           ("ArrowUp", None), ("Shift", None), ("\u00e9", None), ("", None)])
+def test_a_key_typed_on_the_page_gets_the_windows_code(key, code):
+    assert page_key_code(key) == code
 
 
 class RecordingServer(SidebarServer):
@@ -543,7 +602,7 @@ def test_stage_timer_smooths_for_the_bar_and_averages_for_the_summary():
     assert timer.smoothed["detect"] == pytest.approx(21.0)
     assert timer.averages()["detect"] == pytest.approx(25.0)
     assert timer.averages()["preprocess"] == 0.0  # a stage never timed averages 0
-    assert timer.summary() == "read 0.0 ms, preprocess 0.0 ms, detect 25.0 ms, draw 0.0 ms"
+    assert timer.summary() == "read 0.0 ms, preprocess 0.0 ms, detect 25.0 ms, draw 0.0 ms, stream 0.0 ms"
     assert list(timer.averages()) == list(STAGES)
 
 
@@ -747,6 +806,32 @@ def test_the_page_camera_dropdown_and_next_button_switch_cameras_and_press_no_ke
     assert server.published[-1]["camera"] == {"current": 1, "label": "cam 1", "choices": [0, 1, 2, 3, 4, 5]}
     flashes = [snapshot["flash"]["text"] for snapshot in server.published if snapshot["flash"]]
     assert flashes == ["camera 4 not found", "no camera '9': choose 0 to 5"]
+
+
+def test_keys_typed_on_the_page_reach_the_key_handler_and_the_size_buttons_press_no_key(monkeypatch, capsys,
+                                                                                         tmp_path):
+    posts = {2: [{"action": "key", "key": "r"}], 3: [{"action": "key", "key": "ArrowUp"}],
+             4: [{"action": "stream_scale", "scale": "quarter"}], 5: [{"action": "stream_scale", "scale": "huge"}],
+             6: [{"action": "key", "key": "q"}]}
+    server, handled, _ = run_with_page(monkeypatch, tmp_path, posts, [255] * 10)
+
+    assert handled == [ord("r"), ord("q")]
+    scales = [snapshot["stream"]["scale"] for snapshot in server.published]
+    assert scales[:5] == ["full", "full", "full", "full", "quarter"]   # changed on the post, kept on a bad one
+    assert scales[-1] == "quarter"
+    out = capsys.readouterr().out
+    assert "ignored page key 'ArrowUp'" in out and "ignored unknown video size 'huge'" in out
+
+
+def test_a_merge_typed_on_the_page_reaches_the_reader_as_in_the_window(monkeypatch, tmp_path):
+    calls = []
+    monkeypatch.setattr(read.Reader, "merge_cards", lambda self, source, target: calls.append((source, target)))
+    typed = ["m", "4", "Enter", "2", "Enter"]
+    posts = {2: [{"action": "key", "key": key} for key in typed], 9: ["quit"]}
+    _, handled, _ = run_with_page(monkeypatch, tmp_path, posts, [255] * 12)
+
+    assert handled == [ord("m"), ord("4"), 13, ord("2"), 13, ord("q")]
+    assert calls == [("4", "2")]
 
 
 def test_a_video_file_has_no_other_cameras(tmp_path):
