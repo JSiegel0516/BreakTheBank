@@ -14,6 +14,7 @@ LABELED_DIR = "data/raw/labeled"        # Roboflow exports (YOLO format) of tabl
 CARD_ART_DIR = "data/raw/cardArt"       # AS.png ... KC.png, BACK_1.png, indexRect.json (train.py --extract-art)
 BACKGROUNDS_DIR = "data/raw/backgrounds"  # photos of the empty table
 FRAMES_DIR = "data/raw/frames"          # frames saved from read.py for labelling
+GAMES_DIR = "results/games"             # read.py page: each logged game's summary PNG and CSV (git-ignored)
 DATASET_DIR = "data/dataset"            # the training set train.py builds from everything above
 MANIFEST_FILE = "data/manifest.json"    # what data/raw should hold (train.py --manifest / --check-data)
 

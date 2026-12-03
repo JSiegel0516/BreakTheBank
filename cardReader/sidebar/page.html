@@ -49,7 +49,7 @@
     position: relative; z-index: 1;
     display: grid; gap: 1rem; padding: 1rem;
     grid-template-columns: minmax(0, 1fr);
-    grid-template-areas: "video" "stream" "count" "seats" "deck" "keys" "status";
+    grid-template-areas: "video" "stream" "game" "count" "seats" "deck" "keys" "status";
   }
   .stage, .panels, main { display: contents; }
   @media (min-width: 1100px) {
@@ -68,8 +68,8 @@
     main {
       display: grid; gap: 1rem; padding: 1rem 1rem 1rem 0; min-height: 100%;
       grid-template-columns: minmax(0, 1fr);
-      grid-template-rows: auto auto auto 1fr;   /* felt, and its chips, between Keys and the status line */
-      grid-template-areas: "count" "seats" "keys" "status";
+      grid-template-rows: auto auto auto auto 1fr;   /* felt, and its chips, between Keys and the status line */
+      grid-template-areas: "game" "count" "seats" "keys" "status";
     }
     #status { align-self: end; }
     #deck { align-self: start; }
@@ -140,6 +140,50 @@
   }
   section { background: var(--card); border-radius: .6rem; padding: .8rem 1rem; min-width: 0; }
   h2 { margin: 0 0 .5rem; font-size: 1rem; font-weight: 600; letter-spacing: .08em; color: var(--grey); }
+
+  /* The Game bar: start a game, log the reader's mistakes, end it for a saved summary */
+  #game { grid-area: game; }
+  .gamebar { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; }
+  .gamebar .facts { color: var(--grey); }
+  .gamebar .tally { display: flex; flex-wrap: wrap; gap: .3rem 1rem; color: var(--grey); font-variant-numeric: tabular-nums; }
+  .gamebar .tally b { color: var(--text); }
+  .gamebar .actions { margin-left: auto; display: flex; flex-wrap: wrap; gap: .4rem; }
+  .gamebar .picks { display: flex; gap: .3rem; }
+  .gamebar button, #markPopup button, #summaryPanel button {
+    min-height: 2rem; padding: 0 .7rem; font: inherit; color: var(--text); background: var(--well);
+    border: 1px solid var(--line); border-radius: .4rem; cursor: pointer;
+  }
+  .gamebar button:hover, #markPopup button:hover, #summaryPanel button:hover { border-color: var(--badge); }
+  .gamebar button.primary, .gamebar button.current { background: var(--badge); border-color: var(--badge); color: #000; font-weight: 700; }
+  .gamebar input, #markPopup input {
+    min-height: 2rem; padding: 0 .4rem; font: inherit; color: var(--text);
+    background: var(--well); border: 1px solid var(--badge); border-radius: .3rem;
+  }
+  .marks { list-style: none; margin: .5rem 0 0; padding: 0; color: var(--grey); }
+  .marks li { display: flex; align-items: center; gap: .6rem; margin-top: .3rem; }
+  .marks button { min-height: 1.6rem; padding: 0 .5rem; font-size: .85rem; }
+  .chip.marked, .tile.marked { outline: .14em dashed var(--amber); outline-offset: .15em; border-radius: .3em; }
+  .app.gaming:not(.editing) .picture { cursor: pointer; }
+  #markPopup {
+    position: fixed; z-index: 20; max-width: 24rem; padding: .7rem .8rem; background: var(--panel);
+    border: 2px solid var(--badge); border-radius: .6rem; box-shadow: 0 .4rem 1.2rem rgba(0, 0, 0, .5);
+  }
+  #markPopup[hidden], #summaryPanel[hidden] { display: none; }
+  #markPopup .title { margin-bottom: .5rem; font-weight: 700; }
+  #markPopup .options { display: flex; flex-wrap: wrap; gap: .4rem; }
+  #markPopup .marked-note { margin-bottom: .5rem; color: var(--amber); }
+  #markPopup .hint { margin-top: .4rem; font-size: .85rem; color: var(--grey); }
+  #markPopup .error { margin-top: .4rem; color: var(--red); }
+  #summaryPanel {
+    position: fixed; inset: 0; z-index: 30; display: flex; align-items: center; justify-content: center;
+    background: rgba(0, 0, 0, .6);
+  }
+  #summaryPanel .sheet {
+    max-width: min(96vw, 1400px); max-height: 94vh; overflow: auto; padding: 1rem;
+    background: var(--panel); border: 1px solid var(--line); border-radius: .8rem;
+  }
+  #summaryPanel .bar { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-bottom: .6rem; color: var(--grey); }
+  #summaryPanel img { display: block; max-width: 100%; height: auto; }
 
   #count { grid-area: count; }
   .headline { display: flex; align-items: baseline; gap: .8rem; flex-wrap: wrap; }
@@ -419,6 +463,7 @@
 </div>
 <div class="panels">
 <main>
+  <section id="game"><h2>GAME</h2><div id="gameBody"></div></section>
   <section id="count"><h2 id="countTitle">TRUE COUNT</h2><div id="countBody">Waiting for read.py ...</div></section>
   <section id="seats"><h2 id="seatsTitle">HANDS</h2><div id="seatsBody"></div></section>
   <section id="keys">
@@ -431,6 +476,11 @@
 </div>
 </div>
 <canvas id="confetti" aria-hidden="true"></canvas>
+<div id="markPopup" role="dialog" aria-label="Log a mistake" hidden></div>
+<div id="summaryPanel" role="dialog" aria-label="Game summary" hidden>
+  <div class="sheet"><div class="bar"><span id="summaryPath"></span><button id="summaryClose">Close</button></div>
+    <img id="summaryImage" alt="The game's summary"></div>
+</div>
 <script>
   // Suit glyphs from their code points, so this file stays plain ASCII. FE0E asks for
   // the text form of the glyph rather than an emoji.
@@ -510,9 +560,11 @@
   }
   const LEFT_HEADING = `<span style="color: var(--grey); font-size: .7em">Left</span>`;
 
-  // One Cards Left tile in its state, placed at area ("row / column"), with its hover text.
-  function deckTile(card, area) {
+  // One Cards Left tile in its state, placed at area ("row / column"), with its hover text; marked: a
+  // mistake was logged on it this round (dashed ring).
+  function deckTile(card, area, marked) {
     const classes = ["tile", card.state];
+    if (marked) classes.push("marked");
     if (RED_SUITS.has(card.suit)) classes.push("red");
     if (card.duplicate) classes.push("duplicate");
     // with copies left, the share seen is dimmed from the left
@@ -522,7 +574,7 @@
       classes.push("partial");
       fill = `; --seen: ${(100 * card.seen / card.copies).toFixed(1)}%`;
     }
-    return `<div class="${classes.join(" ")}" style="grid-area: ${area}${fill}"`
+    return `<div class="${classes.join(" ")}" data-name="${esc(card.name)}" style="grid-area: ${area}${fill}"`
       + ` title="${esc(card.name)}: ${tileTitle(card)}"><span class="face">${esc(card.rank)}${SUIT[card.suit]}</span></div>`;
   }
 
@@ -535,7 +587,7 @@
   }
 
   // Cards Left down the page: a row per rank, its value, a tile per suit, and the copies left.
-  function renderDeck(grid, unrevealed) {
+  function renderDeck(grid, unrevealed, marked = new Set()) {
     const header = ["", ""].concat(SUIT_ORDER.map(suitHeading), [LEFT_HEADING]);
     let cells = header.map((html) => `<div>${html}</div>`).join("");
     // Every cell below the header is placed explicitly, so the shading strip can sit under its row.
@@ -544,7 +596,7 @@
       cells += `<div class="shade" style="grid-area: ${line} / 1 / ${line + 1} / -1; background: ${shade(row.value)}"></div>`;
       cells += `<div class="rank" style="grid-area: ${line} / 1">${esc(row.rank)}</div>`;
       cells += `<div style="grid-area: ${line} / 2; color: ${valueColour(row.value)}">${signedValue(row.value)}</div>`;
-      row.cards.forEach((card, column) => { cells += deckTile(card, `${line} / ${column + 3}`); });
+      row.cards.forEach((card, column) => { cells += deckTile(card, `${line} / ${column + 3}`, marked.has(card.name)); });
       cells += `<div class="left${row.left ? "" : " none"}" style="grid-area: ${line} / 7">${row.left}</div>`;
     });
     return `<div class="grid">${cells}</div>${unrevealedNote(unrevealed)}`;
@@ -552,7 +604,7 @@
 
   // Cards Left across the page, under a landscape video: a column per rank with its value on top,
   // a tile per suit below it, and the copies left at the bottom. Rows: 1 rank, 2 value, 3-6 suits, 7 left.
-  function renderDeckAcross(grid, unrevealed) {
+  function renderDeckAcross(grid, unrevealed, marked = new Set()) {
     let cells = SUIT_ORDER.map((suit, i) => `<div style="grid-area: ${i + 3} / 1">${suitHeading(suit)}</div>`).join("");
     cells += `<div style="grid-area: 7 / 1">${LEFT_HEADING}</div>`;
     grid.forEach((row, i) => {
@@ -560,7 +612,7 @@
       cells += `<div class="shade" style="grid-area: 1 / ${column} / 8 / ${column + 1}; background: ${shade(row.value)}"></div>`;
       cells += `<div class="rank" style="grid-area: 1 / ${column}">${esc(row.rank)}</div>`;
       cells += `<div style="grid-area: 2 / ${column}; color: ${valueColour(row.value)}">${signedValue(row.value)}</div>`;
-      row.cards.forEach((card, suit) => { cells += deckTile(card, `${suit + 3} / ${column}`); });
+      row.cards.forEach((card, suit) => { cells += deckTile(card, `${suit + 3} / ${column}`, marked.has(card.name)); });
       cells += `<div class="left${row.left ? "" : " none"}" style="grid-area: 7 / ${column}">${row.left}</div>`;
     });
     return `<div class="grid across">${cells}</div>${unrevealedNote(unrevealed)}`;
@@ -573,15 +625,19 @@
     return card.state === "unseen" ? seen : `${seen}, ${card.state}`;
   }
 
-  function renderChip(card) {
+  // A hand's card: its placement number and name; seat and marked (a mistake logged on it) let a
+  // click during a game log one.
+  function renderChip(card, seat, marked) {
     const nameClass = card.label === "BACK" ? "back" : (isRed(card.label) ? "red" : "");
-    return `<span class="chip${card.hidden ? " hidden" : ""}"><span class="order">${card.order}</span>`
+    return `<span class="chip${card.hidden ? " hidden" : ""}${marked ? " marked" : ""}" data-order="${card.order}"`
+      + ` data-label="${esc(card.label)}" data-seat="${esc(seat)}"><span class="order">${card.order}</span>`
       + `<span class="name ${nameClass}">${cardName(card.label)}</span></span>`;
   }
 
   function renderSeats(snapshot) {
     let html = "";
     const playerLost = snapshot.hands.some((hand) => hand.kind === "player" && hand.outcome === "lose");
+    const marked = markedOrders(snapshot.game);
     for (const hand of snapshot.hands) {
       const empty = !hand.cards.length;
       // a dealer or player seat can be renamed by clicking its name; OTHER cannot. Both hands
@@ -591,7 +647,7 @@
       const title = hand.part ? `${hand.name} ${hand.part}` : hand.name;
       html += `<div class="${handClasses(hand, playerLost)}">
         <div class="seat"${renamable}>${esc(title)}</div>
-        <div class="cards">${hand.cards.map(renderChip).join("")}</div>
+        <div class="cards">${hand.cards.map((card) => renderChip(card, hand.seat, marked.has(card.order))).join("")}</div>
         <div class="total${empty ? " empty" : ""}">${esc(sentence(hand.total))}${outcomeTag(hand)}</div>
         <div class="play">${splitButton(hand)}${renderTip(hand)}</div>
         ${renderOdds(hand)}
@@ -856,13 +912,18 @@
     setHtml("streamBody", renderStream(latest.stream, Boolean(latest.editing)));
     setHtml("editHelp", renderEditHelp(latest));
     document.querySelector(".app").classList.toggle("editing", Boolean(latest.editing));
+    document.querySelector(".app").classList.toggle("gaming", gameRunning());
+    if (!startingGame) setHtml("gameBody", renderGame(latest.game));
+    showSummary(latest.game);
     document.getElementById("countTitle").textContent = `TRUE COUNT \u00b7 ${systemName(latest.count_system)}`;
     setHtml("countBody", renderCount(latest.count, latest.unrevealed));
     // Cards Left lies across under a landscape video on a wide screen, else it stands as a column
     const across = wideScreen.matches && !latest.portrait;
     document.querySelector(".app").classList.toggle("portrait", latest.portrait);
     document.getElementById("deck").classList.toggle("across", across);
-    setHtml("deckBody", across ? renderDeckAcross(latest.grid, latest.unrevealed) : renderDeck(latest.grid, latest.unrevealed));
+    const marked = markedNames(latest.game);
+    setHtml("deckBody", across ? renderDeckAcross(latest.grid, latest.unrevealed, marked)
+      : renderDeck(latest.grid, latest.unrevealed, marked));
     document.getElementById("seatsTitle").textContent = `HANDS (${latest.players} player${latest.players > 1 ? "s" : ""})`;
     if (!renaming) setHtml("seatsBody", renderSeats(latest));  // rewriting would drop the name being typed
     if (merging) return;  // rewriting would drop the numbers being typed
@@ -1198,6 +1259,282 @@
     if (latest && latest.editing) event.preventDefault();   // a right-click edits instead
   });
 
+  // Game logging (latest.game, read.game_snapshot). Start game opens a small form for the decks and
+  // an optional lighting label. During a game a click on a card - on the video, its chip under Hands,
+  // or its Cards Left tile - opens a popup to log a mistake: W wrong card (then its real name), D
+  // double count, N not a card. A click on empty felt, or the Missed card button, logs a card the
+  // reader never counted. End game saves the summary, which then opens over the page.
+  const KIND_NAME = { wrong: "Wrong card", double: "Double count", phantom: "Not a card", missed: "Missed" };
+  const POPUP_KEYS = { w: "wrong", d: "double", n: "phantom" };
+  const popup = document.getElementById("markPopup");
+  const summaryPanel = document.getElementById("summaryPanel");
+  let startingGame = false;   // the Start game form is open; the Game bar waits until it closes
+  let startDecks = "1";
+  let popupTarget = null;     // {order, label, seat} from the video or Hands, or {label} from a tile
+  let closedSummary = null;   // the summary PNG last closed, so it does not open again
+  try { closedSummary = sessionStorage.getItem("closedSummary"); } catch (error) { /* storage off */ }
+
+  function gameRunning() {
+    return Boolean(latest && latest.game && latest.game.running);
+  }
+
+  function dialogOpen() {
+    return !popup.hidden || !summaryPanel.hidden;
+  }
+
+  // This round's marks: the placement numbers marked (for the Hands chips) and the names read (for tiles).
+  function currentMarks(game) {
+    return game && game.running ? game.marks.filter((mark) => mark.current && mark.kind !== "missed") : [];
+  }
+  function markedOrders(game) {
+    return new Set(currentMarks(game).map((mark) => mark.order));
+  }
+  function markedNames(game) {
+    return new Set(currentMarks(game).map((mark) => mark.read));
+  }
+
+  // A card name typed in any case: "ah" -> "AH", "10d" or "td" -> "10D", "back" -> "BACK"; null if none.
+  // The same rule as gameLog.parse_card_name, so a bad name is caught before it is sent.
+  function parseCardName(text) {
+    let name = text.trim().toUpperCase();
+    if (/^T[SHDC]$/.test(name)) name = `10${name[1]}`;
+    return name === "BACK" || /^(10|[2-9AJQK])[SHDC]$/.test(name) ? name : null;
+  }
+
+  function clock(started) {
+    const seconds = Math.max(0, Math.floor(Date.now() / 1000 - started));
+    return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+  }
+
+  function markText(mark) {
+    const where = mark.order !== null ? `#${mark.order} ` : "";
+    if (mark.kind === "missed") return `Missed ${mark.true}`;
+    if (mark.kind === "wrong") return `${where}${mark.read} read, really ${mark.true}`;
+    return `${where}${mark.read}: ${KIND_NAME[mark.kind].toLowerCase()}`;
+  }
+
+  function renderGame(game) {
+    if (!game || !game.running) {
+      return `<div class="gamebar"><span class="facts">Log the reader's mistakes during a game for a scored summary.</span>`
+        + `<span class="actions"><button class="primary" data-game="open">Start game</button></span></div>`;
+    }
+    const facts = [`${game.decks} deck${game.decks > 1 ? "s" : ""}`, game.label, clock(game.started)].filter(Boolean);
+    const t = game.tally;
+    const tally = [["Counted", t.counted], ["Wrong", t.wrong], ["Double", t.double], ["Not a card", t.phantom],
+      ["Missed", t.missed]].map(([label, value]) => `<span>${label} <b>${value}</b></span>`).join("");
+    const recent = game.marks.slice(-3).reverse().map((mark) => `<li>${esc(markText(mark))}`
+      + `<button data-game="clear" data-id="${mark.id}" title="Remove this mark">Clear</button></li>`).join("");
+    return `<div class="gamebar"><span class="facts">${esc(facts.join(" \u00b7 "))}</span><span class="tally">${tally}</span>`
+      + `<span class="actions"><button data-game="missed">Missed card</button><button data-game="undo">Undo mark</button>`
+      + `<button class="primary" data-game="end">End game</button></span></div>`
+      + (recent ? `<ul class="marks">${recent}</ul>` : "");
+  }
+
+  function renderStartForm(label) {
+    const decks = ["1", "2"].map((n) => `<button class="${n === startDecks ? "current" : ""}" data-game="decks"`
+      + ` data-decks="${n}">${n}</button>`).join("");
+    return `<div class="gamebar"><span>Decks</span><span class="picks">${decks}</span>`
+      + `<input id="gameLabel" maxlength="40" value="${esc(label)}" placeholder="Lighting, e.g. dim lamp"`
+      + ` aria-label="Lighting label"><span class="actions"><button class="primary" data-game="start">Start</button>`
+      + `<button data-game="cancel">Cancel</button></span></div>`;
+  }
+
+  function openStartForm(label = "") {
+    startingGame = true;
+    const body = document.getElementById("gameBody");
+    body.innerHTML = renderStartForm(label);
+    written.delete("gameBody");
+    const input = document.getElementById("gameLabel");
+    input.focus();
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") closeStartForm(true);
+      if (event.key === "Escape") closeStartForm(false);
+    });
+  }
+
+  function closeStartForm(start) {
+    const label = document.getElementById("gameLabel").value.trim();
+    if (start) postAction({ action: "start_game", decks: startDecks, label });
+    startingGame = false;
+    render();
+  }
+
+  document.getElementById("gameBody").addEventListener("click", (event) => {
+    const button = event.target.closest("button[data-game]");
+    if (!button) return;
+    const what = button.dataset.game;
+    if (what === "open") openStartForm();
+    else if (what === "decks") {
+      startDecks = button.dataset.decks;
+      openStartForm(document.getElementById("gameLabel").value);
+    } else if (what === "start" || what === "cancel") closeStartForm(what === "start");
+    else if (what === "missed") {
+      const box = button.getBoundingClientRect();
+      openMissedPopup(box.left, box.bottom);
+    } else if (what === "undo") postAction({ action: "undo_mark" });
+    else if (what === "clear") postAction({ action: "clear_mark", id: button.dataset.id });
+    else if (what === "end" && confirm("End the game and save its summary?")) postAction({ action: "end_game" });
+  });
+
+  // The popup sits by the click, kept inside the window.
+  function placePopup(x, y) {
+    popup.hidden = false;
+    const { width, height } = popup.getBoundingClientRect();
+    popup.style.left = `${Math.min(Math.max(8, x + 12), innerWidth - width - 8)}px`;
+    popup.style.top = `${Math.min(Math.max(8, y + 12), innerHeight - height - 8)}px`;
+  }
+
+  function closePopup() {
+    popup.hidden = true;
+    popupTarget = null;
+  }
+
+  function seatName(seat) {
+    const hand = latest.hands.find((entry) => entry.seat === seat);
+    return hand ? hand.name : seat;
+  }
+
+  function targetTitle(target) {
+    if (target.order === undefined) return `${target.label} (Cards Left)`;
+    const seat = target.seat && target.seat !== "OTHER" ? ` (${seatName(target.seat)})` : "";
+    return `#${target.order} ${target.label}${seat}`;
+  }
+
+  // The mark already logged on this card this round, if any.
+  function existingMark(target) {
+    return currentMarks(latest.game).find((mark) => mark.read === target.label
+      && (target.order === undefined || mark.order === target.order));
+  }
+
+  function openCardPopup(target, x, y) {
+    popupTarget = target;
+    const mark = existingMark(target);
+    const options = Object.entries(POPUP_KEYS).map(([key, kind]) =>
+      `<button data-kind="${kind}"><kbd>${key.toUpperCase()}</kbd> ${KIND_NAME[kind]}</button>`).join("");
+    popup.innerHTML = `<div class="title">${esc(targetTitle(target))}</div>`
+      + (mark ? `<div class="marked-note">Marked: ${esc(markText(mark))} <button data-clear="${mark.id}">Clear mark</button></div>` : "")
+      + `<div class="options">${options}<button data-close="1"><kbd>Esc</kbd> Close</button></div>`;
+    placePopup(x, y);
+  }
+
+  // A name field in the popup: Enter saves a valid card name (any case), Esc goes back.
+  function askName(prompt, onSave, onBack) {
+    popup.innerHTML = `<div class="title">${esc(prompt)}</div><input aria-label="${esc(prompt)}" placeholder="e.g. AH, 10d, qs">`
+      + `<div class="error" hidden></div><div class="hint">Enter saves, Esc goes back</div>`;
+    const input = popup.querySelector("input");
+    const error = popup.querySelector(".error");
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        onBack();
+      } else if (event.key === "Enter") {
+        const name = parseCardName(input.value);
+        if (name) {
+          onSave(name);
+          closePopup();
+        } else {
+          error.textContent = `"${input.value}" is not a card name: try AH, 10d, qs, or back`;
+          error.hidden = false;
+        }
+      }
+    });
+    input.focus();
+  }
+
+  function sendMark(kind, name) {
+    const target = popupTarget;
+    const body = { action: "mark", kind, card: target.label };
+    if (target.order !== undefined) body.order = String(target.order);
+    if (name) body.name = name;
+    postAction(body);
+    closePopup();
+  }
+
+  function choose(kind) {
+    const target = popupTarget;
+    if (kind !== "wrong") {
+      sendMark(kind);
+      return;
+    }
+    const box = popup.getBoundingClientRect();
+    askName(`${targetTitle(target)} is really:`, (name) => sendMark("wrong", name),
+      () => openCardPopup(target, box.left - 12, box.top - 12));
+  }
+
+  function openMissedPopup(x, y) {
+    popupTarget = { missed: true };
+    popup.hidden = false;
+    askName("Missed card: its name", (name) => postAction({ action: "missed", name }), closePopup);
+    placePopup(x, y);
+  }
+
+  popup.addEventListener("click", (event) => {
+    const button = event.target.closest("button");
+    if (!button) return;
+    if (button.dataset.kind) choose(button.dataset.kind);
+    else if (button.dataset.clear) {
+      postAction({ action: "clear_mark", id: button.dataset.clear });
+      closePopup();
+    } else if (button.dataset.close) closePopup();
+  });
+
+  // While the popup or the summary is open, keys go to it: W, D, N, and Esc (the name field takes its own).
+  document.addEventListener("keydown", (event) => {
+    if (!dialogOpen() || event.target.matches("input")) return;
+    const kind = POPUP_KEYS[event.key.toLowerCase()];
+    if (event.key === "Escape") {
+      if (!summaryPanel.hidden) closeSummary();
+      else closePopup();
+    } else if (kind && !popup.hidden && popupTarget && !popupTarget.missed) {
+      choose(kind);
+    }
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }, true);
+
+  // A press outside the popup closes it.
+  document.addEventListener("pointerdown", (event) => {
+    if (!popup.hidden && !popup.contains(event.target)) closePopup();
+  }, true);
+
+  // A click on the video during a game picks the counted card of this round nearest the click, within
+  // reach of its corner; a click on empty felt logs a missed card instead. Zone editing takes clicks first.
+  picture.addEventListener("click", (event) => {
+    const game = latest && latest.game;
+    const rect = gameRunning() && !latest.editing ? pictureRect() : null;
+    if (!rect) return;
+    const perPixel = game.frame[0] / rect.width;
+    const x = (event.clientX - rect.left) * perPixel, y = (event.clientY - rect.top) * perPixel;
+    let best = null;
+    for (const card of game.cards) {
+      const distance = Math.hypot(card.x - x, card.y - y);
+      if (distance <= 0.06 * game.frame[0] && (!best || distance < best.distance)) best = { distance, card };
+    }
+    if (best) openCardPopup({ order: best.card.order, label: best.card.label, seat: best.card.seat }, event.clientX, event.clientY);
+    else openMissedPopup(event.clientX, event.clientY);
+  });
+
+  document.getElementById("deckBody").addEventListener("click", (event) => {
+    const tile = event.target.closest(".tile[data-name]:not(.unseen)");   // only a card counted can be wrong
+    if (tile && gameRunning()) openCardPopup({ label: tile.dataset.name }, event.clientX, event.clientY);
+  });
+
+  // The summary of the game just ended opens over the page once; Close (or Esc) puts it away.
+  function showSummary(game) {
+    const summary = game && !game.running ? game.summary : null;
+    if (!summary || summary.png === closedSummary || !summaryPanel.hidden) return;
+    document.getElementById("summaryImage").src = summary.png;
+    document.getElementById("summaryPath").textContent = `Saved to ${summary.path} and its .csv`;
+    summaryPanel.hidden = false;
+  }
+
+  function closeSummary() {
+    closedSummary = latest.game.summary.png;
+    try { sessionStorage.setItem("closedSummary", closedSummary); } catch (error) { /* storage off */ }
+    summaryPanel.hidden = true;
+  }
+  document.getElementById("summaryClose").addEventListener("click", closeSummary);
+
   // Decorative poker chips in casino colours, some alone and some stacked. The chip is the design of
   // react-pokerchip by yh54321 (MIT licence, PokerChip-LICENSE.txt beside this page), after a CodePen
   // by PMK, drawn with its CSS gradients rather than the React component.
@@ -1341,6 +1678,7 @@
   }
   keysToggle.addEventListener("click", () => setKeysCollapsed(!keysCollapsed()));
   document.addEventListener("keydown", (event) => {
+    if (dialogOpen()) return;
     if (event.key.toLowerCase() !== "k" || event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
     if (document.activeElement.matches("input, select, textarea")) return;
     setKeysCollapsed(!keysCollapsed());
@@ -1354,7 +1692,7 @@
   const NAMED_KEYS = new Set(["Enter", "Escape", "Backspace"]);
   document.addEventListener("keydown", (event) => {
     const key = event.key;
-    if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (dialogOpen() || event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
     if (document.activeElement.matches("input, select, textarea")) return;
     if (key.toLowerCase() === "k" || (key.length !== 1 && !NAMED_KEYS.has(key))) return;
     if (document.activeElement.matches("button") && (key === "Enter" || key === " ")) return;
@@ -1392,6 +1730,12 @@
     input.select();
   }
   document.getElementById("seatsBody").addEventListener("click", (event) => {
+    const chip = event.target.closest(".chip[data-order]");
+    if (chip && gameRunning()) {
+      openCardPopup({ order: Number(chip.dataset.order), label: chip.dataset.label, seat: chip.dataset.seat },
+        event.clientX, event.clientY);
+      return;
+    }
     const button = event.target.closest("button[data-action]");
     if (button) {
       postAction({ action: button.dataset.action, seat: button.dataset.seat });

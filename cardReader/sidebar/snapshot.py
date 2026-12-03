@@ -86,7 +86,7 @@ KEY_GROUPS = {
 
 def build_snapshot(reader: Reader, *, fps: float, stage_ms: dict[str, float], no_signal: bool,
                    capture_mode: bool, showing_raw: bool, flash: tuple[str, float] | None, model: dict,
-                   camera: dict, stream: dict) -> dict:
+                   camera: dict, stream: dict, game: dict | None = None) -> dict:
     """The dashboard's view of reader (its tracker, layout, count, and modes) this frame.
 
     count: the true count as "headline" with its "cue" (hud.count_cue), the running count,
@@ -110,6 +110,7 @@ def build_snapshot(reader: Reader, *, fps: float, stage_ms: dict[str, float], no
     stream: the video's size buttons, {"scale": a STREAM_SCALES name, "choices": [names],
     "size": [width, height] of the last frame sent, or None} (read.VideoStream.snapshot), passed through as it is.
     portrait: the turned frame is taller than it is wide, so the page stands Cards Left beside the video.
+    game: the Game bar's state (read.game_snapshot), passed through as it is: None before the first game.
     editing: None, or while zones are edited (key E) what the page needs to send drags and preview them
     (_editing): the frame's [width, height], the editor's handle radius, and each zone's corners, all
     in pixels of the turned frame.
@@ -151,6 +152,7 @@ def build_snapshot(reader: Reader, *, fps: float, stage_ms: dict[str, float], no
         "model": model,
         "camera": camera,
         "stream": stream,
+        "game": game,
         "no_signal": no_signal,
         "flash": {"text": flash[0], "seconds": flash[1]} if flash else None,
         "timing": {

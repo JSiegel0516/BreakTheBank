@@ -15,6 +15,8 @@ Routes:
     GET /events   a Server-Sent Events stream: each event is one "data:" line of snapshot JSON
     GET /video    the live video as MJPEG (Motion JPEG): one multipart/x-mixed-replace response
                    holding a JPEG part per published frame, which an <img> shows as video
+    GET /games/<name>.png
+                   a saved game summary from games_dir (a plain file name only; 404 otherwise)
     POST /action   a JSON object with an "action" name and optional string fields, such as
                    {"action": "new_round"} or {"action": "rename_seat", "seat": "P1", "name": "Ann"},
                    queues it for drain_actions; 204 when queued, 400 for any other body.
@@ -38,6 +40,7 @@ from __future__ import annotations
 import contextlib
 import json
 import queue
+import re
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -51,11 +54,14 @@ QUEUE_SIZE = 64          # events waiting per page, and actions waiting for the 
 MAX_ACTION_BYTES = 1024  # a longer POST /action body is refused
 STREAM_SCALES = {"full": 1.0, "half": 0.5, "quarter": 0.25}  # the page's video sizes, as a share of the frame's
 BOUNDARY = "frame"  # separates the JPEG parts of the /video response
+GAME_PNG = re.compile(r"/games/([A-Za-z0-9_.-]+\.png)")  # a summary's file name, no folders
 
 
 class SidebarServer:
-    def __init__(self, host: str, port: int):
-        """Start serving on host:port (port 0 picks a free one). Raises OSError if the port is taken."""
+    def __init__(self, host: str, port: int, games_dir: Path | None = None):
+        """Start serving on host:port (port 0 picks a free one). Raises OSError if the port is taken.
+        games_dir: the folder of saved game summaries served at /games/; None serves none."""
+        self.games_dir = games_dir
         self._clients: list[queue.Queue] = []
         self._actions: queue.Queue = queue.Queue(QUEUE_SIZE)
         self._lock = threading.Lock()
@@ -169,6 +175,8 @@ class _Handler(BaseHTTPRequestHandler):
             self._events()
         elif path == "/video":
             self._video()
+        elif (match := GAME_PNG.fullmatch(path)) and self._game_png(match[1]):
+            pass
         else:
             self.send_error(404)
 
@@ -203,6 +211,14 @@ class _Handler(BaseHTTPRequestHandler):
 
     def log_message(self, *args):
         pass  # the terminal is kept for card events
+
+    def _game_png(self, name: str) -> bool:
+        """Serve a saved summary PNG; False (nothing sent) when there is no such file."""
+        games_dir = self.server.sidebar.games_dir
+        if games_dir is None or name.startswith(".") or not (games_dir / name).is_file():
+            return False
+        self._file(games_dir / name, "image/png")
+        return True
 
     def _file(self, path: Path, content_type: str):
         body = path.read_bytes()

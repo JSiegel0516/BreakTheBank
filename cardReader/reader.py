@@ -111,10 +111,10 @@ class Reader:
         return self.tracker.cfg.decks
 
     def _recount(self) -> ShoeCount:
-        return shoe_count(self._counted_cards(), decks=self.decks, unrevealed=self.tracker.shoe_unrevealed,
+        return shoe_count(self.counted_cards(), decks=self.decks, unrevealed=self.tracker.shoe_unrevealed,
                           system=self.count_system)
 
-    def _counted_cards(self) -> list[str]:
+    def counted_cards(self) -> list[str]:
         """tracker.shoe_seen with each name kept at most `decks` times, its first copies.
 
         After fewer decks are chosen mid-shoe the tracker keeps every copy it saw, so a
@@ -127,6 +127,14 @@ class Reader:
             if copies[name] <= self.decks:
                 counted.append(name)
         return counted
+
+    def new_shoe(self):
+        """Start a new shoe after a reshuffle (key Shift+R): the count goes back to 0 and every split is cleared."""
+        self.tracker.new_shoe()
+        self.table.clear_splits()
+        self.count = self._recount()
+        print("--- new shoe: count reset ---")
+        self.hud.flash("new shoe: count reset to 0")
 
     def set_count_system(self, system: str) -> bool:
         """Count in another COUNT_SYSTEMS entry from now on, recounting the cards already seen this
@@ -149,7 +157,10 @@ class Reader:
         (Shift+R starts a new shoe). Copies of a name beyond the new deck count stay in the
         tracker but leave the count until more decks are chosen again. Prints and flashes the
         new deck count. Returns it."""
-        decks = self.decks % MAX_DECKS + 1
+        return self.set_decks(self.decks % MAX_DECKS + 1)
+
+    def set_decks(self, decks: int) -> int:
+        """Use `decks` decks in the shoe (1 to MAX_DECKS), recounting as cycle_decks does. Returns it."""
         self.tracker.cfg = replace(self.tracker.cfg, decks=decks)
         self.count = self._recount()
         shoe = f"{decks} deck{'s' if decks > 1 else ''}"
@@ -252,11 +263,7 @@ class Reader:
             self.merge_typing = [""]
             self._flash_merge_typing()
         elif k == ord("R"):
-            self.tracker.new_shoe()
-            self.table.clear_splits()
-            self.count = self._recount()
-            print("--- new shoe: count reset ---")
-            self.hud.flash("new shoe: count reset to 0")
+            self.new_shoe()
         elif k == ord("p"):
             self.preprocess = MODES[(MODES.index(self.preprocess) + 1) % len(MODES)]
             self.hud.flash(f"preprocess: {self.preprocess}")

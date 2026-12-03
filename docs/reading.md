@@ -452,6 +452,58 @@ The video at `Full` can need several megabytes per second, so choose `Half` or
 buttons work like the keys on the computer, so anyone who can open the page can
 also start a new shoe or quit the reader.
 
+### Logging a game
+
+The `GAME` bar at the top of the page's right column scores the reader on a
+real game while you play it. You log only its mistakes; every other card it
+counts is taken as correct.
+
+1. Click `Start game`, choose 1 or 2 decks, and type a label if you like (the
+   lighting, such as `dim lamp`). `Enter` or `Start` begins the game. It starts
+   a new shoe at that deck count.
+2. Play as usual. When the reader gets a card wrong, click the card. You can
+   click its tag on the video, its numbered chip under Hands, or its Cards Left
+   tile. A tile only opens for a card counted this game, and it picks this
+   round's latest copy of that name. A popup names the card (`#4 6H (P1)`).
+   Press a key, or click its button:
+
+   | Key | Mistake |
+   |---|---|
+   | `W` | Wrong card: it was read under the wrong name. Type its real name, in any case (`ah`, `10d` or `td`, `Qs`, `back`), then `Enter` |
+   | `D` | Double count: one physical card was counted twice. Mark the extra copy |
+   | `N` | Not a card: something was counted that is no card (a chip, a glare) |
+   | `Esc` | Close the popup |
+
+   A card the reader never counted is a missed card. Click the empty felt where
+   it lies, or the `Missed card` button, and type its name. A name that is no
+   card is refused, and the field stays open.
+3. The bar shows the decks, the label, the time since the start, and a tally:
+   cards counted, then each kind of mistake. It also lists the last three
+   marks, each with a `Clear` button. `Undo mark` removes the latest mark.
+   Clicking a marked card shows its mark with `Clear mark`. Marked cards wear
+   a dashed amber ring on their chip and tile for the rest of the round.
+4. Click `End game` and confirm. The summary opens over the page, and it is
+   saved as a PNG plus a CSV of every mark, in `GAMES_DIR` (`results/games/`,
+   which git ignores). The file name is the start time and the label, for example
+   `2026-12-03_214012_dim-lamp.png`. `Close` or `Esc` puts the summary away.
+
+The summary gives the date, the decks, the label, the model, the preprocess
+mode, the length of the game, and the mean brightness of the video (0 to 255,
+sampled once a second). It shows these figures:
+
+- **Accuracy:** correct cards divided by real cards.
+- **Correct cards:** counted, minus wrong, double, and not-a-card marks.
+- **Real cards:** counted, minus double and not-a-card marks, plus missed cards.
+
+It also has a chart of mistakes by kind and a table of every mark. It gives the
+reader's running count beside the corrected one, worked out from the cards as
+they really were. Shift+R during a game starts a new shoe and keeps the cards
+already counted in the game.
+
+To compare lighting, run one game per setting with its own label, and compare
+the PNGs or the CSVs. For a recorded video, scoring after the fact with
+`evaluate.py` still works (see [Scoring a recorded run](#scoring-a-recorded-run)).
+
 ### Decks in the shoe
 
 The reader starts with `DECKS` decks in the shoe, from `settings.py`: 1, 2, or

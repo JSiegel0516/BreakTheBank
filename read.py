@@ -39,6 +39,10 @@ Full, Half, and Quarter buttons shrink what is sent (STREAM_SCALE in settings.py
 detection always sees the full frame. While zones are edited (E, or the page's pencil button),
 dragging on the page's video edits them (zone_mouse, passed to the seats' ZoneEditor).
 
+The page's Game bar scores a live game (cardReader/gameLog.py): Start game begins a new shoe of 1
+or 2 decks, a click on a card the reader got wrong logs the mistake (game_action, mark_card), and
+End game saves the summary as a PNG (cardReader/gameSummary.py) and a CSV in GAMES_DIR.
+
 The count starts in COUNT_SYSTEM from settings.py (Hi-Lo, Hi-Opt II, or Uston APC).
 The page's counting-system dropdown, beside the model dropdown, switches it and
 recounts the cards already seen this shoe. The page, the terminal, and --log's
@@ -112,6 +116,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import re
 import time
 import webbrowser
 from collections import deque
@@ -125,6 +130,9 @@ import numpy as np
 import settings
 from cardReader.blackjack import COUNT_SYSTEMS
 from cardReader.camera import MAX_CAMERA_INDEX, Camera, parse_source, rotate, snapshot_cameras
+from cardReader.cards import Card
+from cardReader.gameLog import GameLog, parse_card_name, save_csv
+from cardReader.gameSummary import render_png
 from cardReader.hud import Hud
 from cardReader.preprocess import MODES, PreprocessConfig, enhance
 from cardReader.provenance import available_models, live_model
@@ -132,6 +140,7 @@ from cardReader.reader import BACKSPACE_KEYS, ENTER_KEYS, ESCAPE_KEY, LOG_HEADER
 from cardReader.seats import MAX_PLAYERS, SeatLayout
 from cardReader.sidebar.server import STREAM_SCALES, SidebarServer
 from cardReader.sidebar.snapshot import ACTION_KEYS, build_snapshot
+from cardReader.table import OTHER
 from cardReader.tracker import CardTracker, TrackerConfig
 
 STAGES = ("read", "preprocess", "detect", "draw", "stream")  # the timed parts of one pass of the loop
@@ -142,6 +151,9 @@ ZONE_EVENTS = {"down": cv2.EVENT_LBUTTONDOWN, "move": cv2.EVENT_MOUSEMOVE, "up":
                "right": cv2.EVENT_RBUTTONDOWN}
 # the page's keys that type no character -> the key codes Reader.handle_key takes for them
 PAGE_KEY_CODES = {"Enter": ENTER_KEYS[0], "Escape": ESCAPE_KEY, "Backspace": BACKSPACE_KEYS[0]}
+GAME_ACTIONS = ("start_game", "end_game", "mark", "missed", "clear_mark", "undo_mark")  # the Game bar's (game_action)
+MARK_KINDS = {"wrong": "wrong card", "double": "double count", "phantom": "not a card"}  # marks on a counted card
+MAX_GAME_LABEL = 40  # characters in a game's lighting label
 
 
 class StageTimer:
@@ -400,16 +412,156 @@ def _project_path(path: Path) -> str:
     return path.relative_to(root).as_posix() if path.is_relative_to(root) else str(path)
 
 
+def model_name(models: LiveDetector) -> str:
+    """The running model's name for a game summary: its dropdown label, else its path, else capture mode."""
+    snapshot = models.snapshot()
+    labels = {choice["path"]: choice["label"] for choice in snapshot["choices"]}
+    current = snapshot["current"]
+    return labels.get(current, current) if current else "capture mode"
+
+
+def round_cards(reader: Reader) -> list[tuple[Card, str]]:
+    """This round's cards in placement order, each with the seat whose hand holds it (OTHER when loose)."""
+    pairs = [(card, hand.seat) for hand in reader.table.hands(reader.tracker.round) for card in hand.cards]
+    return sorted(pairs, key=lambda pair: pair[0].order)
+
+
+def game_snapshot(game: GameLog, reader: Reader) -> dict | None:
+    """The page's Game bar: None before the first game. Else whether a game runs, its decks, label,
+    start (seconds since the epoch), tally, and marks ("current": in this round); while it runs, this
+    round's cards with their seats and positions in frame pixels (to pick one on the video) and the
+    frame size; after it ends, the saved summary's PNG address, project path, and accuracy."""
+    if not game.running and game.last_summary is None:
+        return None
+    summary = game.last_summary
+    cards = [{"order": card.order, "label": card.label, "seat": seat, "x": round(card.x), "y": round(card.y)}
+             for card, seat in round_cards(reader)] if game.running else []
+    return {
+        "running": game.running,
+        "decks": game.decks,
+        "label": game.label,
+        "started": game.started_wall,
+        "tally": game.tally(),
+        "marks": [{"id": mark.id, "kind": mark.kind, "read": mark.read, "true": mark.true, "order": mark.order,
+                   "seat": mark.seat, "current": mark.round == game.round} for mark in game.marks],
+        "cards": cards,
+        "frame": [reader.layout.width, reader.layout.height],
+        "summary": None if game.running or summary is None else
+        {"png": f"/games/{summary['png']}", "path": summary["path"], "accuracy": summary["accuracy"]},
+    }
+
+
+def save_game(game: GameLog, now: float) -> Path:
+    """End the game and save its summary in GAMES_DIR as a PNG and a CSV, named by its start time and
+    label (2026-12-03_214012_dim-lamp.png). Returns the PNG's path."""
+    summary = game.end(now)
+    stem = time.strftime("%Y-%m-%d_%H%M%S", time.localtime(game.started_wall))
+    slug = re.sub(r"[^A-Za-z0-9]+", "-", game.label).strip("-").lower()
+    png = settings.PROJECT_ROOT / settings.GAMES_DIR / (f"{stem}_{slug}.png" if slug else f"{stem}.png")
+    save_csv(summary, png.with_suffix(".csv"))
+    render_png(summary, png)
+    summary["png"], summary["path"] = png.name, _project_path(png)
+    return png
+
+
+def mark_card(game: GameLog, reader: Reader, action: dict[str, str], now: float) -> bool:
+    """Log a mistake on a counted card: "kind" (a MARK_KINDS key), the card by "order" in this round
+    (from the video or Hands; "card" then names it, to catch a card renamed since) or by "card" alone
+    (a Cards Left tile: this round's latest card of that name, else one from an earlier round), and for
+    a wrong card its real name in "name". The card must have been counted this game. Flashes what was
+    logged, or why nothing was."""
+    hud, kind = reader.hud, action.get("kind", "")
+    if kind not in MARK_KINDS:
+        hud.flash(f"no such mistake {kind!r}")
+        return False
+    label, order, seat = action.get("card", ""), None, None
+    cards = round_cards(reader)
+    if action.get("order"):
+        found = next(((card, seat) for card, seat in cards if str(card.order) == action["order"]), None)
+        if found is None or (label and found[0].label != label):
+            hud.flash("that card changed: click it again", 2.5)
+            return False
+        (card, seat), label = found, found[0].label
+        order = card.order
+    else:
+        named = [(card, seat) for card, seat in cards if card.label == label]
+        if named:
+            order, seat = named[-1][0].order, named[-1][1]
+    if label not in game.counted():
+        hud.flash(f"no {label} was counted this game", 2.5)
+        return False
+    true = None
+    if kind == "wrong":
+        true = parse_card_name(action.get("name", ""))
+        if true is None:
+            hud.flash(f"{action.get('name', '')!r} is not a card name", 2.5)
+            return False
+        if true == label:
+            hud.flash(f"{label} is the name it was read as", 2.5)
+            return False
+    try:
+        game.add(kind, read=label, true=true, order=order, seat=None if seat == OTHER else seat, now=now)
+    except ValueError as error:
+        hud.flash(str(error), 2.5)
+        return False
+    where = f"#{order} {label}" if order is not None else label
+    hud.flash(f"{where}: {MARK_KINDS[kind]}" + (f", really {true}" if true else ""))
+    return True
+
+
+def game_action(game: GameLog, reader: Reader, models: LiveDetector, action: dict[str, str]):
+    """Do one of the Game bar's GAME_ACTIONS: start_game ("decks" 1 or 2, optional "label"; starts a new
+    shoe), end_game (saves the summary, save_game), mark (mark_card), missed ("name" of a card never
+    counted), clear_mark ("id"), and undo_mark. Anything but start_game needs a running game. A bad
+    action flashes why and changes nothing."""
+    name, hud, now = action["action"], reader.hud, time.monotonic()
+    if name == "start_game":
+        decks = action.get("decks", "")
+        if decks not in ("1", "2"):
+            hud.flash(f"a game is 1 or 2 decks, not {decks!r}", 2.5)
+            return
+        reader.new_shoe()
+        reader.set_decks(int(decks))
+        game.start(int(decks), action.get("label", "")[:MAX_GAME_LABEL], model_name(models), reader.preprocess,
+                   reader.count_system, now, time.time())
+        print(f"--- game started: {decks} deck{'s' if decks == '2' else ''} {game.label} ---")
+        hud.flash(f"game started: {decks} deck{'s' if decks == '2' else ''}")
+        return
+    if not game.running:
+        hud.flash("start a game first", 2.5)
+        return
+    if name == "end_game":
+        png = save_game(game, now)
+        print(f"--- game saved: {_project_path(png)} and its .csv ---")
+        hud.flash(f"game saved: {png.name}", 3.0)
+    elif name == "mark":
+        mark_card(game, reader, action, now)
+    elif name == "missed":
+        true = parse_card_name(action.get("name", ""))
+        if true is None:
+            hud.flash(f"{action.get('name', '')!r} is not a card name", 2.5)
+            return
+        game.add("missed", true=true, now=now)
+        hud.flash(f"missed {true} logged")
+    elif name == "clear_mark":
+        cleared = action.get("id", "").isdigit() and game.clear(int(action["id"]))
+        hud.flash("mark cleared" if cleared else "no such mark")
+    elif name == "undo_mark":
+        mark = game.undo()
+        hud.flash(f"undid the {mark.kind} mark" if mark else "no mark to undo")
+
+
 def page_keys(actions: list[dict[str, str]], reader: Reader, models: LiveDetector, cam: Camera,
-              stream: VideoStream) -> list[int]:
+              stream: VideoStream, game: GameLog) -> list[int]:
     """The key codes for the page's button actions and typed keys, in order, to be pressed one per frame.
 
     key (with "key", a KeyboardEvent.key) presses that key (page_key_code); a key without a code is
     printed and skipped. zone_mouse (see zone_mouse), merge (with "from"
     and "to", card numbers), rename_seat (with "seat" and "name"), split_seat and join_seat (with
     "seat"), switch_model (with "path"), switch_count (with "system", a COUNT_SYSTEMS id), switch_camera
-    (with "index", a camera number), stream_scale (with "scale", a STREAM_SCALES name), and cycle_decks
-    are done straight away and press no key. An unknown action name is printed and skipped."""
+    (with "index", a camera number), stream_scale (with "scale", a STREAM_SCALES name), cycle_decks,
+    and the Game bar's GAME_ACTIONS (game_action) are done straight away and press no key. An unknown
+    action name is printed and skipped."""
     keys = []
     for action in actions:
         name = action["action"]
@@ -441,16 +593,22 @@ def page_keys(actions: list[dict[str, str]], reader: Reader, models: LiveDetecto
             zone_mouse(reader, action)
         elif name == "cycle_decks":
             reader.cycle_decks()
+        elif name in GAME_ACTIONS:
+            game_action(game, reader, models, action)
         else:
             print(f"ignored unknown page action {name!r}")
     return keys
 
 
-def press_key(key: int, reader: Reader, cam: Camera, hud: Hud, frame: np.ndarray) -> bool:
+def press_key(key: int, reader: Reader, cam: Camera, hud: Hud, frame: np.ndarray,
+              game: GameLog | None = None) -> bool:
     """Act on one key code, typed on the page or from a page button. Returns False when the reader should quit.
 
     C reconnects a live camera and Shift+C switches to the next camera here, since read.py owns the
-    camera; every other key goes to Reader.handle_key."""
+    camera; every other key goes to Reader.handle_key. Shift+R during a game keeps the shoe's
+    counted cards in the game (GameLog.archive) before the new shoe clears them."""
+    if key == ord("R") and game is not None:
+        game.archive(reader.counted_cards())
     if key == ord("c") and not cam.is_file:
         reconnect(cam, hud, cam.source)
         return True
@@ -460,11 +618,11 @@ def press_key(key: int, reader: Reader, cam: Camera, hud: Hud, frame: np.ndarray
     return reader.handle_key(key, frame)
 
 
-def start_web(host: str, port: int) -> SidebarServer:
+def start_web(host: str, port: int, games_dir: Path | None = None) -> SidebarServer:
     """Start the page's server, print its address, and open it in the default browser.
     Exits with a message if the port is taken."""
     try:
-        server = SidebarServer(host, port)
+        server = SidebarServer(host, port, games_dir)
     except OSError as error:
         raise SystemExit(f"could not serve the page on {host}:{port} ({error}): "
                          "set WEB_PORT in settings.py to a free port") from None
@@ -552,7 +710,9 @@ def main():
         models = LiveDetector(load, settings.PROJECT_ROOT / settings.MODELS_DIR, detector,
                               args.model if detector else None)
         del detector  # models owns it now, so switching away frees the start-up model's memory
-        server = None if args.no_display else start_web(args.web_host, settings.WEB_PORT)
+        server = None if args.no_display else start_web(args.web_host, settings.WEB_PORT,
+                                                        settings.PROJECT_ROOT / settings.GAMES_DIR)
+        game = GameLog()
         if server:
             cleanup.callback(server.close)
         stream = VideoStream(settings.STREAM_SCALE)
@@ -605,6 +765,7 @@ def main():
                         dets_rotation = reader.rotation
                         timer.lap("detect", start)
                     reader.process(frame, dets, captured - offline_seconds)
+                    game.observe(reader.counted_cards(), reader.tracker.round, frame, time.monotonic())
                     frames_processed += 1
 
                 now = time.time()
@@ -626,12 +787,13 @@ def main():
                     server.publish(build_snapshot(reader, fps=fps, stage_ms=timer.smoothed, no_signal=no_signal,
                                                   capture_mode=models.detector is None, showing_raw=showing_raw,
                                                   flash=hud.pop_flash(), model=models.snapshot(),
-                                                  camera=camera_snapshot(cam), stream=stream.snapshot()))
-                    pending_keys.extend(page_keys(server.drain_actions(), reader, models, cam, stream))
+                                                  camera=camera_snapshot(cam), stream=stream.snapshot(),
+                                                  game=game_snapshot(game, reader)))
+                    pending_keys.extend(page_keys(server.drain_actions(), reader, models, cam, stream, game))
                 # One key per frame: the next one gets the frame a turn leaves behind, and each key's
                 # message is published before the next key can replace it. The frame is turned but
                 # not preprocessed, so S saves what the camera sent.
-                if pending_keys and not press_key(pending_keys.popleft(), reader, cam, hud, frame):
+                if pending_keys and not press_key(pending_keys.popleft(), reader, cam, hud, frame, game):
                     break
         finally:
             cam.release()

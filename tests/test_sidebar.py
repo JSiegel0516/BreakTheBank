@@ -287,7 +287,7 @@ def test_cards_left_lies_across_under_a_landscape_video_and_stands_beside_a_port
     assert 'grid-template-areas: "video" "stream" "deck";' in page
     assert 'grid-template-areas: "video deck" "stream deck"; }' in page
     assert "const across = wideScreen.matches && !latest.portrait;" in page
-    assert "across ? renderDeckAcross(latest.grid, latest.unrevealed) : renderDeck(" in page
+    assert "setHtml(\"deckBody\", across ? renderDeckAcross(latest.grid, latest.unrevealed, marked)" in page
     assert '.grid.across { grid-template-columns: 1.6em repeat(13, minmax(0, 1fr)); column-gap: .3em; }' in page
 
 
@@ -306,6 +306,34 @@ def test_the_chips_are_decoration_behind_the_page_credited_in_their_licence():
     licence = server_module.PAGE.with_name("PokerChip-LICENSE.txt").read_text()
     assert "react-pokerchip by yh54321" in licence and "MIT License" in licence
     assert "Copyright (c) 2023 yh54321" in licence
+
+
+def test_the_server_serves_a_saved_game_summary_and_nothing_outside_its_folder(tmp_path):
+    (tmp_path / "2026-12-03_214012_dim-lamp.png").write_bytes(b"\x89PNG fake")
+    (tmp_path / "secret.txt").write_text("no")
+    games = SidebarServer("127.0.0.1", 0, tmp_path)
+    try:
+        with urllib.request.urlopen(games.url + "games/2026-12-03_214012_dim-lamp.png", timeout=5) as png:
+            assert png.headers.get_content_type() == "image/png" and png.read() == b"\x89PNG fake"
+        for path in ("games/missing.png", "games/secret.txt", "games/..%2Fsecret.png", "games/a/b.png", "games/.png"):
+            with pytest.raises(urllib.error.HTTPError, match="404"):
+                urllib.request.urlopen(games.url + path, timeout=5)
+    finally:
+        games.close()
+
+
+def test_the_page_logs_mistakes_from_the_video_hands_and_tiles_and_shows_the_summary():
+    page = server_module.PAGE.read_text()
+    assert '<section id="game"><h2>GAME</h2><div id="gameBody"></div></section>' in page
+    assert 'postAction({ action: "start_game", decks: startDecks, label });' in page
+    assert "const POPUP_KEYS = { w: \"wrong\", d: \"double\", n: \"phantom\" };" in page
+    assert 'const body = { action: "mark", kind, card: target.label };' in page
+    assert 'postAction({ action: "missed", name })' in page
+    assert 'picture.addEventListener("click", (event) => {' in page          # a card on the video
+    assert 'const chip = event.target.closest(".chip[data-order]");' in page   # its chip under Hands
+    assert 'const tile = event.target.closest(".tile[data-name]:not(.unseen)");' in page   # a counted card's tile
+    assert '<div id="summaryPanel" role="dialog" aria-label="Game summary" hidden>' in page
+    assert "function parseCardName(text) {" in page
 
 
 def test_server_serves_the_page_and_streams_the_last_snapshot(server):
@@ -380,7 +408,7 @@ def test_the_page_shows_the_video_beside_the_sections_with_size_buttons_and_forw
     assert 'postAction({ action: "stream_scale", scale: button.dataset.scale });' in page
     assert 'if (key === "q") postAction({ action: "quit" });' in page   # q asks first, like the Q button
     assert 'else postAction({ action: "key", key });' in page
-    assert "if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;" in page
+    assert "if (dialogOpen() || event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;" in page
 
 
 def post(server, body: bytes, content_type="application/json") -> int:
@@ -450,8 +478,8 @@ def test_the_page_colours_every_count_cue_and_stacks_hands_above_cards_left_when
     for true, tone in [(1.0, "favours-player"), (-1.0, "favours-dealer"), (0.0, "favours-neither")]:
         cue = count_cue(true)[0].replace(CUE_SEPARATOR, " \\u00b7 ")   # the page writes the dot as an escape
         assert f'"{cue}": "{tone}"' in page
-    assert 'grid-template-areas: "video" "stream" "count" "seats" "deck" "keys" "status";' in page   # narrow
-    assert 'grid-template-areas: "count" "seats" "keys" "status";' in page                           # wide, right
+    assert 'grid-template-areas: "video" "stream" "game" "count" "seats" "deck" "keys" "status";' in page  # narrow
+    assert 'grid-template-areas: "game" "count" "seats" "keys" "status";' in page                          # wide, right
     assert "fraction(count.high_left, count.high_total)" in page
     assert "fraction(count.aces_left, count.aces_total)" in page
 

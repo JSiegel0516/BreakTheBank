@@ -109,8 +109,8 @@ def run_reader(monkeypatch, tmp_path, cam, keys, detect, *args, make_detector=No
     monkeypatch.setattr(read.settings, "FRAMES_DIR", str(tmp_path / "frames"))
     run_reader.servers, run_reader.opened = [], []
     make_server = server or (lambda host, port: KeyServer(keys, host, port))
-    monkeypatch.setattr(read, "SidebarServer", lambda *a: run_reader.servers.append(make_server(*a))
-                        or run_reader.servers[-1])
+    monkeypatch.setattr(read, "SidebarServer", lambda host, port, games_dir=None:
+                        run_reader.servers.append(make_server(host, port)) or run_reader.servers[-1])
     monkeypatch.setattr(read.webbrowser, "open", run_reader.opened.append)
     (tmp_path / "x.pt").touch()
     monkeypatch.setattr(sys, "argv", ["read.py", "--model", str(tmp_path / "x.pt"), "--players", "3", *args])
@@ -855,3 +855,52 @@ def test_a_video_file_has_no_other_cameras(tmp_path):
     assert hud.pop_flash()[0] == "a video file has no other cameras"
     assert read.switch_camera(video, None, hud, "1") is False
     assert read.camera_snapshot(video) == {"current": None, "label": "file", "choices": [0, 1, 2, 3, 4, 5]}
+
+
+def test_a_game_logged_on_the_page_is_scored_and_saved(monkeypatch, tmp_path):
+    games = tmp_path / "games"
+    monkeypatch.setattr(read.settings, "GAMES_DIR", str(games))
+    monkeypatch.setattr(read.settings, "SEATS_FILE", str(tmp_path / "seats.json"))
+
+    def mark(kind, **fields):
+        return {"action": "mark", "kind": kind, **fields}
+
+    posts = {2: [mark("double", card="KH")],                                  # before a game: refused
+             3: [{"action": "start_game", "decks": "2", "label": "dim lamp"}],
+             20: [mark("wrong", order="1", card="KH", name="qh")], 21: [mark("wrong", order="1", card="KH", name="zz")],
+             22: [mark("double", card="KH")], 23: [mark("wrong", order="7", card="KH", name="AS")],
+             24: [{"action": "missed", "name": "ac"}], 25: [{"action": "undo_mark"}],
+             26: [mark("phantom", card="2C")], 27: [{"action": "end_game"}],
+             29: ["quit"]}   # one a frame, so each message reaches the page
+    server, _, _ = run_with_page(monkeypatch, tmp_path, posts, detect=lambda frame: [Detection("KH", 0.9, 100, 50)])
+
+    snapshots = [snapshot["game"] for snapshot in server.published]
+    assert snapshots[0] is None and snapshots[3]["running"] and snapshots[3]["decks"] == 2
+    assert [card["label"] for card in snapshots[19]["cards"]] == ["KH"]      # the round's card, to click on
+    assert snapshots[23]["tally"] == {"counted": 1, "wrong": 1, "double": 1, "phantom": 0, "missed": 0}
+    final = snapshots[-1]
+    assert final["running"] is False
+    (png,) = games.glob("*_dim-lamp.png")
+    assert final["summary"]["png"] == f"/games/{png.name}" and png.with_suffix(".csv").exists()
+    assert [(m["kind"], m["read"], m["true"], m["order"]) for m in final["marks"]] == [
+        ("wrong", "KH", "QH", 1), ("double", "KH", None, 1)]
+    flashes = [snapshot["flash"]["text"] for snapshot in server.published if snapshot["flash"]]
+    for text in ("start a game first", "game started: 2 decks", "#1 KH: wrong card, really QH",
+                 "'zz' is not a card name", "#1 KH: double count", "that card changed: click it again",
+                 "missed AC logged", "undid the missed mark", "no 2C was counted this game",
+                 f"game saved: {png.name}"):
+        assert text in flashes
+
+
+def test_shift_r_during_a_game_keeps_the_shoes_cards_in_the_game(monkeypatch, tmp_path):
+    games = []
+    real_game = read.GameLog
+
+    def watched_game():
+        games.append(real_game())
+        return games[-1]
+
+    monkeypatch.setattr(read, "GameLog", watched_game)
+    posts = {2: [{"action": "start_game", "decks": "1"}], 20: ["new_shoe"], 24: ["quit"]}
+    run_with_page(monkeypatch, tmp_path, posts, detect=lambda frame: [Detection("KH", 0.9, 100, 50)])
+    assert games[0].counted()[:1] == ["KH"]                                   # counted before the new shoe

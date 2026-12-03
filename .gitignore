@@ -24,6 +24,9 @@ models/model_*/*
 models/cards/weights/*
 !models/cards/weights/best.pt
 
+# Logged games' summaries (read.py's Game bar)
+results/
+
 # Zones edited for one camera setup
 data/seats.json
 data.zip
