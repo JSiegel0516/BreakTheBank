@@ -59,11 +59,16 @@
       grid-template-areas: "stage panels";
     }
     .stage {
-      grid-area: stage; display: grid; gap: 1rem; padding: 1rem; overflow-y: auto; align-content: start;
+      grid-area: stage; display: grid; gap: 1rem; padding: 1rem; overflow-y: auto;
       grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: auto auto minmax(var(--deck-min), 1fr);   /* Cards Left takes the height left */
       grid-template-areas: "video" "stream" "deck";
     }
-    .app.portrait .stage { grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "video deck" "stream deck"; }
+    /* portrait: Cards Left beside the video, as tall as it, and the Stream bar under both on one line */
+    .app.portrait .stage {
+      grid-template-columns: auto minmax(0, 1fr); grid-template-rows: auto auto;
+      grid-template-areas: "video deck" "stream stream";
+    }
     .panels { grid-area: panels; display: block; overflow-y: auto; }
     main {
       display: grid; gap: 1rem; padding: 1rem 1rem 1rem 0; min-height: 100%;
@@ -72,7 +77,6 @@
       grid-template-areas: "game" "count" "seats" "keys" "status";
     }
     #status { align-self: end; }
-    #deck { align-self: start; }
     .app.portrait #videoFeed { width: auto; height: calc(100vh - 6rem); max-height: none; }
   }
   /* the letterbox stays clear, so the chips behind show beside a square or portrait picture */
@@ -84,7 +88,8 @@
   .app.portrait #videoFeed { aspect-ratio: auto 9 / 16; }
   /* zone editing: drags on the picture go to the reader, and the zone being dragged is previewed on top */
   .picture { position: relative; }
-  #zonePreview { position: absolute; pointer-events: none; overflow: visible; }
+  /* no size until a drag places it over the picture, so it adds no height to the column */
+  #zonePreview { position: absolute; left: 0; top: 0; width: 0; height: 0; pointer-events: none; overflow: visible; }
   .app.editing .picture { cursor: crosshair; touch-action: none; user-select: none; }
   .app.editing #videoFeed { outline: 3px solid var(--badge); }
   .edithelp {
@@ -208,12 +213,15 @@
   .facedown { color: var(--grey); font-size: .75em; white-space: nowrap; }
 
   #deck { grid-area: deck; container-type: inline-size; }
-  /* the grid is about 10 rows wide (labels, gaps, four tiles wide enough for "10"), so a row
-     is also capped at a tenth of the column: the grid then fits its column at any width */
-  #deckBody { --row: min(var(--screen-row), 10cqw); font-size: calc(var(--row) * .5); }
+  /* Each tile is a playing card, 2.5 wide by 3.5 tall (--card-w by --card-h), as tall as its row less
+     a gap. The grid is then about 7 rows wide (labels, gaps, four cards), so a row is also capped at a
+     seventh of the column: the grid fits its column at any width. */
+  #deckBody { --row: min(var(--screen-row), 14cqw); font-size: calc(var(--row) * .5); }
   .grid {
+    --card-h: calc(var(--row) - .3em);
+    --card-w: calc(var(--card-h) / 1.4);
     display: grid;
-    grid-template-columns: 2.2em 2em repeat(4, minmax(0, 6em)) 2.4em;
+    grid-template-columns: 2.2em 2em repeat(4, var(--card-w)) 2.4em;
     justify-content: center;
     column-gap: .35em;
   }
@@ -225,7 +233,7 @@
   .grid > .tile {
     position: relative;
     width: 100%;
-    height: calc(var(--row) - .3em);
+    height: var(--card-h);
     align-self: center;
     border-radius: .3em;
     background: #fff;
@@ -238,7 +246,10 @@
   .tile.pending { box-shadow: inset 0 0 0 .14em var(--badge); }
   /* the slash and the cross sit behind the rank and suit, which are backed by the tile's own
      opaque colour, so the markings show around the text but never under its strokes */
-  .tile .face { padding: 0 .12em; border-radius: .2em; background: inherit; }
+  .tile .face {
+    display: flex; flex-direction: column; align-items: center;   /* the rank above the suit, as on a card */
+    padding: .04em .1em; font-size: .72em; line-height: 1.02; border-radius: .2em; background: inherit;
+  }
   .tile.pending::before, .tile.locked::before {
     content: "";
     position: absolute;
@@ -262,9 +273,37 @@
   .tile.partial .face { background: #fff; }
   .tile.locked.partial::before { display: none; }
   .tile.duplicate { outline: .14em solid var(--duplicate); outline-offset: .1em; }
-  /* across, under a landscape video: a column per rank, its value above a tile per suit and the copies left below */
-  #deck.across #deckBody { --row: min(2.6rem, 4.2cqw); }
-  .grid.across { grid-template-columns: 1.6em repeat(13, minmax(0, 1fr)); column-gap: .3em; }
+  /* across, under a landscape video: a column per rank, its value above a tile per suit and the copies left
+     below. The tiles stretch to fill the panel: the thirteen columns share its width and the four tile
+     rows the height the three label rows (--row) leave, so they are wider than a real card in the wide
+     panel. --card, about a tile row's height, sets the text size. */
+  #deck.across #deckBody { --card: 3.4rem; --row: calc(var(--card) * .6); }
+  /* On a wide screen Cards Left fills its column's height, under a landscape video or beside a portrait
+     one, at any turn: a row is the smaller of what fits the height (the grid's rows plus the face-down
+     line, after the title and padding) and what fits the width, and at least --deck-row-min, below which
+     the column scrolls. */
+  @media (min-width: 1100px) {
+    :root {
+      --deck-row-min: 1.1rem; --deck-card-min: 1.6rem; --deck-chrome: 3.6rem;
+      --deck-min: calc(6.4 * var(--deck-card-min) + var(--deck-chrome));
+    }
+    #deck { container-type: size; display: flex; flex-direction: column; }
+    #deckBody { --row: max(var(--deck-row-min), min(14cqw, (100cqh - var(--deck-chrome)) / 15.2)); }
+    #deck.across #deckBody {
+      --card: max(var(--deck-card-min), min(17cqw, (100cqh - var(--deck-chrome)) / 6.4));
+      flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column;
+    }
+    #deck.across .grid.across { flex: 1 1 auto; min-height: 0; }
+  }
+  .grid.across {
+    font-size: 1.2em;   /* the labels grow with the stretched tiles */
+    grid-template-columns: 1.6em repeat(13, minmax(0, 1fr));
+    grid-template-rows: var(--row) var(--row) repeat(4, minmax(var(--card), 1fr)) var(--row);
+    column-gap: .3em;
+  }
+  .grid.across > div { height: auto; }
+  .grid.across > .tile { height: auto; align-self: stretch; margin: .15em 0; }
+  .grid.across .tile .face { font-size: 1.15em; }
   .grid.across .rank { justify-content: center; }
   .grid.across .rowlabel { color: var(--grey); font-size: .7em; }
   .unrevealed { margin-top: .4em; text-align: center; color: var(--grey); }
@@ -575,7 +614,8 @@
       fill = `; --seen: ${(100 * card.seen / card.copies).toFixed(1)}%`;
     }
     return `<div class="${classes.join(" ")}" data-name="${esc(card.name)}" style="grid-area: ${area}${fill}"`
-      + ` title="${esc(card.name)}: ${tileTitle(card)}"><span class="face">${esc(card.rank)}${SUIT[card.suit]}</span></div>`;
+      + ` title="${esc(card.name)}: ${tileTitle(card)}"><span class="face"><span>${esc(card.rank)}</span>`
+      + `<span>${SUIT[card.suit]}</span></span></div>`;
   }
 
   function signedValue(value) {

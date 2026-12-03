@@ -242,7 +242,14 @@ depends on the picture's shape after any turn:
   turned across: a column per rank, its count value on top, a tile per suit
   below it, and the copies left at the bottom.
 - A portrait picture (90 or 270 degrees) puts Cards Left beside the video, as
-  a column of ranks.
+  a column of ranks, with the Stream bar under both.
+
+Either way Cards Left resizes to fit the window's height. Its tiles look like
+playing cards, with the rank above the suit, and grow and shrink with the window.
+Under a landscape video they stretch to fill the whole panel, so they are wider
+than a real card there. Beside a portrait video they keep a card's shape, 2.5
+wide by 3.5 tall. In a very short window
+the rows stop at a readable minimum, and the left column scrolls instead.
 
 The page switches within a frame of a turn. A narrower window stacks
 everything in one column: the video, the Stream bar, True Count, Hands, Cards

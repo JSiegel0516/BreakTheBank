@@ -285,10 +285,20 @@ def test_the_snapshot_says_when_the_turned_frame_stands_portrait(reader):
 def test_cards_left_lies_across_under_a_landscape_video_and_stands_beside_a_portrait_one():
     page = server_module.PAGE.read_text()
     assert 'grid-template-areas: "video" "stream" "deck";' in page
-    assert 'grid-template-areas: "video deck" "stream deck"; }' in page
+    assert 'grid-template-areas: "video deck" "stream stream";' in page   # portrait: the Stream bar under both
     assert "const across = wideScreen.matches && !latest.portrait;" in page
     assert "setHtml(\"deckBody\", across ? renderDeckAcross(latest.grid, latest.unrevealed, marked)" in page
-    assert '.grid.across { grid-template-columns: 1.6em repeat(13, minmax(0, 1fr)); column-gap: .3em; }' in page
+    assert "grid-template-columns: 1.6em repeat(13, minmax(0, 1fr));" in page            # tiles fill the width
+    assert "grid-template-rows: var(--row) var(--row) repeat(4, minmax(var(--card), 1fr)) var(--row);" in page
+
+
+def test_cards_left_fits_its_columns_height_at_any_turn_on_a_wide_screen():
+    page = server_module.PAGE.read_text()
+    assert "grid-template-rows: auto auto minmax(var(--deck-min), 1fr);" in page        # landscape: the height left
+    assert "#deck { container-type: size; display: flex; flex-direction: column; }" in page   # sized by its height
+    assert "(100cqh - var(--deck-chrome)) / 15.2" in page and "(100cqh - var(--deck-chrome)) / 6.4" in page
+    assert "--card-w: calc(var(--card-h) / 1.4);" in page                               # tiles keep a card's shape
+    assert "#zonePreview { position: absolute; left: 0; top: 0; width: 0; height: 0;" in page  # adds no height
 
 
 def test_the_rotate_buttons_turn_the_view_as_the_angle_keys_do():
