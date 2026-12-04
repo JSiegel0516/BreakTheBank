@@ -6,6 +6,7 @@
     if server.watching:
         server.publish_frame(jpeg)               # the drawn frame as JPEG bytes, for the page's video
     for action in server.drain_actions(): ...    # what the page posted since the last call, as dicts
+    last = server.stop_actions()                 # before stopping: take no more, and get what was taken
     server.close()
 
 Routes:
@@ -19,7 +20,8 @@ Routes:
                    a saved game summary from games_dir (a plain file name only; 404 otherwise)
     POST /action   a JSON object with an "action" name and optional string fields, such as
                    {"action": "new_round"} or {"action": "rename_seat", "seat": "P1", "name": "Ann"},
-                   queues it for drain_actions; 204 when queued, 400 for any other body.
+                   queues it for drain_actions; 204 when queued, 400 for any other body, 503
+                   when the queue is full or stop_actions has run (the reader is stopping).
                    Only a JSON body is taken: a browser will not send one from another site
                    without asking first, which this server never allows, so other web pages
                    cannot press buttons.
@@ -64,6 +66,8 @@ class SidebarServer:
         self.games_dir = games_dir
         self._clients: list[queue.Queue] = []
         self._actions: queue.Queue = queue.Queue(QUEUE_SIZE)
+        self._taking_actions = True  # False once stop_actions has run; _intake guards it and every put
+        self._intake = threading.Lock()
         self._lock = threading.Lock()
         self._last_state: str | None = None  # the last snapshot sent, without "timing"
         self._last_message: str | None = None
@@ -120,6 +124,27 @@ class SidebarServer:
                 actions.append(self._actions.get_nowait())
             except queue.Empty:
                 return actions
+
+    def stop_actions(self) -> list[dict[str, str]]:
+        """Stop taking actions and return every one taken and not yet drained, oldest first: the cutoff
+        and the drain are one step, so each action the page got a 204 for is returned here or by an
+        earlier drain_actions, and each posted after gets 503. For the reader's last actions before it
+        stops (a recording's end)."""
+        with self._intake:
+            self._taking_actions = False
+            return self.drain_actions()
+
+    def _take_action(self, action: dict[str, str]) -> bool:
+        """Queue one posted action for drain_actions. False when it is refused: the queue is full, or
+        stop_actions has run."""
+        with self._intake:
+            if not self._taking_actions:
+                return False
+            try:
+                self._actions.put_nowait(action)
+            except queue.Full:
+                return False
+            return True
 
     def close(self):
         """Stop serving and end every open stream."""
@@ -201,9 +226,7 @@ class _Handler(BaseHTTPRequestHandler):
         if not _is_action(action):
             self.send_error(400, 'send {"action": "<name>"}, with any other fields as strings')
             return
-        try:
-            self.server.sidebar._actions.put_nowait(action)
-        except queue.Full:
+        if not self.server.sidebar._take_action(action):
             self.send_error(503, "the reader is not taking actions")
             return
         self.send_response(204)

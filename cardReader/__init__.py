@@ -7,6 +7,7 @@ Reading (read.py):
     tracker.py   -> turn noisy per-frame detections into the ordered list of cards
     table.py     -> which seat each card is in, and the hand at every seat
     reader.py    -> what happens per frame and per key press
+    shoeLog.py   -> the shoe's record: the count and the hands played in each closed round
     hud.py       -> the overlay
     strategy.py  -> the basic strategy play for each hand
     tips.py      -> the page's tips: the play the unseen cards favour, and bet tips for empty seats

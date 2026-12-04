@@ -21,8 +21,8 @@ drawn on it by `cardReader/hud.py`:
 | Bottom bar | the main keys (`[R] round  [X] rescan  [Shift+R] shoe  [< >] turn  [E] zones  [Q] quit`), the source (`cam 1`, or `file` or `stream`), frames per second, the milliseconds per frame spent detecting, and the preprocess mode with its milliseconds (`showing raw` when `Shift+V` shows the raw camera frame) |
 | `no signal: press C to reconnect` | the camera has sent no new frame for two seconds (see [Camera disconnects](#camera-disconnects)) |
 
-Around the video the page shows the Stream bar, Cards Left, True Count, Hands,
-and the status line.
+Around the video the page shows the Stream bar, Cards Left, True Count, Shoe,
+Hands, and the status line.
 
 The number is the placement order within the round: 1 is the first card
 confirmed (seen for `CONFIRM_SECONDS`, about half a second), 2 the next, and so on. A
@@ -236,7 +236,7 @@ video and everything else the reader shows.
 It reflows to fit the browser window without scrolling sideways. A window at
 least 1100 pixels wide splits into two columns, and each scrolls on its own.
 The left three fifths hold the video, its Stream bar, and Cards Left. The right
-holds True Count, Hands, and the status line. Where Cards Left goes
+holds True Count, Shoe, Hands, and the status line. Where Cards Left goes
 depends on the picture's shape after any turn:
 
 - A landscape picture (0 or 180 degrees) puts Cards Left under the video,
@@ -254,8 +254,8 @@ card-like, 3 wide by 3.5 tall, with the rank above the suit. In a very short win
 the rows stop at a readable minimum, and the left column scrolls instead.
 
 The page switches within a frame of a turn. A narrower window stacks
-everything in one column: the video, the Stream bar, True Count, Hands, Cards
-Left (as a column of ranks), and the status line.
+everything in one column: the video, the Stream bar, True Count, Shoe, Hands,
+Cards Left (as a column of ranks), and the status line.
 
 **Turning from the page.** The two circular-arrow buttons at the right of the
 Stream bar turn the view a quarter turn anticlockwise or clockwise. They do
@@ -296,8 +296,8 @@ The page is set in Inter, a font under the SIL Open Font License. The reader's
 own server serves it (`cardReader/sidebar/Inter-Regular.woff2`, licence in
 `Inter-OFL.txt`), so the page needs no internet connection. Only the regular
 weight is bundled; the browser thickens it for bold text. Until it loads, or if
-it cannot, the system font shows. Section headings (`GAME`, `TRUE COUNT`, `HANDS`,
-`CARDS LEFT`) and tile labels (`BLACKJACK`, `STAND`, `WIN`) are in
+it cannot, the system font shows. Section headings (`GAME`, `TRUE COUNT`, `SHOE`,
+`HANDS`, `CARDS LEFT`) and tile labels (`BLACKJACK`, `STAND`, `WIN`) are in
 capitals. Every other label and message starts with a capital and continues in
 lower case, such as `Running`, `New round`, and `Split`. The video's overlay
 keeps its own lower-case labels. The page is drawn on dark
@@ -307,7 +307,8 @@ grey-green at 0, and brown below, deeper for bigger values:
 
 | On the page | Meaning |
 |---|---|
-| True count | the title names the counting system (`TRUE COUNT · Hi-Lo`); below it the true count in large type with what it means and whom it favours (`High cards left · favours player`, `Low cards left · favours dealer`, or `Even deck`), then the running count, cards left (`Left 39/52`, or `90/104` with two decks), tens and aces left (`Tens & aces 17/20`, out of 40 with two decks), and aces left (`Aces 3/4`, out of 8 with two decks). Labels are grey; values are bold, and the three fractions stack the count over a thin line over the total. Cards left is the sum of the Cards Left grid's right-hand column, and while face-down cards are still unrevealed a light grey note follows it (`Left 99/104 · 2 face down`). Tens and aces are 10, J, Q, K, and A; both figures match the Cards Left grid |
+| True count | the title names the counting system (`TRUE COUNT · Hi-Lo`); below it the true count in large type with what it means and whom it favours (`High cards left · favours player`, `Low cards left · favours dealer`, or `Even deck`), then a grey line showing how it is worked out: the running count over what the true count divides by, to one decimal (`Running +5 ÷ 1.4 decks left`, or `half-decks` in Uston APC). That divisor is the cards still in the shoe, never fewer than a quarter deck, turned into decks or half-decks (see [Seats, hands, and the count](#seats-hands-and-the-count)); at the floor the line reads `0.2 decks` or `0.5 half-decks`. Then the running count, cards left (`Left 39/52`, or `90/104` with two decks), tens and aces left (`Tens & aces 17/20`, out of 40 with two decks), and aces left (`Aces 3/4`, out of 8 with two decks). Labels are grey; values are bold, and the three fractions stack the count over a thin line over the total. Cards left is the sum of the Cards Left grid's right-hand column, and while face-down cards are still unrevealed a light grey note follows it (`Left 99/104 · 2 face down`). Tens and aces are 10, J, Q, K, and A; both figures match the Cards Left grid |
+| Shoe | between True Count and Hands: a penetration bar filled by the share of the shoe dealt, with a yellow marker at the cut card and `31% dealt` and `Cut 75%` under it. Cards dealt are the shoe (52 per deck) minus the cards still in the shoe, before the true count's quarter-deck floor, so a face-down card never revealed counts as dealt. The shoe is past the cut card once the exact share dealt reaches it; the percentages under the bar are rounded only for display. Once the shoe is past the marker the bar turns amber and reads `Past the cut card: reshuffle due`. The cut card sits at `CUT_CARD` in `settings.py`, a share of the shoe between 0 and 1 (0.75: three quarters through). Below the bar: how rich the cards left are in tens and aces against an even share of them, in whole cards (`Rich +4 tens & aces` in green, `Poor −3 tens & aces` in red, `Even` in grey), and `Round 6 · 14 hands`, the round now open in this shoe and the player hands played in the rounds already closed. A round closes when the table has been clear for `ROUND_END_SECONDS` or on `R` (New round), and only if a card was placed in it; `Rescan`, `Undo`, and `Merge` change the open round and close nothing. A hand is a player seat, or one part of a split seat, that held two or more cards at some point in the round. A split seat counts each part that reached two cards; if neither did, the seat counts as one hand for the pair it held before the split. The dealer and loose cards are not hands. Under these, a chart of the count by round: a solid yellow true count line with round markers and a dashed blue running count line with smaller square markers drawn over it (so both show when the counts are equal), from a round-0 point at 0 through each closed round, with a legend above, a zero line, `R1`, `R2`, ... under the points (every few rounds, such as `R3`, `R6`, when the labels would crowd; every point stays), and each round's counting system and values in the hover text of its column, with the true count to two decimals (`Round 4 (Hi-Lo): true +1.25, running +5`). Changing the Count setting recounts the shoe in the new system, so where the system changed between rounds both lines break at a dotted line naming the new system. It fills the section's width at about 80 pixels tall and is drawn as inline SVG, with no chart library. Before the first round closes a grey note says the chart starts after the first round. `Shift+R` (New shoe) and Start game clear all of it |
 | Cards Left | under the video, turned across, or beside a portrait video (see above): one row per rank (a column when across) with its value in the counting system, a mini card per suit, and how many of that rank are left. Unseen cards are white. A card counted this round has a yellow slash and border. A card counted in an earlier round has a red cross on a darkened tile. A duplicate is ringed in magenta. With two or three decks a card with copies left is dimmed from the left by the share seen, and its hover text says so (`KH: 1 of 2 seen, locked`); the column on the right counts copies. Below it: the face-down cards never revealed |
 | Hands | one line per seat: its name (click it to rename the seat, see below), its cards in placement order (a numbered badge, then the rank and suit), its total, and for a player seat a [tip](#tips): the play the unseen cards favour, how strongly, and its lead in hundredths of a bet, or a bet tip on an empty seat. A covered card is greyed out. A player holding a pair has a `Split` button; a split seat has two lines, `<name> 1` and `<name> 2`, each with a `Join` button. Lines glow and gain tags as hands finish (see Outcome cues below). A row of tiles under a hand gives its odds from the unseen cards (see Odds row below) |
 | Edit zones | while `E` is on, a yellow-bordered strip under the video lists the mouse controls for the zones (see [Adjusting the zones](#seats-hands-and-the-count)) |
@@ -331,7 +332,21 @@ buttons are `Split` and `Join` on the Hands lines.
 The reader acts on it at its next frame. Several presses at once, or a button
 and a key together, are taken one per frame in order, so each sees what the one
 before did (a second turn turns the already-turned view) and each message
-shows. `Quit reader` asks for confirmation first, since
+shows. A zone drag's mouse events waiting together are done together in one
+frame, in their place among the presses, so a drag behind a key keeps up and
+its release still comes before a New round pressed after it. The page sends one press at a time, in the order you click, each once
+the reader has taken the one before, so a slow request is never overtaken. A
+control with no key (a Settings choice, the decks, a seat rename, a Game bar
+button) acts at once, unless a key is still waiting: then it waits its turn
+behind that key, so page order holds. New round, a Count switch, then End game
+closes the round in the old system, switches, then saves the game. When a
+recording ends, the reader stops taking presses at once: everything it took by
+then, even while it found the end, is still done in order before it stops, up
+to a `Quit`, which stops it there and skips anything behind it (an `End game`
+after `Quit` is not saved). A press sent after that is refused with `The reader
+did not take that button` rather than taken and dropped. Each key gets the last
+frame turned as far as the view is by then. A recording that never gave a
+usable frame just stops, and nothing it took is done. `Quit reader` asks for confirmation first, since
 quitting cannot be undone from the page.
 
 **Merging from the page.** The `Merge` button opens two number fields in its
@@ -497,6 +512,10 @@ counts is taken as correct.
    saved as a PNG plus a CSV of every mark, in `GAMES_DIR` (`results/games/`,
    which git ignores). The file name is the start time and the label, for example
    `2026-12-03_214012_dim-lamp.png`. `Close` or `Esc` puts the summary away.
+   This preview needs the reader still running. If the game is saved as a
+   recording ends (End game pressed on its last frames), the reader stops
+   without updating the page, which still shows the game running: open the PNG
+   and CSV from `results/games/` instead.
 
 The summary gives the date, the decks, the label, the model, the preprocess
 mode, the length of the game, and the mean brightness of the video (0 to 255,
@@ -508,8 +527,29 @@ sampled once a second). It shows these figures:
 
 It also has a chart of mistakes by kind and a table of every mark. It gives the
 reader's running count beside the corrected one, worked out from the cards as
-they really were. Shift+R during a game starts a new shoe and keeps the cards
-already counted in the game.
+they really were. A **Count by round** panel draws the true count (solid yellow,
+round markers) and running count (dashed blue, square markers) at the close of
+each round, as the page's Shoe section does, labelled `R1`, `R2`, ... (every few
+rounds, such as `R3`, `R6`, when the labels would crowd). Shift+R during a game
+starts a new shoe and keeps the cards already counted and the rounds already
+closed in the game; the panel leaves a gap with a dashed `new shoe` line where
+the new shoe began and numbers its rounds from `R1` again. The panel names the
+counting system the lines start in at its top left, and marks every change of
+system in one of two ways. A change between two rounds of the same shoe breaks
+the lines at a dotted line naming the new system. A change at a new shoe, where
+the new shoe is counted in a different system from the end of the shoe before,
+names the new system on that shoe's dashed line (`new shoe · Uston APC`); a new
+shoe in the same system says only `new shoe`. The CSV holds one row per mark, a blank row, the figures as
+`figure,value` rows, a blank row, then a rounds table with the columns
+`shoe,round,running,true,hands`: the shoe's number in the game, the round's
+number in that shoe, the counts as it closed, and the player hands it held. The
+figures' `count_system` is the system the game started in; the table does not
+name each round's system, so a switch mid-game shows only on the PNG.
+
+End game keeps page order (see [Browser dashboard](#browser-dashboard)), so a
+New round pressed just before End game is closed and saved with the game, even
+on a recording's last frame. End game takes the cards counted and the rounds
+closed as the reader has them then, so an Undo just before it is saved too.
 
 To compare lighting, run one game per setting with its own label, and compare
 the PNGs or the CSVs. For a recorded video, scoring after the fact with
@@ -824,7 +864,11 @@ favours the dealer.
   card; the page and the terminal name them beside it
   (`Left 99/104 · 2 face down`). They do not change the running count.
 - **The true count's decks left** leaves those face-down cards out: they are gone
-  from the shoe. With 99 unseen and 2 face down, it divides by 97 cards.
+  from the shoe. With 99 unseen and 2 face down, it divides by 97 cards. The grey
+  line under the true count shows this divisor in decks to one decimal (97 cards:
+  `1.9 decks left`; `3.7 half-decks` in Uston APC), and the Shoe section's
+  penetration bar counts every card not among those 97 as dealt, against the cut
+  card at `CUT_CARD` in `settings.py`.
 - Face-down cards are counted when they are turned up, and then stop being
   "never turned up". A face-down card still on the table when you press `R`
   (new round, lowercase r) gets a new number, but is not counted as face down a

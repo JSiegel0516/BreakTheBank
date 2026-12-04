@@ -135,6 +135,17 @@ def test_true_count_floors_decks_left_at_a_quarter_deck():
     assert c.true == pytest.approx(-4.0)                       # -1 / 0.25 deck, not -1 / (1/52)
 
 
+def test_a_count_names_its_divisor_in_the_systems_units_floored_at_a_quarter_deck():
+    half_deck_seen = ["2S", "3H", "4D", "5C"] + ["7S"] * 22
+    assert shoe_count(half_deck_seen).units_left == pytest.approx(0.5)                     # decks
+    assert shoe_count(half_deck_seen, system="uston_apc").units_left == pytest.approx(1.0)  # half-decks
+    assert shoe_count(half_deck_seen, decks=2).units_left == pytest.approx(1.5)
+    deck = [r + s for s in "SHDC" for r in ["A", "2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K"]]
+    one_left = [card for card in deck if card != "2H"]
+    assert shoe_count(one_left).units_left == pytest.approx(0.25)
+    assert shoe_count(one_left, system="uston_apc").units_left == pytest.approx(0.5)
+
+
 def test_face_down_cards_never_revealed_leave_the_deck_but_not_the_count():
     c = shoe_count(["KH", "5D"], unrevealed=2)
     assert (c.running, c.cards_left) == (0, 48)

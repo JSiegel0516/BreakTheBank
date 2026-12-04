@@ -186,11 +186,19 @@ def hi_lo(label: str) -> int:
 class ShoeCount:
     running: int      # sum of the system's values of every card seen this shoe
     true: float       # running count per deck (half-deck for Uston APC) still to be dealt, floored as above
-    # cards still in the shoe, the true count's divisor: the shoe minus faces seen and face-down cards
-    # never revealed. Displays show the unseen copies instead (hud.DealtCards.unseen), face-down cards included.
+    # cards still in the shoe: the shoe minus faces seen and face-down cards never revealed. The true count
+    # divides by units_left, these floored and in the system's units. Displays show the unseen copies
+    # instead (hud.DealtCards.unseen), face-down cards included.
     cards_left: int
     system: str = DEFAULT_COUNT_SYSTEM  # the COUNT_SYSTEMS id it was counted in
     decks: int = 1    # decks in the shoe: cards_left starts from decks * CARDS_PER_DECK
+
+    @property
+    def units_left(self) -> float:
+        """The true count's divisor: cards_left in the system's units (decks, or half-decks for
+        Uston APC), counting never fewer cards than MIN_DECKS_LEFT of a deck."""
+        divisor_cards = max(self.cards_left, MIN_DECKS_LEFT * CARDS_PER_DECK)
+        return divisor_cards / COUNT_SYSTEMS[self.system].unit_cards
 
 
 def shoe_count(seen: list[str], decks: int = 1, unrevealed: int = 0,
@@ -199,14 +207,14 @@ def shoe_count(seen: list[str], decks: int = 1, unrevealed: int = 0,
 
     unrevealed: face-down cards dealt this shoe and never turned over. They
     leave the deck, so they lower cards_left, but add nothing to the running count.
-    The true count divides by the system's units left (decks, or half-decks for Uston APC),
-    counting never fewer cards than MIN_DECKS_LEFT of a deck. Raises KeyError for an unknown system."""
+    The true count divides by the system's units left (ShoeCount.units_left: decks, or
+    half-decks for Uston APC). Raises KeyError for an unknown system."""
     counting = COUNT_SYSTEMS[system]
     running = sum(counting.value(label) for label in seen)
     cards_left = max(decks * CARDS_PER_DECK - len(seen) - unrevealed, 0)
-    divisor_cards = max(cards_left, MIN_DECKS_LEFT * CARDS_PER_DECK)
-    units_left = divisor_cards / counting.unit_cards
-    return ShoeCount(running, running / units_left, cards_left, system, decks)
+    count = ShoeCount(running, 0.0, cards_left, system, decks)
+    count.true = running / count.units_left
+    return count
 
 
 NEXT_CARD_TOTALS = (21, 20, 19, 18)  # the totals a live hand's odds give a chance for, then bust

@@ -19,7 +19,9 @@ The reader's screen is a browser page served on WEB_PORT in settings.py (cardRea
 opened in the default browser at start. It shows the video with its overlay (cardReader/hud.py)
 beside the count, the Cards Left grid, every seat's hand with a tip (tips.py: the play the
 unseen cards favour, or a bet tip on an empty seat) and a row of odds from the unseen cards
-(blackjack.player_odds, dealer_odds), the keys, and the status. It updates as the reader runs.
+(blackjack.player_odds, dealer_odds), the SHOE section (how far the shoe has gone against
+CUT_CARD from settings.py, how rich the cards left are in tens and aces, and the round and
+hands played, from Reader.shoe_log), the keys, and the status. It updates as the reader runs.
 --no-display serves no page and draws nothing, for logging a video file; stop a live source
 with Ctrl+C.
 
@@ -392,7 +394,8 @@ def page_key_code(key: str) -> int | None:
 
 
 def zone_mouse(reader: Reader, action: dict[str, str]) -> bool:
-    """Pass one mouse event on the page's video to the zone editor.
+    """Pass one mouse event on the page's video to the zone editor (Reader.edit_zone, which notes the
+    hands a released drag or a right-click edit makes, though no detection frame follows).
 
     action: "event" (a ZONE_EVENTS name) and "x", "y", whole pixels of the turned frame, which may lie
     past its edge (the editor clamps a drag there). Returns False, after printing it, for a bad one."""
@@ -404,7 +407,7 @@ def zone_mouse(reader: Reader, action: dict[str, str]) -> bool:
     if event is None:
         print(f"ignored zone drag {action!r}")
         return False
-    reader.editor.on_mouse(event, x, y)
+    reader.edit_zone(event, x, y)
     return True
 
 
@@ -454,10 +457,12 @@ def game_snapshot(game: GameLog, reader: Reader) -> dict | None:
     }
 
 
-def save_game(game: GameLog, now: float) -> Path:
+def save_game(game: GameLog, reader: Reader, now: float) -> Path:
     """End the game and save its summary in GAMES_DIR as a PNG and a CSV, named by its start time and
-    label (2026-12-03_214012_dim-lamp.png). Returns the PNG's path."""
-    summary = game.end(now)
+    label (2026-12-03_214012_dim-lamp.png). The current shoe's rounds and counted cards are read from
+    the reader as they stand, so a round closed, or a card undone, since the last frame the game
+    observed is saved as it now is. Returns the PNG's path."""
+    summary = game.end(now, rounds=reader.shoe_log.rounds, counted=reader.counted_cards())
     stem = time.strftime("%Y-%m-%d_%H%M%S", time.localtime(game.started_wall))
     slug = re.sub(r"[^A-Za-z0-9]+", "-", game.label).strip("-").lower()
     png = settings.PROJECT_ROOT / settings.GAMES_DIR / (f"{stem}_{slug}.png" if slug else f"{stem}.png")
@@ -534,7 +539,7 @@ def game_action(game: GameLog, reader: Reader, models: LiveDetector, action: dic
         hud.flash("start a game first", 2.5)
         return
     if name == "end_game":
-        png = save_game(game, now)
+        png = save_game(game, reader, now)
         print(f"--- game saved: {_project_path(png)} and its .csv ---")
         hud.flash(f"game saved: {png.name}", 3.0)
     elif name == "mark":
@@ -555,23 +560,21 @@ def game_action(game: GameLog, reader: Reader, models: LiveDetector, action: dic
 
 
 def page_keys(actions: list[dict[str, str]], reader: Reader, models: LiveDetector, cam: Camera,
-              stream: VideoStream, game: GameLog) -> list[int]:
-    """The key codes for the page's button actions and typed keys, in order, to be pressed one per frame.
+              stream: VideoStream, game: GameLog, queued: int = 0) -> list[int | dict[str, str]]:
+    """The page's button actions and typed keys, in page order: the key codes to press one per frame,
+    and the actions that must wait behind them.
 
-    key (with "key", a KeyboardEvent.key) presses that key (page_key_code); a key without a code is
-    printed and skipped. zone_mouse (see zone_mouse), merge (with "from"
-    and "to", card numbers), rename_seat (with "seat" and "name"), split_seat and join_seat (with
-    "seat"), switch_model (with "path"), switch_count (with "system", a COUNT_SYSTEMS id), switch_camera
-    (with "index", a camera number), stream_scale (with "scale", a STREAM_SCALES name), cycle_decks,
-    set_decks (with "decks", 1 to MAX_DECKS),
-    and the Game bar's GAME_ACTIONS (game_action) are done straight away and press no key. An unknown
-    action name is printed and skipped."""
+    A button in ACTION_KEYS stands for its key, and key (with "key", a KeyboardEvent.key) presses that
+    key (page_key_code); a key without a code is printed and skipped. Every other action presses no key
+    (page_action) and is done straight away while no key waits, and the game then observes the reader
+    (observe_now), as after a queued item. queued: keys and actions still waiting from earlier batches.
+    An action behind a waiting key (one queued, or one earlier in this batch) is returned in its place in
+    the list instead, to be done (do_pending) once everything before it is: so New round, Switch count,
+    End game closes the round in the old system, then switches, then saves."""
     keys = []
     for action in actions:
         name = action["action"]
-        if name == "merge":  # its button stands for M, which as a key starts typing the numbers instead
-            reader.merge_cards(action.get("from", ""), action.get("to", ""))
-        elif name in ACTION_KEYS:
+        if name in ACTION_KEYS and name != "merge":  # merge's button stands for M but is done as page_action
             keys.append(ACTION_KEYS[name])
         elif name == "key":
             code = page_key_code(action.get("key", ""))
@@ -579,34 +582,87 @@ def page_keys(actions: list[dict[str, str]], reader: Reader, models: LiveDetecto
                 print(f"ignored page key {action.get('key', '')!r}")
             else:
                 keys.append(code)
-        elif name == "rename_seat":
-            reader.rename_seat(action.get("seat", ""), action.get("name", ""))
-        elif name == "split_seat":
-            reader.split_seat(action.get("seat", ""))
-        elif name == "join_seat":
-            reader.join_seat(action.get("seat", ""))
-        elif name == "switch_model":
-            models.switch(action.get("path", ""), reader.hud)
-        elif name == "switch_count":
-            reader.set_count_system(action.get("system", ""))
-        elif name == "switch_camera":
-            switch_camera(cam, reader, reader.hud, action.get("index", ""))
-        elif name == "stream_scale":
-            stream.set_scale(action.get("scale", ""))
-        elif name == "zone_mouse":
-            zone_mouse(reader, action)
-        elif name == "cycle_decks":
-            reader.cycle_decks()
-        elif name == "set_decks":
-            if action.get("decks", "") in [str(n) for n in range(1, MAX_DECKS + 1)]:
-                reader.set_decks(int(action["decks"]))
-            else:
-                reader.hud.flash(f"decks are 1 to {MAX_DECKS}, not {action.get('decks', '')!r}", 2.5)
-        elif name in GAME_ACTIONS:
-            game_action(game, reader, models, action)
+        elif keys or queued:
+            keys.append(action)
         else:
-            print(f"ignored unknown page action {name!r}")
+            page_action(action, reader, models, cam, stream, game)
+            observe_now(game, reader)
     return keys
+
+
+def page_action(action: dict[str, str], reader: Reader, models: LiveDetector, cam: Camera, stream: VideoStream,
+                game: GameLog):
+    """Do one page action that presses no key: zone_mouse (see zone_mouse), merge (with "from" and "to",
+    card numbers), rename_seat (with "seat" and "name"), split_seat and join_seat (with "seat"),
+    switch_model (with "path"), switch_count (with "system", a COUNT_SYSTEMS id), switch_camera (with
+    "index", a camera number), stream_scale (with "scale", a STREAM_SCALES name), cycle_decks, set_decks
+    (with "decks", 1 to MAX_DECKS), and the Game bar's GAME_ACTIONS (game_action). An unknown action
+    name is printed and skipped."""
+    name = action["action"]
+    if name == "merge":  # its button stands for M, which as a key starts typing the numbers instead
+        reader.merge_cards(action.get("from", ""), action.get("to", ""))
+    elif name == "rename_seat":
+        reader.rename_seat(action.get("seat", ""), action.get("name", ""))
+    elif name == "split_seat":
+        reader.split_seat(action.get("seat", ""))
+    elif name == "join_seat":
+        reader.join_seat(action.get("seat", ""))
+    elif name == "switch_model":
+        models.switch(action.get("path", ""), reader.hud)
+    elif name == "switch_count":
+        reader.set_count_system(action.get("system", ""))
+    elif name == "switch_camera":
+        switch_camera(cam, reader, reader.hud, action.get("index", ""))
+    elif name == "stream_scale":
+        stream.set_scale(action.get("scale", ""))
+    elif name == "zone_mouse":
+        zone_mouse(reader, action)
+    elif name == "cycle_decks":
+        reader.cycle_decks()
+    elif name == "set_decks":
+        if action.get("decks", "") in [str(n) for n in range(1, MAX_DECKS + 1)]:
+            reader.set_decks(int(action["decks"]))
+        else:
+            reader.hud.flash(f"decks are 1 to {MAX_DECKS}, not {action.get('decks', '')!r}", 2.5)
+    elif name in GAME_ACTIONS:
+        game_action(game, reader, models, action)
+    else:
+        print(f"ignored unknown page action {name!r}")
+
+
+def do_pending(item: int | dict[str, str], reader: Reader, models: LiveDetector, cam: Camera, stream: VideoStream,
+               game: GameLog, frame: np.ndarray) -> bool:
+    """Do one item page_keys queued: an action (page_action) or a key code (press_key, with frame).
+    Returns False when the reader should quit. The game then observes the reader (observe_now)."""
+    if isinstance(item, dict):
+        page_action(item, reader, models, cam, stream, game)
+        going = True
+    else:
+        going = press_key(item, reader, cam, reader.hud, frame, game)
+    observe_now(game, reader)
+    return going
+
+
+def next_pending(pending: deque[int | dict[str, str]]) -> list[int | dict[str, str]]:
+    """Take from pending (oldest first) what the live loop does this frame: the oldest item, and when
+    it is a zone drag event (zone_mouse), every zone drag event right behind it as well. A drag sends
+    several moves a frame, so one per frame would leave it, and the release and any control behind it,
+    further behind every frame. A key, or another action, still waits for the next frame."""
+    def is_zone(item):
+        return isinstance(item, dict) and item["action"] == "zone_mouse"
+
+    taken = [pending.popleft()] if pending else []
+    while taken and is_zone(taken[0]) and pending and is_zone(pending[0]):
+        taken.append(pending.popleft())
+    return taken
+
+
+def observe_now(game: GameLog, reader: Reader):
+    """Have the game observe the reader as a page key or action left it, with no frame (so no brightness
+    sample): a round that New round or a camera switch opened counts now, for the next action to mark
+    in, even with no frame between them (one batch, a recording's end, a lost signal), and the next
+    frame sees the same round and counts it once."""
+    game.observe(reader.counted_cards(), reader.tracker.round, None, time.monotonic(), rounds=reader.shoe_log.rounds)
 
 
 def press_key(key: int, reader: Reader, cam: Camera, hud: Hud, frame: np.ndarray,
@@ -615,9 +671,9 @@ def press_key(key: int, reader: Reader, cam: Camera, hud: Hud, frame: np.ndarray
 
     C reconnects a live camera and Shift+C switches to the next camera here, since read.py owns the
     camera; every other key goes to Reader.handle_key. Shift+R during a game keeps the shoe's
-    counted cards in the game (GameLog.archive) before the new shoe clears them."""
+    counted cards and closed rounds in the game (GameLog.archive) before the new shoe clears them."""
     if key == ord("R") and game is not None:
-        game.archive(reader.counted_cards())
+        game.archive(reader.counted_cards(), rounds=reader.shoe_log.rounds)
     if key == ord("c") and not cam.is_file:
         reconnect(cam, hud, cam.source)
         return True
@@ -731,7 +787,8 @@ def main():
         lost_at, offline_seconds = 0.0, 0.0  # time without a signal is kept off the tracker's clock
         dets, frames_processed = [], 0
         dets_rotation = reader.rotation  # the turn the cached dets were detected at
-        pending_keys: deque[int] = deque()  # page keys and buttons not pressed yet, oldest first
+        pending_keys: deque[int | dict[str, str]] = deque()  # page keys and actions not done yet, oldest first
+        last_raw = None  # the latest frame as the camera sent it, for keys still queued when a recording ends
         try:
             while True:
                 start = time.perf_counter()
@@ -739,6 +796,17 @@ def main():
                 captured = capture_time(cam)
                 timer.lap("read", start)
                 if not ok and cam.is_file:
+                    # The recording ended: stop taking actions (the page gets 503 from now on) and take every
+                    # one it got a 204 for, in one step, then finish it all in queue order before stopping.
+                    # Each item gets the last frame at the turn it has then, so a second turn turns the
+                    # turned view and S saves what the page shows.
+                    last_actions = server.stop_actions() if server else []
+                    if last_raw is not None:   # a recording with no frame at all just stops
+                        pending_keys.extend(page_keys(last_actions, reader, models, cam, stream, game,
+                                                      queued=len(pending_keys)))
+                        while pending_keys and do_pending(pending_keys.popleft(), reader, models, cam, stream, game,
+                                                          rotate(last_raw, reader.rotation)):
+                            pass
                     break
                 if not ok and not cam.stale:
                     time.sleep(0.01)  # a live source still starting up
@@ -746,6 +814,7 @@ def main():
                 if not ok:  # it never sent a frame: say so over black, at the size of the camera now in use
                     width, height = cam.size
                     frame = np.zeros((height, width, 3), np.uint8)
+                last_raw = frame
                 frame = rotate(frame, reader.rotation)
 
                 # A stale camera repeats its last frame: nothing new to detect, so the tracker is left
@@ -774,7 +843,8 @@ def main():
                         dets_rotation = reader.rotation
                         timer.lap("detect", start)
                     reader.process(frame, dets, captured - offline_seconds)
-                    game.observe(reader.counted_cards(), reader.tracker.round, frame, time.monotonic())
+                    game.observe(reader.counted_cards(), reader.tracker.round, frame, time.monotonic(),
+                                 rounds=reader.shoe_log.rounds)
                     frames_processed += 1
 
                 now = time.time()
@@ -793,16 +863,21 @@ def main():
                     server.publish_frame(stream.encode(drawn))
                     timer.lap("stream", start)
                 if server:
+                    if no_signal and reader.editor.active:
+                        reader.note_hands()   # process noted none: count the hands this snapshot shows mid-drag
                     server.publish(build_snapshot(reader, fps=fps, stage_ms=timer.smoothed, no_signal=no_signal,
                                                   capture_mode=models.detector is None, showing_raw=showing_raw,
                                                   flash=hud.pop_flash(), model=models.snapshot(),
                                                   camera=camera_snapshot(cam), stream=stream.snapshot(),
-                                                  game=game_snapshot(game, reader)))
-                    pending_keys.extend(page_keys(server.drain_actions(), reader, models, cam, stream, game))
+                                                  cut_card=settings.CUT_CARD, game=game_snapshot(game, reader)))
+                    pending_keys.extend(page_keys(server.drain_actions(), reader, models, cam, stream, game,
+                                                  queued=len(pending_keys)))
                 # One key per frame: the next one gets the frame a turn leaves behind, and each key's
                 # message is published before the next key can replace it. The frame is turned but
-                # not preprocessed, so S saves what the camera sent.
-                if pending_keys and not press_key(pending_keys.popleft(), reader, cam, hud, frame, game):
+                # not preprocessed, so S saves what the camera sent. An action behind a key waits its
+                # turn; a run of zone drag events goes together (next_pending), so a drag keeps up.
+                if not all(do_pending(item, reader, models, cam, stream, game, frame)
+                           for item in next_pending(pending_keys)):
                     break
         finally:
             cam.release()

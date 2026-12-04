@@ -49,7 +49,7 @@
     position: relative; z-index: 1;
     display: grid; gap: 1rem; padding: 1rem;
     grid-template-columns: minmax(0, 1fr);
-    grid-template-areas: "video" "stream" "game" "count" "seats" "deck" "status";
+    grid-template-areas: "video" "stream" "game" "count" "shoe" "seats" "deck" "status";
   }
   .stage, .panels, main { display: contents; }
   @media (min-width: 1100px) {
@@ -73,8 +73,8 @@
     main {
       display: grid; gap: 1rem; padding: 1rem 1rem 1rem 0; min-height: 100%;
       grid-template-columns: minmax(0, 1fr);
-      grid-template-rows: auto auto auto 1fr;   /* felt, and its chips, between Hands and the status line */
-      grid-template-areas: "game" "count" "seats" "status";
+      grid-template-rows: auto auto auto auto 1fr;   /* felt, and its chips, between Hands and the status line */
+      grid-template-areas: "game" "count" "shoe" "seats" "status";
     }
     #status { align-self: end; }
     .app.portrait #videoFeed { width: auto; height: calc(100vh - 6rem); max-height: none; }
@@ -219,6 +219,45 @@
   /* the slash is for copied text and screen readers ("99/104"); the line stands in for it on screen */
   .fraction .slash { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .facedown { color: var(--grey); font-size: .75em; white-space: nowrap; }
+  /* how the true count is worked out: the running count over the units left, under the headline */
+  .divisor { margin-top: .3rem; color: var(--grey); font-variant-numeric: tabular-nums; }
+
+  /* The SHOE section: the penetration bar, filled by the share of the shoe dealt with a marker at the
+     cut card, amber once past it; then the rich/poor figure and the round and hands played */
+  #shoe { grid-area: shoe; }
+  .penetration .track { position: relative; height: .8rem; border-radius: .4rem; background: var(--well); overflow: visible; }
+  .penetration .fill { height: 100%; border-radius: .4rem; background: var(--grey); }
+  .penetration.past .fill { background: var(--amber); }
+  .penetration .cut { position: absolute; top: -.25rem; bottom: -.25rem; width: 3px; margin-left: -1.5px; background: var(--badge); }
+  .barlabels {
+    display: flex; justify-content: space-between; gap: .6rem; margin-top: .3rem;
+    color: var(--grey); font-variant-numeric: tabular-nums;
+  }
+  .barlabels .cutnote { color: var(--amber); font-weight: 700; }
+  .shoefacts { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .4rem 1.2rem; margin-top: .6rem; font-size: 1.25rem; }
+  .richness { font-weight: 700; }
+  .richness.rich { color: var(--green); }
+  .richness.poor { color: var(--red); }
+  .richness.even { color: var(--grey); }
+  .shoefacts .rounds { color: var(--text); font-variant-numeric: tabular-nums; }
+  /* the count by round: a legend, then the inline SVG chart the width of the section (see renderChart) */
+  .chartlegend { display: flex; gap: 1.2rem; margin-top: .7rem; font-size: .85rem; color: var(--grey); }
+  .chartlegend .key::before {
+    content: ""; display: inline-block; width: 1.2em; height: 3px; margin-right: .4em; vertical-align: middle;
+    background: var(--series);
+  }
+  .chartlegend .key-true { --series: var(--badge); }
+  .chartlegend .key-running::before { background: repeating-linear-gradient(90deg, var(--seat) 0 5px, transparent 5px 8px); }
+  .chart { display: block; width: 100%; height: 80px; margin-top: .2rem; overflow: visible; }
+  .chart text { font-size: 11px; fill: var(--grey); font-variant-numeric: tabular-nums; }
+  .chart .zero { stroke: var(--line); }
+  .chart polyline { fill: none; stroke-width: 2; stroke-linejoin: round; }
+  .chart .line-true { stroke: var(--badge); }
+  .chart .line-running { stroke: var(--seat); stroke-dasharray: 5 3; }   /* dashed over the solid true line */
+  .chart .switch { stroke: var(--grey); stroke-dasharray: 1 3; }          /* where the counting system changed */
+  .chart .hit { fill: transparent; }
+  .chart .hit:hover { fill: rgba(255, 255, 255, .08); }
+  .chartnote { margin-top: .7rem; padding-top: .5rem; border-top: 1px solid var(--line); color: var(--grey); font-size: .9rem; }
 
   #deck { grid-area: deck; container-type: inline-size; }
   /* Each tile is card-shaped, 3 wide by 3.5 tall (--card-w by --card-h), as tall as its row less a
@@ -526,6 +565,7 @@
     <div id="gameBody"></div>
   </section>
   <section id="count"><h2 id="countTitle">TRUE COUNT</h2><div id="countBody">Waiting for read.py ...</div></section>
+  <section id="shoe"><h2>SHOE</h2><div id="shoeBody"></div></section>
   <section id="seats">
     <div class="handshead"><h2 id="seatsTitle">HANDS</h2><div id="tableBody" class="toolbar"></div></div>
     <div id="roundBody" class="toolbar"></div>
@@ -603,19 +643,112 @@
       + `<span class="whole">${whole}</span></span>`;
   }
 
-  // unrevealed: face-down cards never turned over, which cards_left keeps; named after it when any
+  // unrevealed: face-down cards never turned over, which cards_left keeps; named after it when any.
+  // Under the headline, how it is worked out: the running count over the decks (half-decks for
+  // Uston APC) left, the true count's actual divisor.
   function renderCount(count, unrevealed) {
     const tone = CUE_CLASS[count.cue];
     const faceDown = unrevealed ? `<span class="facedown">\u00b7 ${unrevealed} face down</span>` : "";
     return `
       <div class="headline ${tone}"><span class="true">${esc(count.headline)}</span>
         <span class="cue">${esc(sentence(count.cue))}</span></div>
+      <div class="divisor">Running ${esc(count.running)} \u00f7 ${esc(count.divisor)} ${esc(count.unit)} left</div>
       <div class="figures">
         <div class="figure"><span class="label">Running</span><span class="value">${esc(count.running)}</span></div>
         <div class="figure"><span class="label">Left</span>${fraction(count.cards_left, count.deck_size)}${faceDown}</div>
         <div class="figure"><span class="label">Tens &amp; aces</span>${fraction(count.high_left, count.high_total)}</div>
         <div class="figure"><span class="label">Aces</span>${fraction(count.aces_left, count.aces_total)}</div>
       </div>`;
+  }
+
+  // The SHOE section: the penetration bar, filled by the share of the shoe dealt, with a marker at the
+  // cut card (CUT_CARD in settings.py); past it the bar turns amber and says a reshuffle is due. Below,
+  // how rich the cards left are in tens and aces, the round and the hands played this shoe, and the
+  // count by round (renderChart, drawn chartWidth pixels wide).
+  function renderShoe(shoe, chartWidth) {
+    const dealt = 100 * shoe.dealt_share, cut = 100 * shoe.cut_card;
+    const note = shoe.past_cut ? `<span class="cutnote">Past the cut card: reshuffle due</span>` : "";
+    const bar = `<div class="penetration${shoe.past_cut ? " past" : ""}" title="${shoe.dealt} of ${shoe.size} cards dealt">`
+      + `<div class="track"><div class="fill" style="width: ${dealt.toFixed(1)}%"></div>`
+      + `<div class="cut" style="left: ${cut.toFixed(1)}%"></div></div>`
+      + `<div class="barlabels"><span>${Math.round(dealt)}% dealt</span>${note}<span>Cut ${Math.round(cut)}%</span></div></div>`;
+    const rounds = `<span class="rounds">Round ${shoe.round} \u00b7 ${shoe.hands} hand${shoe.hands === 1 ? "" : "s"}</span>`;
+    return `${bar}<div class="shoefacts">${renderRichness(shoe.rich)}${rounds}</div>${renderChart(shoe.history, chartWidth)}`;
+  }
+
+  // The count by round: the true count and the running count as each round closed, from a round-0 point
+  // at 0 (shoe.history), as an inline SVG width pixels wide and CHART_HEIGHT tall. A zero line with the
+  // top and bottom values at the left (and zero when it has room), and the legend above. Every round has
+  // its points and a hover column, kept inside the chart, giving its values with the true count as stored
+  // (two decimals, as the game's CSV has it). R1, R2, ... label the rounds under the points, or every few
+  // rounds (R3, R6, ...) when labels would sit closer than ROUND_LABEL_PX. The true count is solid with
+  // round markers; the running count is dashed with smaller square markers drawn over it, so both show
+  // where they are equal. Where the counting system changed between rounds (point.system) both lines
+  // break and a dotted line between the rounds names the new system; each hover names its round's
+  // system. Before the first closed round a grey note says when the chart starts.
+  const CHART_HEIGHT = 80;
+  const CHART_PAD = { left: 30, right: 10, top: 6, bottom: 16 };
+  const ROUND_LABEL_PX = 28;   // least space between the centres of two round labels ("R22" is about 20 pixels)
+  function renderChart(history, width) {
+    if (history.length < 2) return `<div class="chartnote">The chart starts after the first round</div>`;
+    const values = history.flatMap((point) => [point.true, point.running]);
+    const top = Math.max(1, ...values), bottom = Math.min(-1, ...values);
+    const plotWidth = width - CHART_PAD.left - CHART_PAD.right;
+    const plotHeight = CHART_HEIGHT - CHART_PAD.top - CHART_PAD.bottom;
+    const slot = plotWidth / (history.length - 1);   // the width of one round along the chart
+    const x = (i) => (CHART_PAD.left + slot * i).toFixed(1);
+    const y = (value) => (CHART_PAD.top + plotHeight * (top - value) / (top - bottom)).toFixed(1);
+    // each run of points counted in one system, as [start, stop) indices: the lines break between runs
+    const starts = history.map((point, i) => i).filter((i) => i === 0 || history[i].system !== history[i - 1].system);
+    const runs = starts.map((start, n) => [start, starts[n + 1] ?? history.length]);
+    const line = (key, [start, stop]) => history.slice(start, stop).map((point, i) => `${x(start + i)},${y(point[key])}`).join(" ");
+    const switches = starts.slice(1).map((i) => {
+      const at = CHART_PAD.left + slot * (i - 0.5), late = at > width * 0.6;   // late: name it left of the line
+      return `<line class="switch" x1="${at.toFixed(1)}" y1="0" x2="${at.toFixed(1)}" y2="${CHART_HEIGHT - CHART_PAD.bottom}"/>`
+        + `<text x="${(late ? at - 3 : at + 3).toFixed(1)}" y="9" text-anchor="${late ? "end" : "start"}">${esc(history[i].system)}</text>`;
+    }).join("");
+    const zeroHasRoom = Math.min(Math.abs(y(0) - y(top)), Math.abs(y(0) - y(bottom))) >= 12;   // else its label would overlap
+    const axisLabel = (value) => `<text x="${CHART_PAD.left - 5}" y="${y(value)}" text-anchor="end" dominant-baseline="middle">${signedValue(value)}</text>`;
+    const labelEvery = Math.max(1, Math.ceil(ROUND_LABEL_PX / slot));
+    const columns = history.slice(1).map((point, i) => {
+      const centre = CHART_PAD.left + slot * (i + 1);
+      const left = Math.max(CHART_PAD.left, centre - slot / 2), right = Math.min(width, centre + slot / 2);
+      const label = point.round % labelEvery === 0
+        ? `<text x="${x(i + 1)}" y="${CHART_HEIGHT - 3}" text-anchor="middle">R${point.round}</text>` : "";
+      const xr = Number(x(i + 1)), yr = Number(y(point.running));
+      return `<g><title>Round ${point.round} (${esc(point.system)}): true ${signedTrue(point.true)}, running ${signedValue(point.running)}</title>`
+        + `<rect class="hit" x="${left.toFixed(1)}" y="0" width="${(right - left).toFixed(1)}" height="${CHART_HEIGHT}"/>`
+        + `<circle cx="${x(i + 1)}" cy="${y(point.true)}" r="3.5" fill="var(--badge)"/>`
+        + `<rect x="${(xr - 2).toFixed(1)}" y="${(yr - 2).toFixed(1)}" width="4" height="4" fill="var(--seat)"/>${label}</g>`;
+    }).join("");
+    const lines = runs.map((run) => `<polyline class="line-true" points="${line("true", run)}"/>`
+      + `<polyline class="line-running" points="${line("running", run)}"/>`).join("");
+    return `<div class="chartlegend"><span class="key key-true">True count</span><span class="key key-running">Running count</span></div>`
+      + `<svg class="chart" viewBox="0 0 ${width} ${CHART_HEIGHT}" width="${width}" height="${CHART_HEIGHT}" role="img" aria-label="The count by round">`
+      + `<line class="zero" x1="${CHART_PAD.left}" y1="${y(0)}" x2="${width - CHART_PAD.right}" y2="${y(0)}"/>`
+      + axisLabel(top) + (zeroHasRoom ? axisLabel(0) : "") + axisLabel(bottom)
+      + `${switches}${lines}${columns}</svg>`;
+  }
+
+  // a round's true count with its sign and the two decimals it was stored with (ShoeLog), so the hover
+  // text matches the plotted point and the game's CSV
+  function signedTrue(value) {
+    return `${value >= 0 ? "+" : ""}${value.toFixed(2)}`;
+  }
+
+  // the chart's width: the SHOE section's inner width, so the chart fills it at any window size
+  function chartWidth() {
+    const section = document.getElementById("shoe");
+    const style = getComputedStyle(section);
+    return Math.max(200, Math.round(section.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)));
+  }
+
+  // Rich +4 tens & aces in green, Poor -3 tens & aces in red, Even in grey: tens and aces left against an
+  // even share of the cards left, in whole cards (snapshot._richness)
+  function renderRichness(rich) {
+    if (rich === 0) return `<span class="richness even">Even</span>`;
+    const sign = rich > 0 ? "+" : "\u2212";
+    return `<span class="richness ${rich > 0 ? "rich" : "poor"}">${rich > 0 ? "Rich" : "Poor"} ${sign}${Math.abs(rich)} tens &amp; aces</span>`;
   }
 
   const SUIT_ORDER = ["S", "H", "D", "C"];   // the order of each grid row's cards
@@ -938,15 +1071,36 @@
       + `<path d="M19 13a7 7 0 1 1-2.05-4.95"/><path d="M17.5 3.5v4.5h-4.5"/></svg>`;
   }
 
-  // body: {action: "<name>"} plus any string fields the action takes
+  // body: {action: "<name>"} plus any string fields the action takes. Everything the page sends, buttons,
+  // keys, and zone drags (sendZone) alike, waits in one queue and goes one request at a time in input
+  // order: each is sent once the one before is answered, since the reader acts on them in the order they
+  // arrive, and separate requests can overtake each other (New round, a Count switch, then End game must
+  // reach it in that order, and a drag released before New round must arrive first). A drag move still
+  // waiting for its animation frame (queueMove) is queued first, so it stays ahead of the action after it.
+  // A failed request holds up no other.
+  const actionQueue = [];
+  let actionSending = false;
   function postAction(body) {
     if (body.action === "quit" && !confirm("Quit the card reader?")) return;
+    flushMove();
+    actionQueue.push(body);
+    if (!actionSending) sendNextAction();
+  }
+  function sendNextAction() {
+    const body = actionQueue.shift();
+    actionSending = Boolean(body);
+    if (!body) return;
+    const zone = body.action === "zone_mouse";
     fetch("/action", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
       .then((response) => {
-        if (!response.ok) showFlash({ text: "The reader did not take that button", seconds: 2 });
+        if (response.ok || (zone && body.event === "move")) return;   // a refused move is dropped silently
+        showFlash({ text: zone ? "The reader did not take that drag" : "The reader did not take that button", seconds: 2 });
       })
       .catch(() => { connected = false; })
-      .finally(render);
+      .finally(() => {
+        sendNextAction();
+        if (!zone) render();
+      });
   }
 
   function renderStatus(snapshot) {
@@ -990,6 +1144,7 @@
     showSummary(latest.game);
     document.getElementById("countTitle").textContent = `TRUE COUNT \u00b7 ${systemName(latest.count_system)}`;
     setHtml("countBody", renderCount(latest.count, latest.unrevealed));
+    setHtml("shoeBody", renderShoe(latest.shoe, chartWidth()));
     // Cards Left lies across under a landscape video on a wide screen, else it stands as a column
     const across = wideScreen.matches && !latest.portrait;
     document.querySelector(".app").classList.toggle("portrait", latest.portrait);
@@ -1126,9 +1281,7 @@
   const picture = document.querySelector(".picture");
   const previewLayer = document.getElementById("zonePreview");
   let dragging = false;
-  let pendingPoint = null;    // the newest pointer position not yet sent, one per animation frame
-  let moveFrame = null;
-  let preview = null;         // {frame, radius, zones, seat, corner | edge, lx, ly, releasedAt}
+  let preview = null;        // {frame, radius, zones, seat, corner | edge, lx, ly, releasedAt}
 
   // Where the picture sits in the <img> box (object-fit: contain centres it), in page pixels.
   function pictureRect() {
@@ -1147,30 +1300,33 @@
     return [Math.round((event.clientX - rect.left) * perPixel), Math.round((event.clientY - rect.top) * perPixel)];
   }
 
-  // Zone actions go one request at a time, in order, so a release never overtakes a move; moves still
-  // waiting merge into the newest. A move the reader refuses (its queue full) is dropped silently.
-  const zoneQueue = [];
-  let zoneSending = false;
+  // Zone drags go through the page's one action queue (postAction), so they keep their place among
+  // buttons and keys and a release never overtakes a move. A move still waiting merges into the next
+  // one, unless something was queued after it. A move the reader refuses (its queue full) is dropped silently.
+  let pendingPoint = null;    // the newest pointer position not yet sent, one per animation frame
+  let moveFrame = null;
   function sendZone(event, [x, y]) {
-    const last = zoneQueue[zoneQueue.length - 1];
-    if (event === "move" && last && last.event === "move") {
+    const last = actionQueue[actionQueue.length - 1];
+    if (event === "move" && last && last.action === "zone_mouse" && last.event === "move") {
       last.x = String(x);
       last.y = String(y);
     } else {
-      zoneQueue.push({ action: "zone_mouse", event, x: String(x), y: String(y) });
+      actionQueue.push({ action: "zone_mouse", event, x: String(x), y: String(y) });
     }
-    if (!zoneSending) sendNextZone();
+    if (!actionSending) sendNextAction();
   }
-  function sendNextZone() {
-    const body = zoneQueue.shift();
-    zoneSending = Boolean(body);
-    if (!body) return;
-    fetch("/action", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
-      .then((response) => {
-        if (!response.ok && body.event !== "move") showFlash({ text: "The reader did not take that drag", seconds: 2 });
-      })
-      .catch(() => { connected = false; })
-      .finally(sendNextZone);
+  // A pointer move waits for the next animation frame, so a fast drag previews and sends one move a
+  // frame. A release, or any action postAction queues first, flushes it, so it keeps its place in input order.
+  function queueMove(point) {
+    pendingPoint = point;
+    if (moveFrame === null) moveFrame = requestAnimationFrame(flushMove);
+  }
+  function flushMove() {
+    if (moveFrame === null) return;
+    cancelAnimationFrame(moveFrame);
+    moveFrame = null;
+    previewDrag(...pendingPoint);
+    sendZone("move", pendingPoint);
   }
 
   const clamp = (value, low, high) => Math.min(Math.max(value, low), high);
@@ -1285,14 +1441,6 @@
     }
   }
 
-  function flushMove() {
-    if (moveFrame === null) return;
-    cancelAnimationFrame(moveFrame);
-    moveFrame = null;
-    previewDrag(...pendingPoint);
-    sendZone("move", pendingPoint);
-  }
-
   picture.addEventListener("pointerdown", (event) => {
     const rect = latest && latest.editing ? pictureRect() : null;
     if (!rect || (event.button !== 0 && event.button !== 2)) return;
@@ -1309,15 +1457,7 @@
   });
   picture.addEventListener("pointermove", (event) => {
     const rect = dragging && latest.editing ? pictureRect() : null;
-    if (!rect) return;
-    pendingPoint = framePoint(event, rect);
-    if (moveFrame === null) {
-      moveFrame = requestAnimationFrame(() => {
-        moveFrame = null;
-        previewDrag(...pendingPoint);
-        sendZone("move", pendingPoint);
-      });
-    }
+    if (rect) queueMove(framePoint(event, rect));
   });
   function release(event) {
     if (!dragging) return;
@@ -1673,6 +1813,7 @@
   }
   drawChips();
   wideScreen.addEventListener("change", render);
+  addEventListener("resize", render);   // the chart is drawn at the section's width
 
   const events = new EventSource("/events");
   events.onopen = () => { connected = true; startVideo(); render(); };

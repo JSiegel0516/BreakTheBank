@@ -291,6 +291,88 @@ def test_round_shoe_save_and_quit_keys(tmp_path):
     assert r.handle_key(ord("q"), frame()) is False
 
 
+def test_rounds_close_on_r_and_round_over_but_not_on_x_u_or_m_and_a_new_shoe_clears_them(tmp_path):
+    r = make_reader(tmp_path)
+    assert r.shoe_log.round == 1
+    r.handle_key(ord("r"), frame())                                  # nothing dealt: no round to record
+    assert r.shoe_log.rounds == [] and r.shoe_log.round == 1
+    two_cards(r)                                                     # 5H in P1, KD in P2
+    r.handle_key(ord("x"), frame())
+    two_cards(r)
+    r.handle_key(ord("u"), frame())                                  # the KD is taken back
+    deal(r, ("5H", 0, 0), ("8S", 30, 0))                             # P1 holds two cards: #1 5H and #3 8S
+    r.merge_cards("3", "1")
+    assert r.shoe_log.rounds == [] and r.count.running == 1
+    kinds = []
+    while "round_over" not in kinds and r.tracker.frame < 200:                   # the table is cleared
+        kinds = [e.kind for e in r.process(frame(), [])]
+    assert [(c.round, c.running, c.hands) for c in r.shoe_log.rounds] == [(1, 1, 1)]
+    assert r.shoe_log.round == 2
+    deal(r, ("2C", -25, 40), ("3C", 25, 40))
+    r.handle_key(ord("r"), frame())
+    assert [(c.round, c.running, c.hands) for c in r.shoe_log.rounds] == [(1, 1, 1), (2, 3, 1)]
+    assert r.shoe_log.hands_played == 2 and r.shoe_log.round == 3
+    r.handle_key(ord("R"), frame())
+    assert r.shoe_log.rounds == [] and r.shoe_log.round == 1
+
+
+def test_a_hand_made_by_a_layout_change_between_detection_frames_counts_when_the_round_closes(tmp_path):
+    r = make_reader(tmp_path, players=2)
+    dets = [Detection("5H", 0.9, 300.0, 280.0), Detection("9S", 0.9, 340.0, 280.0)]
+    for _ in range(3):
+        r.process(frame(), dets)
+    assert {r.table.seat_of(card) for card in r.tracker.round} == {None}        # loose at a two-seat table
+    r.set_players(1, W, H)                                           # with no detection frame after it (a stale camera)
+    assert {r.table.seat_of(card) for card in r.tracker.round} == {"P1"}
+    r.new_round()
+    assert r.shoe_log.rounds[-1].hands == 1                          # P1's two cards, as the page showed them
+
+
+def test_a_split_near_a_zones_edge_survives_a_resize_and_both_parts_count_as_hands(tmp_path):
+    r = make_reader(tmp_path)
+    pair = [Detection("8S", 0.9, 85.0, 177.0), Detection("8H", 0.9, 115.0, 167.0)]   # near P1's bottom edge
+    for _ in range(3):
+        r.process(frame(), pair)
+    assert r.split_seat("P1")
+    shrink = 344 / H
+    resized = r.layout.resized(W, 344)
+    # until the tracker moves them, the cards' old positions lie outside the resized P1; their new ones inside it
+    assert [resized.assign(d.cx, d.cy) for d in pair] == [None, None]
+    assert [resized.assign(d.cx, d.cy * shrink) for d in pair] == ["P1", "P1"]
+    small = np.zeros((344, W, 3), np.uint8)
+    moved = [Detection(d.label, 0.9, d.cx, d.cy * shrink) for d in pair]
+    r.process(small, moved)                                          # the frame size changes here
+    assert {r.table.seat_of(card) for card in r.tracker.round} == {"P1"}   # both in P1 once the tracker moved them
+    assert "P1" in r.table.splits                                    # so the split was kept
+    drawn = [*moved, Detection("3D", 0.9, 80.0, 150.0), Detection("7D", 0.9, 120.0, 150.0)]
+    for _ in range(3):
+        r.process(small, drawn)                                      # each part draws a second card
+    assert [len(h.cards) for h in r.table.hands(r.tracker.round) if h.seat == "P1"] == [2, 2]
+    r.new_round()
+    assert r.shoe_log.rounds[-1].hands == 2
+
+
+@pytest.mark.parametrize("drawn, hands", [([], 1), (["3D"], 1), (["3D", "7D"], 2)])
+def test_a_round_counts_a_hand_for_each_player_seat_or_split_part_that_held_two_cards(tmp_path, drawn, hands):
+    r = make_reader(tmp_path)
+    p1, p2, dealer = (r.layout.seats[i].polygon.mean(axis=0) for i in (1, 2, 0))
+    dets = [Detection("8S", 0.9, float(p1[0]) - 25, float(p1[1])),
+            Detection("8H", 0.9, float(p1[0]) + 25, float(p1[1])),
+            Detection("KD", 0.9, float(p2[0]), float(p2[1])),
+            Detection("6C", 0.9, float(dealer[0]), float(dealer[1])),
+            Detection("9C", 0.9, float(dealer[0]) + 30, float(dealer[1]))]
+    r.process(frame(), dets)
+    r.process(frame(), dets)
+    r.split_seat("P1")
+    for label, side in zip(drawn, (-25, 25), strict=False):           # neither part draws, part 1, or both
+        dets.append(Detection(label, 0.9, float(p1[0]) + side, float(p1[1]) + 40))
+    r.process(frame(), dets)
+    r.process(frame(), dets)
+    r.new_round()
+    # P1 counts its parts that reached two cards, else one hand for its pair; P2 and the dealer count none
+    assert r.shoe_log.rounds[-1].hands == hands
+
+
 def test_x_rescans_the_round_recounts_and_logs_a_rescan_row(tmp_path, capsys):
     buf = io.StringIO()
     r = make_reader(tmp_path, log=csv.writer(buf))

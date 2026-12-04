@@ -383,11 +383,13 @@ class RecordingServer(SidebarServer):
 class PostingCamera(FakeCamera):
     """A live camera that presses page buttons: each action in posts[n] is POSTed to the dashboard
     just before read n, so several can wait for the reader at once. An action is a bare name or
-    the whole body as a dict."""
+    the whole body as a dict. With ends_after it is a recording instead, whose read ends_after
+    is its last frame: every read after it fails, as at the end of a file."""
 
-    def __init__(self, servers, posts):
+    def __init__(self, servers, posts, ends_after=None):
         super().__init__()
-        self.servers, self.posts = servers, posts
+        self.servers, self.posts, self.ends_after = servers, posts, ends_after
+        self.is_file = ends_after is not None
 
     def read(self):
         assert self.reads < 200, "the test never posted quit"
@@ -396,12 +398,14 @@ class PostingCamera(FakeCamera):
             request = urllib.request.Request(self.servers[0].url + "action", data=body,
                                              headers={"Content-Type": "application/json"})
             assert urllib.request.urlopen(request, timeout=5).status == 204
+        if self.ends_after is not None and self.reads >= self.ends_after:
+            return False, None
         return super().read()
 
 
-def run_with_page(monkeypatch, tmp_path, posts, *args, detect=lambda frame: [], make_detector=None):
+def run_with_page(monkeypatch, tmp_path, posts, *args, detect=lambda frame: [], make_detector=None, ends_after=None):
     """Run read.main() with a real dashboard on a free port, pressing page buttons per `posts`.
-    make_detector: as for run_reader.
+    make_detector: as for run_reader. ends_after: the camera is a recording ending after that read.
     Returns (the server, the key codes Reader.handle_key received other than 255, the camera)."""
     servers, handled = [], []
     handle_key = read.Reader.handle_key
@@ -416,7 +420,7 @@ def run_with_page(monkeypatch, tmp_path, posts, *args, detect=lambda frame: [], 
         servers.append(RecordingServer(host, 0))
         return servers[-1]
 
-    cam = PostingCamera(servers, posts)
+    cam = PostingCamera(servers, posts, ends_after)
     run_reader(monkeypatch, tmp_path, cam, [], detect, *args, make_detector=make_detector, server=open_server)
     return servers[0], handled, cam
 
@@ -819,6 +823,111 @@ def test_a_merge_typed_on_the_page_reaches_the_reader_as_in_the_window(monkeypat
     assert calls == [("4", "2")]
 
 
+def zone_reader(tmp_path):
+    """A 3-player reader at 640x360 with zone editing on, whose tracker confirms a card in two frames."""
+    frame_seconds = 1 / TrackerConfig.nominal_fps
+    tracker = read.CardTracker(confirm_seconds=2 * frame_seconds, drop_seconds=5 * frame_seconds, match_dist=20)
+    reader = read.Reader(tracker, read.SeatLayout(3, 640, 360), Hud(), tmp_path / "seats.json", tmp_path / "frames")
+    reader.toggle_edit()
+    return reader
+
+
+def drag_zone(reader, start, end, steps=4):
+    """Drag a zone on the page from start to end and release it (zone_mouse)."""
+    (x0, y0), (x1, y1) = start, end
+    read.zone_mouse(reader, {"action": "zone_mouse", "event": "down", "x": str(x0), "y": str(y0)})
+    for i in range(1, steps + 1):
+        x, y = round(x0 + (x1 - x0) * i / steps), round(y0 + (y1 - y0) * i / steps)
+        read.zone_mouse(reader, {"action": "zone_mouse", "event": "move", "x": str(x), "y": str(y)})
+    read.zone_mouse(reader, {"action": "zone_mouse", "event": "up", "x": str(x1), "y": str(y1)})
+
+
+def page_hand(reader, seat):
+    """The labels of seat's cards as the page's Hands section shows them (build_snapshot)."""
+    snapshot = read.build_snapshot(reader, fps=10.0, stage_ms={}, no_signal=True, capture_mode=False,
+                                   showing_raw=False, flash=None, model={"current": None, "choices": []},
+                                   camera={"current": 0, "label": "cam 0", "choices": [0]},
+                                   stream={"scale": "half", "choices": ["half"], "size": None}, cut_card=0.75)
+    return [card["label"] for hand in snapshot["hands"] if hand["seat"] == seat for card in hand["cards"]]
+
+
+def test_a_hand_a_completed_zone_drag_makes_counts_though_no_frame_follows_it(tmp_path):
+    reader = zone_reader(tmp_path)
+    p1 = tuple(int(v) for v in reader.layout.seats[1].polygon.mean(axis=0))
+    over = (p1[0] + 150, p1[1])                                       # loose cards, right of P1
+    cards = [Detection("5H", 0.9, over[0] - 10.0, float(over[1])), Detection("9S", 0.9, over[0] + 10.0, float(over[1]))]
+    for _ in range(3):
+        reader.process(np.zeros((360, 640, 3), np.uint8), cards)
+    assert page_hand(reader, "P1") == []
+    drag_zone(reader, p1, over)                                       # the camera is stale: no frame from here on
+    assert sorted(page_hand(reader, "P1")) == ["5H", "9S"]            # the page shows P1 holding both
+    drag_zone(reader, over, p1)                                       # and back again
+    assert page_hand(reader, "P1") == []
+    reader.new_round()
+    assert reader.shoe_log.rounds[-1].hands == 1                      # P1 held two cards after the first drag
+
+
+def test_a_hand_a_right_click_zone_reset_makes_counts_though_no_frame_follows_it(tmp_path):
+    reader = zone_reader(tmp_path)
+    p1 = tuple(int(v) for v in reader.layout.seats[1].polygon.mean(axis=0))
+    away = (p1[0] + 150, p1[1])
+    drag_zone(reader, p1, away)                                       # P1 moved off its template place
+    cards = [Detection("5H", 0.9, p1[0] - 10.0, float(p1[1])), Detection("9S", 0.9, p1[0] + 10.0, float(p1[1]))]
+    for _ in range(3):
+        reader.process(np.zeros((360, 640, 3), np.uint8), cards)       # loose where P1 used to be
+    assert page_hand(reader, "P1") == []
+    read.zone_mouse(reader, {"action": "zone_mouse", "event": "right", "x": str(away[0]), "y": str(away[1])})
+    assert sorted(page_hand(reader, "P1")) == ["5H", "9S"]            # the reset puts P1 back over them
+    drag_zone(reader, p1, away)
+    reader.new_round()
+    assert reader.shoe_log.rounds[-1].hands == 1
+
+
+class ScriptServer(KeyServer):
+    """A KeyServer whose page sends script[n], a list of whole actions, after read n is published."""
+
+    def __init__(self, script, host, port):
+        super().__init__([], host, port)
+        self.script, self.drains = script, 0
+
+    def drain_actions(self):
+        self.drains += 1
+        assert self.drains < 50, "the test never sent q"
+        return self.script.get(self.drains, [])
+
+
+def test_a_hand_shown_mid_drag_on_a_stale_camera_counts_though_the_seat_moves_away_before_release(monkeypatch,
+                                                                                                  tmp_path):
+    p1 = tuple(int(v) for v in read.SeatLayout(3, 640, 360).seats[1].polygon.mean(axis=0))
+    over = (p1[0] + 150, p1[1])                                         # two loose cards, right of P1
+
+    def drag(event, at):
+        return {"action": "zone_mouse", "event": event, "x": str(at[0]), "y": str(at[1])}
+
+    def key(name):
+        return {"action": "key", "key": name}
+
+    steps = [(round(a + (b - a) * i / 4), round(c + (d - c) * i / 4)) for (a, c), (b, d) in [(p1, over)]
+             for i in range(1, 5)]
+    script = {5: [key("e")],
+              20: [drag("down", p1), *[drag("move", at) for at in steps]],         # the camera is stale from read 20
+              21: [*[drag("move", at) for at in reversed([p1, *steps[:-1]])], drag("up", p1)],
+              22: [key("r")], 23: [key("q")]}
+    cam = FakeCamera(stale_from=20)
+    detect = lambda frame: [Detection("5H", 0.9, over[0] - 10.0, float(over[1])),  # noqa: E731
+                            Detection("9S", 0.9, over[0] + 10.0, float(over[1]))]
+    readers = []
+    process = read.Reader.process
+    monkeypatch.setattr(read.Reader, "process", lambda self, *a: (readers.append(self), process(self, *a))[1])
+    run_reader(monkeypatch, tmp_path, cam, [], detect, server=lambda host, port: ScriptServer(script, host, port))
+
+    published = run_reader.servers[0].published
+    shown = [sorted(card["label"] for hand in snapshot["hands"] if hand["seat"] == "P1" for card in hand["cards"])
+             for snapshot in published]
+    assert shown[20] == ["5H", "9S"] and shown[21] == [], (shown, readers[-1].counted_cards())
+    assert readers[-1].shoe_log.rounds[-1].hands == 1                   # so the round R closed counts that hand
+
+
 def test_a_drag_on_the_page_moves_a_zone_corner_and_e_saves_it(monkeypatch, capsys, tmp_path):
     seats_file = tmp_path / "seats.json"
     monkeypatch.setattr(read.settings, "SEATS_FILE", str(seats_file))
@@ -846,6 +955,33 @@ def test_a_drag_on_the_page_moves_a_zone_corner_and_e_saves_it(monkeypatch, caps
     out = capsys.readouterr().out
     assert "ignored zone drag {'action': 'zone_mouse', 'event': 'wiggle'" in out
     assert "ignored zone drag {'action': 'zone_mouse', 'event': 'move', 'x': 'x'" in out
+
+
+def test_a_drag_behind_a_key_keeps_up_with_the_frames_and_releases_before_new_round(monkeypatch, tmp_path):
+    reads, events = [], []
+    real_read = PostingCamera.read
+    monkeypatch.setattr(PostingCamera, "read", lambda self: (reads.append(self.reads + 1), real_read(self))[1])
+    edit_zone, new_round = read.Reader.edit_zone, read.Reader.new_round
+    monkeypatch.setattr(read.Reader, "edit_zone", lambda self, event, x, y: (
+        events.append((event, x, y, reads[-1])), edit_zone(self, event, x, y))[1])
+    monkeypatch.setattr(read.Reader, "new_round", lambda self: (events.append(("new round", reads[-1])),
+                                                                new_round(self))[1])
+
+    def drag(event, x, y):
+        return {"action": "zone_mouse", "event": event, "x": str(x), "y": str(y)}
+
+    # the dealer's first corner is at (192, 10); G waits for its frame, and the drag sends six moves a frame behind it
+    posts = {2: ["edit_zones"], 4: [{"action": "key", "key": "g"}, drag("down", 193, 11)],
+             **{frame: [drag("move", 200 + 10 * frame + step, 20) for step in range(6)] for frame in range(5, 25)},
+             25: [drag("up", 449, 20), "new_round"], 30: ["quit"]}
+    run_with_page(monkeypatch, tmp_path, posts)
+    moves = [event for event in events if event[0] == read.cv2.EVENT_MOUSEMOVE]
+    assert len(moves) == 20 * 6 and moves[-1][1:3] == (445, 20)       # every move, in order, none dropped
+    assert all(read_at <= frame + 1 for (_, x, _, read_at), frame in zip(moves, [m // 6 + 5 for m in range(120)],
+                                                                      strict=True))
+    (up,) = [event for event in events if event[0] == read.cv2.EVENT_LBUTTONUP]
+    (round_at,) = [event[1] for event in events if event[0] == "new round"]
+    assert up[3] <= 26 and up[3] <= round_at <= 27                   # the release, then New round, within a frame
 
 
 def test_a_video_file_has_no_other_cameras(tmp_path):
@@ -892,6 +1028,28 @@ def test_a_game_logged_on_the_page_is_scored_and_saved(monkeypatch, tmp_path):
         assert text in flashes
 
 
+def test_end_game_saves_the_rounds_the_reader_closed_since_the_last_frame_the_game_observed(monkeypatch, tmp_path):
+    monkeypatch.setattr(read.settings, "GAMES_DIR", str(tmp_path / "games"))
+    frame_seconds = 1 / TrackerConfig.nominal_fps
+    tracker = read.CardTracker(confirm_seconds=2 * frame_seconds, drop_seconds=5 * frame_seconds, match_dist=20)
+    reader = read.Reader(tracker, read.SeatLayout(3, 640, 360), Hud(), tmp_path / "seats.json", tmp_path / "frames")
+    game = read.GameLog()
+    game.start(1, "", "model_5", "off", "hi_lo", now=0.0)
+    seat = reader.layout.seats[1].polygon.mean(axis=0)
+    frame = np.zeros((360, 640, 3), np.uint8)
+    for _ in range(3):                                                        # KH confirmed in P1
+        reader.process(frame, [Detection("KH", 0.9, float(seat[0]), float(seat[1]))])
+    game.observe(reader.counted_cards(), tracker.round, frame, 1.0, rounds=reader.shoe_log.rounds)
+    reader.new_round()                                  # New round with no live frame after it (a stale camera)
+    assert len(reader.shoe_log.rounds) == 1 and game.shoe_rounds() == []
+    read.game_action(game, reader, None, {"action": "end_game"})
+    # -1 over 51/52 decks left; one card in P1 is no hand
+    assert game.last_summary["shoe_rounds"] == [{"shoe": 1, "round": 1, "running": -1, "true": -1.02, "hands": 0,
+                                                 "system": "Hi-Lo"}]
+    (table,) = (tmp_path / "games").glob("*.csv")
+    assert table.read_text().splitlines()[-1] == "1,1,-1,-1.02,0"
+
+
 def test_shift_r_during_a_game_keeps_the_shoes_cards_in_the_game(monkeypatch, tmp_path):
     games = []
     real_game = read.GameLog
@@ -901,9 +1059,165 @@ def test_shift_r_during_a_game_keeps_the_shoes_cards_in_the_game(monkeypatch, tm
         return games[-1]
 
     monkeypatch.setattr(read, "GameLog", watched_game)
-    posts = {2: [{"action": "start_game", "decks": "1"}], 20: ["new_shoe"], 24: ["quit"]}
+    posts = {2: [{"action": "start_game", "decks": "1"}], 12: ["new_round"], 20: ["new_shoe"], 30: ["new_round"],
+             34: ["quit"]}
     run_with_page(monkeypatch, tmp_path, posts, detect=lambda frame: [Detection("KH", 0.9, 100, 50)])
     assert games[0].counted()[:1] == ["KH"]                                   # counted before the new shoe
+    rounds = games[0].shoe_rounds()                                           # one round closed in each shoe
+    assert [(closed["shoe"], closed["round"], closed["running"]) for closed in rounds] == [(1, 1, -1), (2, 1, -1)]
+
+
+def watch_games(monkeypatch, tmp_path):
+    """Save games under tmp_path / "games" and return the list every GameLog read.main makes joins."""
+    monkeypatch.setattr(read.settings, "GAMES_DIR", str(tmp_path / "games"))
+    games = []
+    real_game = read.GameLog
+
+    def watched_game():
+        games.append(real_game())
+        return games[-1]
+
+    monkeypatch.setattr(read, "GameLog", watched_game)
+    return games
+
+
+def test_new_round_then_end_game_in_one_batch_saves_the_round_new_round_closes(monkeypatch, tmp_path):
+    games_dir = tmp_path / "games"
+    games = watch_games(monkeypatch, tmp_path)
+    posts = {2: [{"action": "start_game", "decks": "1"}],
+             12: ["new_round", {"action": "end_game"}],            # drained together, in this order
+             16: ["quit"]}
+    server, _, _ = run_with_page(monkeypatch, tmp_path, posts, detect=lambda frame: [Detection("KH", 0.9, 100, 50)])
+    summary = games[0].last_summary
+    assert [(closed["shoe"], closed["round"], closed["running"]) for closed in summary["shoe_rounds"]] == [(1, 1, -1)]
+    (table,) = games_dir.glob("*.csv")
+    assert table.read_text().splitlines()[-1].startswith("1,1,-1,")
+    flashes = [snapshot["flash"]["text"] for snapshot in server.published if snapshot["flash"]]
+    assert flashes.index("new round: numbering restarts at 1") < next(
+        i for i, text in enumerate(flashes) if text.startswith("game saved"))
+
+
+def test_actions_queued_on_a_recordings_last_frame_are_done_before_the_reader_stops(monkeypatch, tmp_path):
+    games = watch_games(monkeypatch, tmp_path)
+    posts = {2: [{"action": "start_game", "decks": "1"}],
+             12: ["new_round", {"action": "end_game"}]}             # with the recording's last usable frame
+    run_with_page(monkeypatch, tmp_path, posts, detect=lambda frame: [Detection("KH", 0.9, 100, 50)], ends_after=12)
+    game = games[0]
+    assert game.running is False and game.last_summary is not None             # End game ran, after New round
+    assert [(closed["round"], closed["running"]) for closed in game.last_summary["shoe_rounds"]] == [(1, -1)]
+    (table,) = (tmp_path / "games").glob("*.csv")
+    assert table.with_suffix(".png").exists() and table.read_text().splitlines()[-1].startswith("1,1,-1,")
+
+
+def test_end_game_sent_while_the_recording_reports_its_end_is_still_done(monkeypatch, tmp_path):
+    games = watch_games(monkeypatch, tmp_path)
+    posts = {2: [{"action": "start_game", "decks": "1"}], 12: ["new_round"],
+             13: [{"action": "end_game"}]}                          # reaches the server during the read that fails
+    run_with_page(monkeypatch, tmp_path, posts, detect=lambda frame: [Detection("KH", 0.9, 100, 50)], ends_after=12)
+    game = games[0]
+    assert game.running is False
+    assert [(closed["round"], closed["running"]) for closed in game.last_summary["shoe_rounds"]] == [(1, -1)]
+    (table,) = (tmp_path / "games").glob("*.csv")
+    assert table.with_suffix(".png").exists()
+
+
+def test_end_game_sent_while_the_last_queued_action_runs_is_refused_not_lost(monkeypatch, tmp_path):
+    games = watch_games(monkeypatch, tmp_path)
+    statuses, turns = [], []
+    real_turn = read.Reader.turn
+
+    def turn_then_post(self, quarter_turns, width, height):
+        turns.append(quarter_turns)
+        if len(turns) == 2:                                       # the last queued action, run as the recording ended
+            cam = read.Camera()                                   # run_reader's camera, which knows the server
+            request = urllib.request.Request(cam.servers[0].url + "action", data=b'{"action": "end_game"}',
+                                             headers={"Content-Type": "application/json"})
+            try:
+                statuses.append(urllib.request.urlopen(request, timeout=5).status)
+            except urllib.error.HTTPError as error:
+                statuses.append(error.code)
+        real_turn(self, quarter_turns, width, height)
+
+    monkeypatch.setattr(read.Reader, "turn", turn_then_post)
+    posts = {2: [{"action": "start_game", "decks": "1"}], 12: ["turn_right", "turn_right"]}
+    server, _, _ = run_with_page(monkeypatch, tmp_path, posts, ends_after=12)
+    # intake closed before the final drain, so End game was refused rather than taken and never done
+    assert statuses == [503] and games[0].running is True and server.drain_actions() == []
+    assert not (tmp_path / "games").exists()
+
+
+def test_keys_queued_at_a_recordings_end_each_get_the_frame_as_turned_so_far(monkeypatch, tmp_path):
+    sizes = []
+    real_turn = read.Reader.turn
+    monkeypatch.setattr(read.Reader, "turn", lambda self, quarter_turns, width, height: (
+        sizes.append((width, height)), real_turn(self, quarter_turns, width, height))[1])
+    run_with_page(monkeypatch, tmp_path, {12: ["turn_right", "turn_right"]}, ends_after=12)
+    assert sizes == [(640, 360), (360, 640)]                         # the second turns the already-turned view
+
+    (tmp_path / "save").mkdir()
+    run_with_page(monkeypatch, tmp_path / "save", {12: ["turn_right", "save_frame"]}, ends_after=12)
+    (saved,) = (tmp_path / "save" / "frames").glob("*.jpg")
+    assert cv2.imread(str(saved)).shape[:2] == (640, 360)          # saved as turned: 360 wide, 640 tall
+
+
+def test_undo_then_end_game_without_a_frame_between_saves_the_cards_as_undone(monkeypatch, tmp_path):
+    games = watch_games(monkeypatch, tmp_path)
+    posts = {2: [{"action": "start_game", "decks": "1"}], 12: ["undo", "new_round", {"action": "end_game"}]}
+    run_with_page(monkeypatch, tmp_path, posts, detect=lambda frame: [Detection("KH", 0.9, 100, 50)], ends_after=12)
+    summary = games[0].last_summary
+    # Undo took the king back, so the figures agree with the round New round closed
+    assert (summary["counted"], summary["running_read"]) == (0, 0)
+    assert [(closed["round"], closed["running"]) for closed in summary["shoe_rounds"]] == [(1, 0)]
+
+
+def test_new_round_missed_card_end_game_at_a_recordings_end_put_the_mark_in_the_new_round(monkeypatch, tmp_path):
+    games = watch_games(monkeypatch, tmp_path)
+    posts = {2: [{"action": "start_game", "decks": "1"}],
+             12: ["new_round", {"action": "missed", "name": "5D"}, {"action": "end_game"}]}
+    run_with_page(monkeypatch, tmp_path, posts, detect=lambda frame: [Detection("KH", 0.9, 100, 50)], ends_after=12)
+    summary = games[0].last_summary
+    assert [(mark["kind"], mark["round"]) for mark in summary["marks"]] == [("missed", 2)]
+    assert summary["rounds"] == 2
+    (table,) = (tmp_path / "games").glob("*.csv")
+    assert "missed,,5D,,,2," in table.read_text() and "rounds,2" in table.read_text().splitlines()
+
+
+def test_a_new_round_a_queued_action_already_counted_is_not_counted_again_by_the_next_frame(monkeypatch, tmp_path):
+    games = watch_games(monkeypatch, tmp_path)
+    posts = {2: [{"action": "start_game", "decks": "1"}],
+             12: ["new_round", {"action": "missed", "name": "5D"}],
+             18: [{"action": "end_game"}], 22: ["quit"]}
+    run_with_page(monkeypatch, tmp_path, posts, detect=lambda frame: [Detection("KH", 0.9, 100, 50)])
+    summary = games[0].last_summary
+    assert [(mark["kind"], mark["round"]) for mark in summary["marks"]] == [("missed", 2)]
+    assert summary["rounds"] == 2
+
+
+def test_a_camera_switch_missed_card_end_game_in_one_batch_put_the_mark_in_the_new_round(monkeypatch, tmp_path):
+    games = watch_games(monkeypatch, tmp_path)
+    posts = {2: [{"action": "start_game", "decks": "1"}],
+             12: [{"action": "switch_camera", "index": "1"}, {"action": "missed", "name": "5D"},
+                  {"action": "end_game"}],                         # done at once, with no frame between them
+             16: ["quit"]}
+    run_with_page(monkeypatch, tmp_path, posts, detect=lambda frame: [Detection("KH", 0.9, 100, 50)])
+    summary = games[0].last_summary
+    assert [(closed["round"], closed["running"]) for closed in summary["shoe_rounds"]] == [(1, -1)]
+    assert [(mark["kind"], mark["round"]) for mark in summary["marks"]] == [("missed", 2)]
+    assert summary["rounds"] == 2
+
+
+def test_a_count_switch_waits_behind_new_round_so_the_round_closes_in_its_own_system(monkeypatch, tmp_path):
+    games = watch_games(monkeypatch, tmp_path)
+    posts = {2: [{"action": "start_game", "decks": "1"}],
+             12: ["new_round", {"action": "switch_count", "system": "uston_apc"}, {"action": "end_game"}],
+             16: ["quit"]}
+    server, _, _ = run_with_page(monkeypatch, tmp_path, posts, detect=lambda frame: [Detection("KH", 0.9, 100, 50)])
+    # the king closed round 1 in Hi-Lo (-1 over 51/52 decks), not in Uston APC (-3 over 102/52 half-decks)
+    assert games[0].last_summary["shoe_rounds"] == [{"shoe": 1, "round": 1, "running": -1, "true": -1.02,
+                                                     "hands": 0, "system": "Hi-Lo"}]
+    (table,) = (tmp_path / "games").glob("*.csv")
+    assert table.read_text().splitlines()[-1] == "1,1,-1,-1.02,0"
+    assert server.published[-1]["count_system"]["current"] == "uston_apc"      # the switch still happened
 
 
 def test_the_page_sets_the_decks_and_its_view_toggles_follow_the_keys(monkeypatch, tmp_path):
