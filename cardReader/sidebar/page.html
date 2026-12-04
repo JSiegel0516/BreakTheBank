@@ -49,7 +49,7 @@
     position: relative; z-index: 1;
     display: grid; gap: 1rem; padding: 1rem;
     grid-template-columns: minmax(0, 1fr);
-    grid-template-areas: "video" "stream" "count" "seats" "deck" "keys" "status";
+    grid-template-areas: "video" "stream" "game" "count" "shoe" "seats" "deck" "status";
   }
   .stage, .panels, main { display: contents; }
   @media (min-width: 1100px) {
@@ -59,20 +59,24 @@
       grid-template-areas: "stage panels";
     }
     .stage {
-      grid-area: stage; display: grid; gap: 1rem; padding: 1rem; overflow-y: auto; align-content: start;
+      grid-area: stage; display: grid; gap: 1rem; padding: 1rem; overflow-y: auto;
       grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: auto auto minmax(var(--deck-min), 1fr);   /* Cards Left takes the height left */
       grid-template-areas: "video" "stream" "deck";
     }
-    .app.portrait .stage { grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "video deck" "stream deck"; }
+    /* portrait: Cards Left beside the video, as tall as it, and the Stream bar under both on one line */
+    .app.portrait .stage {
+      grid-template-columns: auto minmax(0, 1fr); grid-template-rows: auto auto;
+      grid-template-areas: "video deck" "stream stream";
+    }
     .panels { grid-area: panels; display: block; overflow-y: auto; }
     main {
       display: grid; gap: 1rem; padding: 1rem 1rem 1rem 0; min-height: 100%;
       grid-template-columns: minmax(0, 1fr);
-      grid-template-rows: auto auto auto 1fr;   /* felt, and its chips, between Keys and the status line */
-      grid-template-areas: "count" "seats" "keys" "status";
+      grid-template-rows: auto auto auto auto 1fr;   /* felt, and its chips, between Hands and the status line */
+      grid-template-areas: "game" "count" "shoe" "seats" "status";
     }
     #status { align-self: end; }
-    #deck { align-self: start; }
     .app.portrait #videoFeed { width: auto; height: calc(100vh - 6rem); max-height: none; }
   }
   /* the letterbox stays clear, so the chips behind show beside a square or portrait picture */
@@ -84,7 +88,8 @@
   .app.portrait #videoFeed { aspect-ratio: auto 9 / 16; }
   /* zone editing: drags on the picture go to the reader, and the zone being dragged is previewed on top */
   .picture { position: relative; }
-  #zonePreview { position: absolute; pointer-events: none; overflow: visible; }
+  /* no size until a drag places it over the picture, so it adds no height to the column */
+  #zonePreview { position: absolute; left: 0; top: 0; width: 0; height: 0; pointer-events: none; overflow: visible; }
   .app.editing .picture { cursor: crosshair; touch-action: none; user-select: none; }
   .app.editing #videoFeed { outline: 3px solid var(--badge); }
   .edithelp {
@@ -93,18 +98,26 @@
   }
   .edithelp:empty { display: none; }
   .edithelp b { margin-right: .6rem; color: var(--badge); }
+  /* The Stream bar: the video's size, Edit zones, and the turn arrows, then the View row of toggles */
   .streambar {
-    grid-area: stream; display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .8rem;
+    grid-area: stream; display: flex; flex-direction: column; gap: .4rem;
     padding: .35rem .6rem; color: var(--grey); background: var(--panel); border-radius: .6rem;
   }
-  .streambar .options, .streambar .turns { display: flex; gap: .3rem; }
+  .barrow { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .8rem; }
+  .streambar .options, .streambar .turns, .picks { display: flex; flex-wrap: wrap; gap: .3rem; }
   .streambar .turns { margin-left: auto; }
-  .streambar button {
-    min-width: 4.5rem; min-height: 2rem; font: inherit; color: var(--text); background: var(--well);
+  .lbl { color: var(--grey); }
+  /* the page's control buttons: plain labels, the key in the hover text, lit yellow when chosen or on */
+  .streambar button, .toolbar button, #settingsPanel button {
+    min-width: 4.5rem; min-height: 2rem; padding: 0 .6rem; font: inherit; color: var(--text); background: var(--well);
     border: 1px solid var(--line); border-radius: .4rem; cursor: pointer;
   }
-  .streambar button:hover { border-color: var(--badge); }
-  .streambar button.current { background: var(--badge); border-color: var(--badge); color: #000; font-weight: 700; }
+  .picks button, #settingsPanel .picks button { min-width: 2.2rem; }
+  .streambar button:hover, .toolbar button:hover, #settingsPanel button:hover { border-color: var(--badge); }
+  .streambar button.current, .toolbar button.current, #settingsPanel button.current {
+    background: var(--badge); border-color: var(--badge); color: #000; font-weight: 700;
+  }
+  .streambar button:disabled, #settingsPanel button:disabled { opacity: .45; cursor: default; border-color: var(--line); }
   .streambar button.turn, .streambar button.editzones {
     min-width: 2.6rem; display: inline-flex; align-items: center; justify-content: center; gap: .35rem;
   }
@@ -141,13 +154,59 @@
   section { background: var(--card); border-radius: .6rem; padding: .8rem 1rem; min-width: 0; }
   h2 { margin: 0 0 .5rem; font-size: 1rem; font-weight: 600; letter-spacing: .08em; color: var(--grey); }
 
+  /* The Game bar: start a game, log the reader's mistakes, end it for a saved summary */
+  #game { grid-area: game; }
+  .gamebar { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; }
+  .gamebar .facts { color: var(--grey); }
+  .gamebar .tally { display: flex; flex-wrap: wrap; gap: .3rem 1rem; color: var(--grey); font-variant-numeric: tabular-nums; }
+  .gamebar .tally b { color: var(--text); }
+  .gamebar .actions { margin-left: auto; display: flex; flex-wrap: wrap; gap: .4rem; }
+  .gamebar .picks { display: flex; gap: .3rem; }
+  .gamebar button, #markPopup button, #summaryPanel button {
+    min-height: 2rem; padding: 0 .7rem; font: inherit; color: var(--text); background: var(--well);
+    border: 1px solid var(--line); border-radius: .4rem; cursor: pointer;
+  }
+  .gamebar button:hover, #markPopup button:hover, #summaryPanel button:hover { border-color: var(--badge); }
+  .gamebar button.primary, .gamebar button.current { background: var(--badge); border-color: var(--badge); color: #000; font-weight: 700; }
+  .gamebar input, #markPopup input {
+    min-height: 2rem; padding: 0 .4rem; font: inherit; color: var(--text);
+    background: var(--well); border: 1px solid var(--badge); border-radius: .3rem;
+  }
+  .marks { list-style: none; margin: .5rem 0 0; padding: 0; color: var(--grey); }
+  .marks li { display: flex; align-items: center; gap: .6rem; margin-top: .3rem; }
+  .marks button { min-height: 1.6rem; padding: 0 .5rem; font-size: .85rem; }
+  .chip.marked, .tile.marked { outline: .14em dashed var(--amber); outline-offset: .15em; border-radius: .3em; }
+  .app.gaming:not(.editing) .picture { cursor: pointer; }
+  #markPopup {
+    position: fixed; z-index: 20; max-width: 24rem; padding: .7rem .8rem; background: var(--panel);
+    border: 2px solid var(--badge); border-radius: .6rem; box-shadow: 0 .4rem 1.2rem rgba(0, 0, 0, .5);
+  }
+  #markPopup[hidden], #summaryPanel[hidden], #settingsPanel[hidden], #sheetPanel[hidden] { display: none; }
+  #markPopup .title { margin-bottom: .5rem; font-weight: 700; }
+  #markPopup .options { display: flex; flex-wrap: wrap; gap: .4rem; }
+  #markPopup .marked-note { margin-bottom: .5rem; color: var(--amber); }
+  #markPopup .hint { margin-top: .4rem; font-size: .85rem; color: var(--grey); }
+  #markPopup .error { margin-top: .4rem; color: var(--red); }
+  #summaryPanel {
+    position: fixed; inset: 0; z-index: 30; display: flex; align-items: center; justify-content: center;
+    background: rgba(0, 0, 0, .6);
+  }
+  #summaryPanel .sheet {
+    max-width: min(96vw, 1400px); max-height: 94vh; overflow: auto; padding: 1rem;
+    background: var(--panel); border: 1px solid var(--line); border-radius: .8rem;
+  }
+  #summaryPanel .bar { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-bottom: .6rem; color: var(--grey); }
+  #summaryPanel img { display: block; max-width: 100%; height: auto; }
+
   #count { grid-area: count; }
   .headline { display: flex; align-items: baseline; gap: .8rem; flex-wrap: wrap; }
   .true { font-size: 3.6rem; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
   .cue { font-size: 1.3rem; }
-  .favours-player { color: var(--green); }
-  .favours-dealer { color: var(--red); }
-  .favours-neither { color: var(--text); }
+  /* the count's lean (blackjack.count_lean): the player has the edge, the house is still ahead, or
+     low cards favour the dealer */
+  .lean-player { color: var(--green); }
+  .lean-house { color: var(--amber); }
+  .lean-dealer { color: var(--red); }
   /* each figure: a grey label beside a bold value; a fraction stacks its count over a thin
      line over its total, and Left may end in a grey face-down note */
   .figures { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1.8rem; margin-top: .6rem; font-size: 1.3rem; }
@@ -162,14 +221,56 @@
   /* the slash is for copied text and screen readers ("99/104"); the line stands in for it on screen */
   .fraction .slash { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .facedown { color: var(--grey); font-size: .75em; white-space: nowrap; }
+  /* how the true count is worked out: the running count over the units left, under the headline */
+  .divisor { margin-top: .3rem; color: var(--grey); font-variant-numeric: tabular-nums; }
+
+  /* The SHOE section: the penetration bar, filled by the share of the shoe dealt with a marker at the
+     cut card, amber once past it; then the rich/poor figure and the round and hands played */
+  #shoe { grid-area: shoe; }
+  .penetration .track { position: relative; height: .8rem; border-radius: .4rem; background: var(--well); overflow: visible; }
+  .penetration .fill { height: 100%; border-radius: .4rem; background: var(--grey); }
+  .penetration.past .fill { background: var(--amber); }
+  .penetration .cut { position: absolute; top: -.25rem; bottom: -.25rem; width: 3px; margin-left: -1.5px; background: var(--badge); }
+  .barlabels {
+    display: flex; justify-content: space-between; gap: .6rem; margin-top: .3rem;
+    color: var(--grey); font-variant-numeric: tabular-nums;
+  }
+  .barlabels .cutnote { color: var(--amber); font-weight: 700; }
+  .shoefacts { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .4rem 1.2rem; margin-top: .6rem; font-size: 1.25rem; }
+  .richness { font-weight: 700; }
+  .richness.rich { color: var(--green); }
+  .richness.poor { color: var(--red); }
+  .richness.even { color: var(--grey); }
+  .shoefacts .rounds { color: var(--text); font-variant-numeric: tabular-nums; }
+  /* the count by round: a legend, then the inline SVG chart the width of the section (see renderChart) */
+  .chartlegend { display: flex; gap: 1.2rem; margin-top: .7rem; font-size: .85rem; color: var(--grey); }
+  .chartlegend .key::before {
+    content: ""; display: inline-block; width: 1.2em; height: 3px; margin-right: .4em; vertical-align: middle;
+    background: var(--series);
+  }
+  .chartlegend .key-true { --series: var(--badge); }
+  .chartlegend .key-running::before { background: repeating-linear-gradient(90deg, var(--seat) 0 5px, transparent 5px 8px); }
+  .chart { display: block; width: 100%; height: 80px; margin-top: .2rem; overflow: visible; }
+  .chart text { font-size: 11px; fill: var(--grey); font-variant-numeric: tabular-nums; }
+  .chart .zero { stroke: var(--line); }
+  .chart polyline { fill: none; stroke-width: 2; stroke-linejoin: round; }
+  .chart .line-true { stroke: var(--badge); }
+  .chart .line-running { stroke: var(--seat); stroke-dasharray: 5 3; }   /* dashed over the solid true line */
+  .chart .switch { stroke: var(--grey); stroke-dasharray: 1 3; }          /* where the counting system changed */
+  .chart .hit { fill: transparent; }
+  .chart .hit:hover { fill: rgba(255, 255, 255, .08); }
+  .chartnote { margin-top: .7rem; padding-top: .5rem; border-top: 1px solid var(--line); color: var(--grey); font-size: .9rem; }
 
   #deck { grid-area: deck; container-type: inline-size; }
-  /* the grid is about 10 rows wide (labels, gaps, four tiles wide enough for "10"), so a row
-     is also capped at a tenth of the column: the grid then fits its column at any width */
-  #deckBody { --row: min(var(--screen-row), 10cqw); font-size: calc(var(--row) * .5); }
+  /* Each tile is card-shaped, 3 wide by 3.5 tall (--card-w by --card-h), as tall as its row less a
+     gap. The grid is then about 7.5 rows wide (labels, gaps, four cards), so a row is also capped at
+     13cqw: the grid fits its column at any width. */
+  #deckBody { --row: min(var(--screen-row), 13cqw); font-size: calc(var(--row) * .5); }
   .grid {
+    --card-h: calc(var(--row) - .3em);
+    --card-w: calc(var(--card-h) / 1.17);   /* 3 wide by 3.5 tall: room for the big suit */
     display: grid;
-    grid-template-columns: 2.2em 2em repeat(4, minmax(0, 6em)) 2.4em;
+    grid-template-columns: 2.2em 2em repeat(4, var(--card-w)) 2.4em;
     justify-content: center;
     column-gap: .35em;
   }
@@ -181,7 +282,7 @@
   .grid > .tile {
     position: relative;
     width: 100%;
-    height: calc(var(--row) - .3em);
+    height: var(--card-h);
     align-self: center;
     border-radius: .3em;
     background: #fff;
@@ -191,10 +292,18 @@
     isolation: isolate;
   }
   .tile.red { color: var(--ink-red); }
+  /* the suit is twice the size of the rank's text; the rank is a little smaller so both fit a card */
+  .tile .face .idx { font-size: .8em; line-height: 1; }
+  .tile .face .pip { font-size: 2em; line-height: .72; }
+  .grid.across .tile .face .idx { font-size: 1em; }   /* beside the suit in a wide tile, the rank keeps its size */
+  .suitlabel { font-size: 2em; line-height: 1; }   /* the suit labels by the rows or columns, twice as big */
   .tile.pending { box-shadow: inset 0 0 0 .14em var(--badge); }
   /* the slash and the cross sit behind the rank and suit, which are backed by the tile's own
      opaque colour, so the markings show around the text but never under its strokes */
-  .tile .face { padding: 0 .12em; border-radius: .2em; background: inherit; }
+  .tile .face {
+    display: flex; flex-direction: column; align-items: center;   /* the rank above the suit, as on a card */
+    padding: .02em .04em; font-size: .72em; line-height: 1; border-radius: .2em; background: inherit;
+  }
   .tile.pending::before, .tile.locked::before {
     content: "";
     position: absolute;
@@ -218,9 +327,37 @@
   .tile.partial .face { background: #fff; }
   .tile.locked.partial::before { display: none; }
   .tile.duplicate { outline: .14em solid var(--duplicate); outline-offset: .1em; }
-  /* across, under a landscape video: a column per rank, its value above a tile per suit and the copies left below */
-  #deck.across #deckBody { --row: min(2.6rem, 4.2cqw); }
-  .grid.across { grid-template-columns: 1.6em repeat(13, minmax(0, 1fr)); column-gap: .3em; }
+  /* across, under a landscape video: a column per rank, its value above a tile per suit and the copies left
+     below. The tiles stretch to fill the panel: the thirteen columns share its width and the four tile
+     rows the height the three label rows (--row) leave, so they are wider than a real card in the wide
+     panel. --card, about a tile row's height, sets the text size. */
+  #deck.across #deckBody { --card: 3.4rem; --row: calc(var(--card) * .6); }
+  /* On a wide screen Cards Left fills its column's height, under a landscape video or beside a portrait
+     one, at any turn: a row is the smaller of what fits the height (the grid's rows plus the face-down
+     line, after the title and padding) and what fits the width, and at least --deck-row-min, below which
+     the column scrolls. */
+  @media (min-width: 1100px) {
+    :root {
+      --deck-row-min: 1.1rem; --deck-card-min: 1.6rem; --deck-chrome: 3.6rem;
+      --deck-min: calc(6.4 * var(--deck-card-min) + var(--deck-chrome));
+    }
+    #deck { container-type: size; display: flex; flex-direction: column; }
+    #deckBody { --row: max(var(--deck-row-min), min(13cqw, (100cqh - var(--deck-chrome)) / 15.2)); }
+    #deck.across #deckBody {
+      --card: max(var(--deck-card-min), min(17cqw, (100cqh - var(--deck-chrome)) / 6.4));
+      flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column;
+    }
+    #deck.across .grid.across { flex: 1 1 auto; min-height: 0; }
+  }
+  .grid.across {
+    font-size: 1.2em;   /* the labels grow with the stretched tiles */
+    grid-template-columns: 2.2em repeat(13, minmax(0, 1fr));
+    grid-template-rows: var(--row) var(--row) repeat(4, minmax(var(--card), 1fr)) var(--row);
+    column-gap: .3em;
+  }
+  .grid.across > div { height: auto; }
+  .grid.across > .tile { height: auto; align-self: stretch; margin: .15em 0; }
+  .grid.across .tile .face { font-size: 1.15em; flex-direction: row; align-items: center; gap: .15em; }   /* a wide tile: rank beside suit */
   .grid.across .rank { justify-content: center; }
   .grid.across .rowlabel { color: var(--grey); font-size: .7em; }
   .unrevealed { margin-top: .4em; text-align: center; color: var(--grey); }
@@ -344,57 +481,61 @@
     .hand .hint.none { display: none; }
   }
 
-  #keys { grid-area: keys; }
-  .toggle {
-    padding: 0; border: 0; background: none; cursor: pointer;
-    color: inherit; font: inherit; letter-spacing: inherit;
+  /* Hands: players and decks beside the heading, the round's actions under it */
+  .handshead { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem 1rem; margin-bottom: .5rem; }
+  .handshead h2 { margin: 0; }
+  .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .8rem; }
+  #roundBody { margin-bottom: .6rem; }
+  .mergeform { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .3rem; color: var(--grey); }
+  .mergeform input {
+    width: 3.2em; min-height: 2rem; padding: 0 .3em; font: inherit; text-align: center; color: var(--text);
+    background: var(--well); border: 1px solid var(--badge); border-radius: .3em;
   }
-  .toggle::after { content: " \25BE"; }           /* down-pointing triangle: open */
-  .toggle[aria-expanded="false"]::after { content: " \25B8"; }  /* right-pointing: folded */
-  .toggle:hover { color: var(--text); }
-  .note { margin: -.2rem 0 .6rem; font-size: .85rem; color: var(--grey); }
-  #keys.collapsed h2 { margin-bottom: 0; }
-  #keys.collapsed .note, #keys.collapsed #keysBody { display: none; }
-  /* one row per group of keys; a row's entries sit side by side and wrap when the column is narrow */
-  .keylist { display: flex; flex-direction: column; gap: .3rem; }
-  .keygroup { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
-  .keygroup + .keygroup { padding-top: .3rem; border-top: 1px solid var(--line); }
-  .keygroup > * { min-width: 0; max-width: 100%; }
+  /* a section heading with tool buttons at its right: GAME, with Settings and the key sheet */
+  .headrow { display: flex; align-items: center; justify-content: space-between; gap: .6rem; margin-bottom: .5rem; }
+  .headrow h2 { margin: 0; }
+  .headtools { display: flex; gap: .3rem; }
+  .headtools button {
+    min-width: 2.2rem; min-height: 2rem; display: inline-flex; align-items: center; justify-content: center;
+    font: inherit; font-weight: 700; color: var(--text); background: var(--well);
+    border: 1px solid var(--line); border-radius: .4rem; cursor: pointer;
+  }
+  .headtools button:hover, .headtools button[aria-expanded="true"] { border-color: var(--badge); }
   kbd {
     display: inline-block; min-width: 2em; padding: .05em .3em;
     border: 1px solid var(--dim); border-radius: .3em; text-align: center;
     color: var(--badge); font: inherit; font-size: .9rem; font-weight: 700;
   }
-  /* each key sits above what it does, in smaller type, so a whole group fits one row of a half-width column */
-  .key {
-    display: flex; flex-direction: column; align-items: center; justify-content: center;
-    gap: .2rem; min-height: 2.6rem; padding: .2rem .4rem; text-align: center;
+  #settingsPanel {
+    position: fixed; z-index: 20; width: min(30rem, 94vw); padding: .8rem 1rem; background: var(--panel);
+    border: 2px solid var(--badge); border-radius: .6rem; box-shadow: 0 .4rem 1.2rem rgba(0, 0, 0, .5);
   }
-  .action { font-size: .8rem; line-height: 1.2; }
-  .keylist button {
-    font: inherit; color: var(--text); background: var(--well);
-    border: 1px solid var(--line); border-radius: .4rem; cursor: pointer;
-  }
-  .keylist button:hover { border-color: var(--badge); }
-  .keylist button:active { background: var(--panel); }
-  .key.plain { color: var(--grey); }
-  /* the merge button's two number fields, open in its place */
-  .key.merge { flex-direction: row; flex-wrap: wrap; gap: .3rem; }
-  .merge input {
-    width: 3.2em; min-height: 2rem; padding: 0 .3em; font: inherit; text-align: center; color: var(--text);
-    background: var(--well); border: 1px solid var(--badge); border-radius: .3em;
-  }
-  .deckcount { min-width: 2em; color: var(--badge); font-size: .9rem; font-weight: 700; }
-  /* 1-5 and < >: the key and what it does on one line, its buttons below */
-  .choices .label { display: flex; align-items: center; gap: .35rem; }
-  .choices .options { display: flex; flex-wrap: wrap; justify-content: center; gap: .3rem; }
-  .choices button { min-width: 2.1rem; min-height: 2rem; font-weight: 700; }
-  .choices button.current { background: var(--badge); border-color: var(--badge); color: #000; }
-  .key.picker { flex-direction: row; flex-wrap: wrap; justify-content: flex-start; gap: .4rem .6rem; }
-  .picker select {
-    min-width: 0; max-width: 100%; min-height: 2.4rem; padding: 0 .4rem; font: inherit;
+  #settingsPanel .row { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .6rem; }
+  #settingsPanel .row + .row { margin-top: .7rem; }
+  #settingsPanel .lbl { min-width: 4rem; }
+  #settingsPanel select {
+    min-width: 0; max-width: 100%; min-height: 2.2rem; padding: 0 .4rem; font: inherit;
     color: var(--text); background: var(--well); border: 1px solid var(--line); border-radius: .4rem;
   }
+  #sheetPanel {
+    position: fixed; inset: 0; z-index: 30; display: flex; align-items: center; justify-content: center;
+    background: rgba(0, 0, 0, .6);
+  }
+  #sheetPanel .sheet {
+    width: min(52rem, 96vw); max-height: 92vh; overflow: auto; padding: 1rem 1.2rem;
+    background: var(--panel); border: 1px solid var(--line); border-radius: .8rem;
+  }
+  #sheetPanel .bar { display: flex; align-items: center; justify-content: space-between; margin-bottom: .6rem; }
+  #sheetPanel .bar b { letter-spacing: .08em; color: var(--grey); }
+  #sheetPanel button {
+    min-height: 2rem; padding: 0 .7rem; font: inherit; color: var(--text); background: var(--well);
+    border: 1px solid var(--line); border-radius: .4rem; cursor: pointer;
+  }
+  .keysets { columns: 2 20rem; column-gap: 2rem; }
+  .keyset { break-inside: avoid; margin-bottom: 1rem; }
+  .keyset h3 { margin: 0 0 .4rem; font-size: .85rem; font-weight: 600; letter-spacing: .08em; color: var(--grey); }
+  .keyset dl { display: grid; grid-template-columns: max-content 1fr; gap: .35rem .8rem; margin: 0; align-items: center; }
+  .keyset dd { margin: 0; }
 
   #status {
     grid-area: status;
@@ -419,18 +560,33 @@
 </div>
 <div class="panels">
 <main>
+  <section id="game">
+    <div class="headrow"><h2>GAME</h2><span class="headtools">
+      <button id="settingsButton" aria-expanded="false" aria-controls="settingsPanel" title="Settings: model, count, camera, quit" aria-label="Settings"></button>
+      <button id="sheetButton" title="Every key (?)" aria-label="Keys">?</button></span></div>
+    <div id="gameBody"></div>
+  </section>
   <section id="count"><h2 id="countTitle">TRUE COUNT</h2><div id="countBody">Waiting for read.py ...</div></section>
-  <section id="seats"><h2 id="seatsTitle">HANDS</h2><div id="seatsBody"></div></section>
-  <section id="keys">
-    <h2><button id="keysToggle" class="toggle" aria-expanded="true" aria-controls="keysNote keysBody" title="Fold or open (K)">KEYS</button></h2>
-    <p id="keysNote" class="note">Type them on this page, or use the buttons. Grey ones have no button. K folds this section.</p>
-    <div id="keysBody" class="keylist"></div>
+  <section id="shoe"><h2>SHOE</h2><div id="shoeBody"></div></section>
+  <section id="seats">
+    <div class="handshead"><h2 id="seatsTitle">HANDS</h2><div id="tableBody" class="toolbar"></div></div>
+    <div id="roundBody" class="toolbar"></div>
+    <div id="seatsBody"></div>
   </section>
   <footer id="status"></footer>
 </main>
 </div>
 </div>
 <canvas id="confetti" aria-hidden="true"></canvas>
+<div id="markPopup" role="dialog" aria-label="Log a mistake" hidden></div>
+<div id="settingsPanel" role="dialog" aria-label="Settings" hidden></div>
+<div id="sheetPanel" role="dialog" aria-label="Keys" hidden>
+  <div class="sheet"><div class="bar"><b>KEYS</b><button id="sheetClose">Close</button></div><div id="sheetBody"></div></div>
+</div>
+<div id="summaryPanel" role="dialog" aria-label="Game summary" hidden>
+  <div class="sheet"><div class="bar"><span id="summaryPath"></span><button id="summaryClose">Close</button></div>
+    <img id="summaryImage" alt="The game's summary"></div>
+</div>
 <script>
   // Suit glyphs from their code points, so this file stays plain ASCII. FE0E asks for
   // the text form of the glyph rather than an emoji.
@@ -449,12 +605,6 @@
     if (value === 0) return "var(--grey)";
     return value > 0 ? "var(--green)" : "var(--red)";
   }
-  // hud.count_cue's texts; \u00b7 is the middle dot between the halves
-  const CUE_CLASS = {
-    "high cards left \u00b7 favours player": "favours-player",
-    "low cards left \u00b7 favours dealer": "favours-dealer",
-    "even deck": "favours-neither",
-  };
   const OUTCOME_TAG = { win: "Win", push: "Push", lose: "Lost" };
 
   let latest = null;
@@ -462,7 +612,7 @@
   let flashTimer = null;
   let connected = false;
   let renaming = false;      // a seat name's text field is open; Hands waits until it closes
-  let merging = false;       // the merge fields are open; Keys waits until they close
+  let merging = false;       // the merge fields are open; the round's buttons wait until they close
 
   function esc(text) {
     return String(text).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;" })[c]);
@@ -489,13 +639,16 @@
       + `<span class="whole">${whole}</span></span>`;
   }
 
-  // unrevealed: face-down cards never turned over, which cards_left keeps; named after it when any
+  // unrevealed: face-down cards never turned over, which cards_left keeps; named after it when any.
+  // Under the headline, how it is worked out: the running count over the decks (half-decks for
+  // Uston APC) left, the true count's actual divisor.
   function renderCount(count, unrevealed) {
-    const tone = CUE_CLASS[count.cue];
+    const tone = `lean-${count.lean}`;
     const faceDown = unrevealed ? `<span class="facedown">\u00b7 ${unrevealed} face down</span>` : "";
     return `
       <div class="headline ${tone}"><span class="true">${esc(count.headline)}</span>
         <span class="cue">${esc(sentence(count.cue))}</span></div>
+      <div class="divisor">Running ${esc(count.running)} \u00f7 ${esc(count.divisor)} ${esc(count.unit)} left</div>
       <div class="figures">
         <div class="figure"><span class="label">Running</span><span class="value">${esc(count.running)}</span></div>
         <div class="figure"><span class="label">Left</span>${fraction(count.cards_left, count.deck_size)}${faceDown}</div>
@@ -504,15 +657,107 @@
       </div>`;
   }
 
+  // The SHOE section: the penetration bar, filled by the share of the shoe dealt, with a marker at the
+  // cut card (CUT_CARD in settings.py); past it the bar turns amber and says a reshuffle is due. Below,
+  // how rich the cards left are in tens and aces, the round and the hands played this shoe, and the
+  // count by round (renderChart, drawn chartWidth pixels wide).
+  function renderShoe(shoe, chartWidth) {
+    const dealt = 100 * shoe.dealt_share, cut = 100 * shoe.cut_card;
+    const note = shoe.past_cut ? `<span class="cutnote">Past the cut card: reshuffle due</span>` : "";
+    const bar = `<div class="penetration${shoe.past_cut ? " past" : ""}" title="${shoe.dealt} of ${shoe.size} cards dealt">`
+      + `<div class="track"><div class="fill" style="width: ${dealt.toFixed(1)}%"></div>`
+      + `<div class="cut" style="left: ${cut.toFixed(1)}%"></div></div>`
+      + `<div class="barlabels"><span>${Math.round(dealt)}% dealt</span>${note}<span>Cut ${Math.round(cut)}%</span></div></div>`;
+    const rounds = `<span class="rounds">Round ${shoe.round} \u00b7 ${shoe.hands} hand${shoe.hands === 1 ? "" : "s"}</span>`;
+    return `${bar}<div class="shoefacts">${renderRichness(shoe.rich)}${rounds}</div>${renderChart(shoe.history, chartWidth)}`;
+  }
+
+  // The count by round: the true count and the running count as each round closed, from a round-0 point
+  // at 0 (shoe.history), as an inline SVG width pixels wide and CHART_HEIGHT tall. A zero line with the
+  // top and bottom values at the left (and zero when it has room), and the legend above. Every round has
+  // its points and a hover column, kept inside the chart, giving its values with the true count as stored
+  // (two decimals, as the game's CSV has it). R1, R2, ... label the rounds under the points, or every few
+  // rounds (R3, R6, ...) when labels would sit closer than ROUND_LABEL_PX. The true count is solid with
+  // round markers; the running count is dashed with smaller square markers drawn over it, so both show
+  // where they are equal. Where the counting system changed between rounds (point.system) both lines
+  // break and a dotted line between the rounds names the new system; each hover names its round's
+  // system. Before the first closed round a grey note says when the chart starts.
+  const CHART_HEIGHT = 80;
+  const CHART_PAD = { left: 30, right: 10, top: 6, bottom: 16 };
+  const ROUND_LABEL_PX = 28;   // least space between the centres of two round labels ("R22" is about 20 pixels)
+  function renderChart(history, width) {
+    if (history.length < 2) return `<div class="chartnote">The chart starts after the first round</div>`;
+    const values = history.flatMap((point) => [point.true, point.running]);
+    const top = Math.max(1, ...values), bottom = Math.min(-1, ...values);
+    const plotWidth = width - CHART_PAD.left - CHART_PAD.right;
+    const plotHeight = CHART_HEIGHT - CHART_PAD.top - CHART_PAD.bottom;
+    const slot = plotWidth / (history.length - 1);   // the width of one round along the chart
+    const x = (i) => (CHART_PAD.left + slot * i).toFixed(1);
+    const y = (value) => (CHART_PAD.top + plotHeight * (top - value) / (top - bottom)).toFixed(1);
+    // each run of points counted in one system, as [start, stop) indices: the lines break between runs
+    const starts = history.map((point, i) => i).filter((i) => i === 0 || history[i].system !== history[i - 1].system);
+    const runs = starts.map((start, n) => [start, starts[n + 1] ?? history.length]);
+    const line = (key, [start, stop]) => history.slice(start, stop).map((point, i) => `${x(start + i)},${y(point[key])}`).join(" ");
+    const switches = starts.slice(1).map((i) => {
+      const at = CHART_PAD.left + slot * (i - 0.5), late = at > width * 0.6;   // late: name it left of the line
+      return `<line class="switch" x1="${at.toFixed(1)}" y1="0" x2="${at.toFixed(1)}" y2="${CHART_HEIGHT - CHART_PAD.bottom}"/>`
+        + `<text x="${(late ? at - 3 : at + 3).toFixed(1)}" y="9" text-anchor="${late ? "end" : "start"}">${esc(history[i].system)}</text>`;
+    }).join("");
+    const zeroHasRoom = Math.min(Math.abs(y(0) - y(top)), Math.abs(y(0) - y(bottom))) >= 12;   // else its label would overlap
+    const axisLabel = (value) => `<text x="${CHART_PAD.left - 5}" y="${y(value)}" text-anchor="end" dominant-baseline="middle">${signedValue(value)}</text>`;
+    const labelEvery = Math.max(1, Math.ceil(ROUND_LABEL_PX / slot));
+    const columns = history.slice(1).map((point, i) => {
+      const centre = CHART_PAD.left + slot * (i + 1);
+      const left = Math.max(CHART_PAD.left, centre - slot / 2), right = Math.min(width, centre + slot / 2);
+      const label = point.round % labelEvery === 0
+        ? `<text x="${x(i + 1)}" y="${CHART_HEIGHT - 3}" text-anchor="middle">R${point.round}</text>` : "";
+      const xr = Number(x(i + 1)), yr = Number(y(point.running));
+      return `<g><title>Round ${point.round} (${esc(point.system)}): true ${signedTrue(point.true)}, running ${signedValue(point.running)}</title>`
+        + `<rect class="hit" x="${left.toFixed(1)}" y="0" width="${(right - left).toFixed(1)}" height="${CHART_HEIGHT}"/>`
+        + `<circle cx="${x(i + 1)}" cy="${y(point.true)}" r="3.5" fill="var(--badge)"/>`
+        + `<rect x="${(xr - 2).toFixed(1)}" y="${(yr - 2).toFixed(1)}" width="4" height="4" fill="var(--seat)"/>${label}</g>`;
+    }).join("");
+    const lines = runs.map((run) => `<polyline class="line-true" points="${line("true", run)}"/>`
+      + `<polyline class="line-running" points="${line("running", run)}"/>`).join("");
+    return `<div class="chartlegend"><span class="key key-true">True count</span><span class="key key-running">Running count</span></div>`
+      + `<svg class="chart" viewBox="0 0 ${width} ${CHART_HEIGHT}" width="${width}" height="${CHART_HEIGHT}" role="img" aria-label="The count by round">`
+      + `<line class="zero" x1="${CHART_PAD.left}" y1="${y(0)}" x2="${width - CHART_PAD.right}" y2="${y(0)}"/>`
+      + axisLabel(top) + (zeroHasRoom ? axisLabel(0) : "") + axisLabel(bottom)
+      + `${switches}${lines}${columns}</svg>`;
+  }
+
+  // a round's true count with its sign and the two decimals it was stored with (ShoeLog), so the hover
+  // text matches the plotted point and the game's CSV
+  function signedTrue(value) {
+    return `${value >= 0 ? "+" : ""}${value.toFixed(2)}`;
+  }
+
+  // the chart's width: the SHOE section's inner width, so the chart fills it at any window size
+  function chartWidth() {
+    const section = document.getElementById("shoe");
+    const style = getComputedStyle(section);
+    return Math.max(200, Math.round(section.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)));
+  }
+
+  // Rich +4 tens & aces in green, Poor -3 tens & aces in red, Even in grey: tens and aces left against an
+  // even share of the cards left, in whole cards (snapshot._richness)
+  function renderRichness(rich) {
+    if (rich === 0) return `<span class="richness even">Even</span>`;
+    const sign = rich > 0 ? "+" : "\u2212";
+    return `<span class="richness ${rich > 0 ? "rich" : "poor"}">${rich > 0 ? "Rich" : "Poor"} ${sign}${Math.abs(rich)} tens &amp; aces</span>`;
+  }
+
   const SUIT_ORDER = ["S", "H", "D", "C"];   // the order of each grid row's cards
   function suitHeading(suit) {
-    return `<span style="color: ${RED_SUITS.has(suit) ? "var(--red)" : "var(--text)"}">${SUIT[suit]}</span>`;
+    return `<span class="suitlabel" style="color: ${RED_SUITS.has(suit) ? "var(--red)" : "var(--text)"}">${SUIT[suit]}</span>`;
   }
   const LEFT_HEADING = `<span style="color: var(--grey); font-size: .7em">Left</span>`;
 
-  // One Cards Left tile in its state, placed at area ("row / column"), with its hover text.
-  function deckTile(card, area) {
+  // One Cards Left tile in its state, placed at area ("row / column"), with its hover text; marked: a
+  // mistake was logged on it this round (dashed ring).
+  function deckTile(card, area, marked) {
     const classes = ["tile", card.state];
+    if (marked) classes.push("marked");
     if (RED_SUITS.has(card.suit)) classes.push("red");
     if (card.duplicate) classes.push("duplicate");
     // with copies left, the share seen is dimmed from the left
@@ -522,8 +767,9 @@
       classes.push("partial");
       fill = `; --seen: ${(100 * card.seen / card.copies).toFixed(1)}%`;
     }
-    return `<div class="${classes.join(" ")}" style="grid-area: ${area}${fill}"`
-      + ` title="${esc(card.name)}: ${tileTitle(card)}"><span class="face">${esc(card.rank)}${SUIT[card.suit]}</span></div>`;
+    return `<div class="${classes.join(" ")}" data-name="${esc(card.name)}" style="grid-area: ${area}${fill}"`
+      + ` title="${esc(card.name)}: ${tileTitle(card)}"><span class="face"><span class="idx">${esc(card.rank)}</span>`
+      + `<span class="pip">${SUIT[card.suit]}</span></span></div>`;
   }
 
   function signedValue(value) {
@@ -535,7 +781,7 @@
   }
 
   // Cards Left down the page: a row per rank, its value, a tile per suit, and the copies left.
-  function renderDeck(grid, unrevealed) {
+  function renderDeck(grid, unrevealed, marked = new Set()) {
     const header = ["", ""].concat(SUIT_ORDER.map(suitHeading), [LEFT_HEADING]);
     let cells = header.map((html) => `<div>${html}</div>`).join("");
     // Every cell below the header is placed explicitly, so the shading strip can sit under its row.
@@ -544,7 +790,7 @@
       cells += `<div class="shade" style="grid-area: ${line} / 1 / ${line + 1} / -1; background: ${shade(row.value)}"></div>`;
       cells += `<div class="rank" style="grid-area: ${line} / 1">${esc(row.rank)}</div>`;
       cells += `<div style="grid-area: ${line} / 2; color: ${valueColour(row.value)}">${signedValue(row.value)}</div>`;
-      row.cards.forEach((card, column) => { cells += deckTile(card, `${line} / ${column + 3}`); });
+      row.cards.forEach((card, column) => { cells += deckTile(card, `${line} / ${column + 3}`, marked.has(card.name)); });
       cells += `<div class="left${row.left ? "" : " none"}" style="grid-area: ${line} / 7">${row.left}</div>`;
     });
     return `<div class="grid">${cells}</div>${unrevealedNote(unrevealed)}`;
@@ -552,7 +798,7 @@
 
   // Cards Left across the page, under a landscape video: a column per rank with its value on top,
   // a tile per suit below it, and the copies left at the bottom. Rows: 1 rank, 2 value, 3-6 suits, 7 left.
-  function renderDeckAcross(grid, unrevealed) {
+  function renderDeckAcross(grid, unrevealed, marked = new Set()) {
     let cells = SUIT_ORDER.map((suit, i) => `<div style="grid-area: ${i + 3} / 1">${suitHeading(suit)}</div>`).join("");
     cells += `<div style="grid-area: 7 / 1">${LEFT_HEADING}</div>`;
     grid.forEach((row, i) => {
@@ -560,7 +806,7 @@
       cells += `<div class="shade" style="grid-area: 1 / ${column} / 8 / ${column + 1}; background: ${shade(row.value)}"></div>`;
       cells += `<div class="rank" style="grid-area: 1 / ${column}">${esc(row.rank)}</div>`;
       cells += `<div style="grid-area: 2 / ${column}; color: ${valueColour(row.value)}">${signedValue(row.value)}</div>`;
-      row.cards.forEach((card, suit) => { cells += deckTile(card, `${suit + 3} / ${column}`); });
+      row.cards.forEach((card, suit) => { cells += deckTile(card, `${suit + 3} / ${column}`, marked.has(card.name)); });
       cells += `<div class="left${row.left ? "" : " none"}" style="grid-area: 7 / ${column}">${row.left}</div>`;
     });
     return `<div class="grid across">${cells}</div>${unrevealedNote(unrevealed)}`;
@@ -573,15 +819,19 @@
     return card.state === "unseen" ? seen : `${seen}, ${card.state}`;
   }
 
-  function renderChip(card) {
+  // A hand's card: its placement number and name; seat and marked (a mistake logged on it) let a
+  // click during a game log one.
+  function renderChip(card, seat, marked) {
     const nameClass = card.label === "BACK" ? "back" : (isRed(card.label) ? "red" : "");
-    return `<span class="chip${card.hidden ? " hidden" : ""}"><span class="order">${card.order}</span>`
+    return `<span class="chip${card.hidden ? " hidden" : ""}${marked ? " marked" : ""}" data-order="${card.order}"`
+      + ` data-label="${esc(card.label)}" data-seat="${esc(seat)}"><span class="order">${card.order}</span>`
       + `<span class="name ${nameClass}">${cardName(card.label)}</span></span>`;
   }
 
   function renderSeats(snapshot) {
     let html = "";
     const playerLost = snapshot.hands.some((hand) => hand.kind === "player" && hand.outcome === "lose");
+    const marked = markedOrders(snapshot.game);
     for (const hand of snapshot.hands) {
       const empty = !hand.cards.length;
       // a dealer or player seat can be renamed by clicking its name; OTHER cannot. Both hands
@@ -591,7 +841,7 @@
       const title = hand.part ? `${hand.name} ${hand.part}` : hand.name;
       html += `<div class="${handClasses(hand, playerLost)}">
         <div class="seat"${renamable}>${esc(title)}</div>
-        <div class="cards">${hand.cards.map(renderChip).join("")}</div>
+        <div class="cards">${hand.cards.map((card) => renderChip(card, hand.seat, marked.has(card.order))).join("")}</div>
         <div class="total${empty ? " empty" : ""}">${esc(sentence(hand.total))}${outcomeTag(hand)}</div>
         <div class="play">${splitButton(hand)}${renderTip(hand)}</div>
         ${renderOdds(hand)}
@@ -686,40 +936,26 @@
     return pill + `<span class="gap" title="${esc(tip.title)}">${tip.gap >= 0 ? "+" : ""}${tip.gap}</span>`;
   }
 
-  // One row per group of keys, in the order the snapshot lists them (a group's keys are consecutive).
-  // The table row ends with the decks button, which has no key.
-  function renderKeys(keys, players, decks) {
-    const rows = [];
-    keys.forEach((entry, i) => {
-      if (i === 0 || entry.group !== keys[i - 1].group) rows.push([]);
-      rows[rows.length - 1].push(renderKey(entry, players));
-      const groupEnds = i === keys.length - 1 || keys[i + 1].group !== entry.group;
-      if (entry.group === "table" && groupEnds) rows[rows.length - 1].push(renderDecks(decks));
-    });
-    return rows.map((row) => `<div class="keygroup">${row.join("")}</div>`).join("");
+  // The Hands toolbar. Beside the heading: the player count and the decks in the shoe, the current
+  // ones lit. Under it: the round's actions. Each button's hover text names its key.
+  const ROUND_ACTIONS = [["new_round", "New round", "R"], ["rescan", "Rescan", "X"], ["undo", "Undo", "U"],
+    ["merge", "Merge", "M"], ["new_shoe", "New shoe", "Shift+R"]];
+  const MAX_SHOE_DECKS = 3;
+
+  function renderPlayersDecks(snapshot) {
+    const seats = snapshot.keys.find((entry) => entry.group === "table" && entry.buttons.length > 1).buttons;
+    const players = seats.map((button) => `<button data-action="${esc(button.action)}"`
+      + `${button.text === String(snapshot.players) ? " class=\"current\"" : ""}`
+      + ` title="${button.text} player${button.text === "1" ? "" : "s"} (${esc(button.text)})">${esc(button.text)}</button>`);
+    const decks = Array.from({ length: MAX_SHOE_DECKS }, (_, i) => i + 1).map((n) => `<button data-decks="${n}"`
+      + `${n === snapshot.decks ? " class=\"current\"" : ""} title="${n} deck${n > 1 ? "s" : ""} in the shoe">${n}</button>`);
+    return `<span class="lbl">Players</span><span class="picks">${players.join("")}</span>`
+      + `<span class="lbl">Decks</span><span class="picks">${decks.join("")}</span>`;
   }
 
-  // The decks in the shoe; a click cycles 1, 2, 3 and the reader recounts the cards seen.
-  function renderDecks(decks) {
-    return `<button class="key" data-action="cycle_decks" title="Decks in the shoe: click for 1, 2, or 3">`
-      + `<span class="deckcount">${decks}</span><span class="action">Deck${decks > 1 ? "s" : ""}</span></button>`;
-  }
-
-  // A button when the page has one, a set of buttons for 1-5 (with the current player count
-  // filled in) and for < >, and a grey entry for a key without a button.
-  function renderKey(entry, players) {
-    const label = `<kbd>${esc(entry.key)}</kbd><span class="action">${esc(sentence(entry.label))}</span>`;
-    if (entry.buttons.length === 1) {
-      return `<button class="key" data-action="${esc(entry.buttons[0].action)}">${label}</button>`;
-    }
-    if (entry.buttons.length > 1) {
-      const choices = entry.buttons.map((button) => {
-        const current = button.text === String(players) ? " class=\"current\"" : "";
-        return `<button data-action="${esc(button.action)}"${current}>${esc(button.text)}</button>`;
-      });
-      return `<div class="key choices"><span class="label">${label}</span><span class="options">${choices.join("")}</span></div>`;
-    }
-    return `<div class="key plain">${label}</div>`;
+  function renderRound() {
+    return ROUND_ACTIONS.map(([action, label, key]) =>
+      `<button data-action="${action}" title="${label} (${key})">${label}</button>`).join("");
   }
 
   // body: {action: "<name>"} plus any string fields the action takes
@@ -740,8 +976,7 @@
     if (!model.choices.some((choice) => choice.path === model.current)) {
       options.unshift(`<option value="" selected disabled>${esc(modelName(model))}</option>`);
     }
-    return `<label class="key picker"><span>Model</span>`
-      + `<select id="modelSelect">${options.join("")}</select></label>`;
+    return `<select id="modelSelect" aria-label="Model">${options.join("")}</select>`;
   }
 
   // The name of the counting system the reader counts in.
@@ -750,30 +985,39 @@
     return choice ? choice.name : countSystem.current;
   }
 
-  // A dropdown of the counting systems, with the one the reader counts in selected.
-  function renderCountSystem(countSystem) {
-    const options = countSystem.choices.map((choice) => {
-      const selected = choice.id === countSystem.current ? " selected" : "";
-      return `<option value="${esc(choice.id)}"${selected}>${esc(choice.name)}</option>`;
-    });
-    return `<label class="key picker"><span>Count</span>`
-      + `<select id="countSelect">${options.join("")}</select></label>`;
+  // The Settings popover: the model dropdown, the counting system and the camera as buttons (the
+  // current one lit), the camera's Retry and Next, and Quit. A video file has no other cameras, so
+  // its camera buttons are off; a file or a stream is named before them.
+  function renderSettings(snapshot) {
+    const counts = snapshot.count_system.choices.map((choice) => `<button data-system="${esc(choice.id)}"`
+      + `${choice.id === snapshot.count_system.current ? " class=\"current\"" : ""}>${esc(choice.name)}</button>`);
+    const camera = snapshot.camera;
+    const off = camera.label === "file" ? " disabled" : "";
+    const cameras = camera.choices.map((index) => `<button data-camera="${index}"`
+      + `${index === camera.current ? " class=\"current\"" : ""}${off} title="Camera ${index}">${index}</button>`);
+    const source = camera.current === null ? `<span>${esc(sentence(camera.label))}</span>` : "";
+    return `<div class="row"><span class="lbl">Model</span>${renderModel(snapshot.model)}</div>`
+      + `<div class="row"><span class="lbl">Count</span><span class="picks">${counts.join("")}</span></div>`
+      + `<div class="row"><span class="lbl">Camera</span>${source}<span class="picks">${cameras.join("")}</span>`
+      + `<button data-action="reconnect" title="Reopen this camera (C)">Retry</button>`
+      + `<button data-action="next_camera" title="The next camera that opens (Shift+C)">Next</button></div>`
+      + `<div class="row"><button data-action="quit" title="Quit the reader (Q)">Quit reader</button></div>`;
   }
 
-  // A dropdown of the camera numbers the reader can switch to, with the one it reads selected.
-  // A video file or stream shows as an extra first entry; a video file cannot switch, so its
-  // dropdown is disabled.
-  function renderCamera(camera) {
-    const options = camera.choices.map((index) => {
-      const selected = index === camera.current ? " selected" : "";
-      return `<option value="${index}"${selected}>Camera ${index}</option>`;
-    });
-    if (camera.current === null) {
-      options.unshift(`<option value="" selected disabled>${esc(sentence(camera.label))}</option>`);
+  // The key cheat sheet: every key by group, then the page's own keys.
+  const SHEET_GROUPS = { table: "Table", overlay: "Video overlay", image: "Picture", camera: "Camera", more: "More" };
+  const PAGE_KEYS = [["?", "this list of keys"], ["W  D  N", "in a mistake popup: wrong card, double count, not a card"],
+    ["Esc", "close a popup or panel"]];
+  function renderSheet(keys) {
+    const groups = new Map();
+    for (const entry of keys) {
+      if (!groups.has(entry.group)) groups.set(entry.group, []);
+      groups.get(entry.group).push([entry.key, sentence(entry.label)]);
     }
-    const disabled = camera.label === "file" ? " disabled" : "";
-    return `<label class="key picker"><span>Camera</span>`
-      + `<select id="cameraSelect"${disabled}>${options.join("")}</select></label>`;
+    groups.set("page", PAGE_KEYS.map(([key, label]) => [key, sentence(label)]));
+    const sets = [...groups].map(([group, entries]) => `<div class="keyset"><h3>${esc(SHEET_GROUPS[group] || "On this page")}</h3>`
+      + `<dl>${entries.map(([key, label]) => `<dt><kbd>${esc(key)}</kbd></dt><dd>${esc(label)}</dd>`).join("")}</dl></div>`);
+    return `<div class="keysets">${sets.join("")}</div>`;
   }
 
   // The video's size buttons, the current one filled in, then the size of the frames being sent.
@@ -794,6 +1038,19 @@
     return `<span>Stream</span><span class="options">${buttons.join("")}</span>${size}${turns}`;
   }
 
+  // The View row under the Stream bar: the overlay toggles (lit when on), the preprocess mode (a click
+  // moves to the next), the raw camera frame, and Save frame.
+  function renderView(snapshot) {
+    const toggle = (action, label, on, key) => `<button data-action="${action}"${on ? " class=\"current\"" : ""}`
+      + ` aria-pressed="${on}" title="${label} (${key})">${label}</button>`;
+    return `<span>View</span><span class="options">`
+      + toggle("grey_boxes", "Grey boxes", snapshot.view.grey_boxes, "G")
+      + toggle("placement_numbers", "Numbers", snapshot.view.numbers, "N")
+      + `<button data-action="preprocess" title="Preprocess mode: click for the next (P)">Prep: ${esc(snapshot.preprocess)}</button>`
+      + toggle("raw_or_enhanced", "Raw", snapshot.showing_raw, "Shift+V")
+      + `</span><span class="turns"><button data-action="save_frame" title="Save this frame for labelling (S)">Save frame</button></span>`;
+  }
+
   const PENCIL = `<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor"`
     + ` stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20l1-4L16 5l3 3L8 19z"/><path d="M14 7l3 3"/></svg>`;
 
@@ -810,15 +1067,36 @@
       + `<path d="M19 13a7 7 0 1 1-2.05-4.95"/><path d="M17.5 3.5v4.5h-4.5"/></svg>`;
   }
 
-  // body: {action: "<name>"} plus any string fields the action takes
+  // body: {action: "<name>"} plus any string fields the action takes. Everything the page sends, buttons,
+  // keys, and zone drags (sendZone) alike, waits in one queue and goes one request at a time in input
+  // order: each is sent once the one before is answered, since the reader acts on them in the order they
+  // arrive, and separate requests can overtake each other (New round, a Count switch, then End game must
+  // reach it in that order, and a drag released before New round must arrive first). A drag move still
+  // waiting for its animation frame (queueMove) is queued first, so it stays ahead of the action after it.
+  // A failed request holds up no other.
+  const actionQueue = [];
+  let actionSending = false;
   function postAction(body) {
     if (body.action === "quit" && !confirm("Quit the card reader?")) return;
+    flushMove();
+    actionQueue.push(body);
+    if (!actionSending) sendNextAction();
+  }
+  function sendNextAction() {
+    const body = actionQueue.shift();
+    actionSending = Boolean(body);
+    if (!body) return;
+    const zone = body.action === "zone_mouse";
     fetch("/action", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
       .then((response) => {
-        if (!response.ok) showFlash({ text: "The reader did not take that button", seconds: 2 });
+        if (response.ok || (zone && body.event === "move")) return;   // a refused move is dropped silently
+        showFlash({ text: zone ? "The reader did not take that drag" : "The reader did not take that button", seconds: 2 });
       })
       .catch(() => { connected = false; })
-      .finally(render);
+      .finally(() => {
+        sendNextAction();
+        if (!zone) render();
+      });
   }
 
   function renderStatus(snapshot) {
@@ -853,21 +1131,29 @@
   function render() {
     setHtml("status", renderStatus(latest));
     if (!latest) return;
-    setHtml("streamBody", renderStream(latest.stream, Boolean(latest.editing)));
+    setHtml("streamBody", `<div class="barrow">${renderStream(latest.stream, Boolean(latest.editing))}</div>`
+      + `<div class="barrow">${renderView(latest)}</div>`);
     setHtml("editHelp", renderEditHelp(latest));
     document.querySelector(".app").classList.toggle("editing", Boolean(latest.editing));
+    document.querySelector(".app").classList.toggle("gaming", gameRunning());
+    if (!startingGame) setHtml("gameBody", renderGame(latest.game));
+    showSummary(latest.game);
     document.getElementById("countTitle").textContent = `TRUE COUNT \u00b7 ${systemName(latest.count_system)}`;
     setHtml("countBody", renderCount(latest.count, latest.unrevealed));
+    setHtml("shoeBody", renderShoe(latest.shoe, chartWidth()));
     // Cards Left lies across under a landscape video on a wide screen, else it stands as a column
     const across = wideScreen.matches && !latest.portrait;
     document.querySelector(".app").classList.toggle("portrait", latest.portrait);
     document.getElementById("deck").classList.toggle("across", across);
-    setHtml("deckBody", across ? renderDeckAcross(latest.grid, latest.unrevealed) : renderDeck(latest.grid, latest.unrevealed));
+    const marked = markedNames(latest.game);
+    setHtml("deckBody", across ? renderDeckAcross(latest.grid, latest.unrevealed, marked)
+      : renderDeck(latest.grid, latest.unrevealed, marked));
     document.getElementById("seatsTitle").textContent = `HANDS (${latest.players} player${latest.players > 1 ? "s" : ""})`;
     if (!renaming) setHtml("seatsBody", renderSeats(latest));  // rewriting would drop the name being typed
-    if (merging) return;  // rewriting would drop the numbers being typed
-    setHtml("keysBody", renderModel(latest.model) + renderCountSystem(latest.count_system)
-      + renderCamera(latest.camera) + renderKeys(latest.keys, latest.players, latest.decks));
+    setHtml("tableBody", renderPlayersDecks(latest));
+    if (!merging) setHtml("roundBody", renderRound());  // rewriting would drop the numbers being typed
+    // the open Settings follow the reader, but not while the model list is open
+    if (!settingsPanel.hidden && document.activeElement.id !== "modelSelect") setHtml("settingsPanel", renderSettings(latest));
   }
 
   function showFlash(message) {
@@ -991,9 +1277,7 @@
   const picture = document.querySelector(".picture");
   const previewLayer = document.getElementById("zonePreview");
   let dragging = false;
-  let pendingPoint = null;    // the newest pointer position not yet sent, one per animation frame
-  let moveFrame = null;
-  let preview = null;         // {frame, radius, zones, seat, corner | edge, lx, ly, releasedAt}
+  let preview = null;        // {frame, radius, zones, seat, corner | edge, lx, ly, releasedAt}
 
   // Where the picture sits in the <img> box (object-fit: contain centres it), in page pixels.
   function pictureRect() {
@@ -1012,30 +1296,33 @@
     return [Math.round((event.clientX - rect.left) * perPixel), Math.round((event.clientY - rect.top) * perPixel)];
   }
 
-  // Zone actions go one request at a time, in order, so a release never overtakes a move; moves still
-  // waiting merge into the newest. A move the reader refuses (its queue full) is dropped silently.
-  const zoneQueue = [];
-  let zoneSending = false;
+  // Zone drags go through the page's one action queue (postAction), so they keep their place among
+  // buttons and keys and a release never overtakes a move. A move still waiting merges into the next
+  // one, unless something was queued after it. A move the reader refuses (its queue full) is dropped silently.
+  let pendingPoint = null;    // the newest pointer position not yet sent, one per animation frame
+  let moveFrame = null;
   function sendZone(event, [x, y]) {
-    const last = zoneQueue[zoneQueue.length - 1];
-    if (event === "move" && last && last.event === "move") {
+    const last = actionQueue[actionQueue.length - 1];
+    if (event === "move" && last && last.action === "zone_mouse" && last.event === "move") {
       last.x = String(x);
       last.y = String(y);
     } else {
-      zoneQueue.push({ action: "zone_mouse", event, x: String(x), y: String(y) });
+      actionQueue.push({ action: "zone_mouse", event, x: String(x), y: String(y) });
     }
-    if (!zoneSending) sendNextZone();
+    if (!actionSending) sendNextAction();
   }
-  function sendNextZone() {
-    const body = zoneQueue.shift();
-    zoneSending = Boolean(body);
-    if (!body) return;
-    fetch("/action", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
-      .then((response) => {
-        if (!response.ok && body.event !== "move") showFlash({ text: "The reader did not take that drag", seconds: 2 });
-      })
-      .catch(() => { connected = false; })
-      .finally(sendNextZone);
+  // A pointer move waits for the next animation frame, so a fast drag previews and sends one move a
+  // frame. A release, or any action postAction queues first, flushes it, so it keeps its place in input order.
+  function queueMove(point) {
+    pendingPoint = point;
+    if (moveFrame === null) moveFrame = requestAnimationFrame(flushMove);
+  }
+  function flushMove() {
+    if (moveFrame === null) return;
+    cancelAnimationFrame(moveFrame);
+    moveFrame = null;
+    previewDrag(...pendingPoint);
+    sendZone("move", pendingPoint);
   }
 
   const clamp = (value, low, high) => Math.min(Math.max(value, low), high);
@@ -1150,14 +1437,6 @@
     }
   }
 
-  function flushMove() {
-    if (moveFrame === null) return;
-    cancelAnimationFrame(moveFrame);
-    moveFrame = null;
-    previewDrag(...pendingPoint);
-    sendZone("move", pendingPoint);
-  }
-
   picture.addEventListener("pointerdown", (event) => {
     const rect = latest && latest.editing ? pictureRect() : null;
     if (!rect || (event.button !== 0 && event.button !== 2)) return;
@@ -1174,15 +1453,7 @@
   });
   picture.addEventListener("pointermove", (event) => {
     const rect = dragging && latest.editing ? pictureRect() : null;
-    if (!rect) return;
-    pendingPoint = framePoint(event, rect);
-    if (moveFrame === null) {
-      moveFrame = requestAnimationFrame(() => {
-        moveFrame = null;
-        previewDrag(...pendingPoint);
-        sendZone("move", pendingPoint);
-      });
-    }
+    if (rect) queueMove(framePoint(event, rect));
   });
   function release(event) {
     if (!dragging) return;
@@ -1197,6 +1468,287 @@
   picture.addEventListener("contextmenu", (event) => {
     if (latest && latest.editing) event.preventDefault();   // a right-click edits instead
   });
+
+  // Game logging (latest.game, read.game_snapshot). Start game opens a small form for the decks and
+  // an optional lighting label. During a game a click on a card - on the video, its chip under Hands,
+  // or its Cards Left tile - opens a popup to log a mistake: W wrong card (then its real name), D
+  // double count, N not a card. A click on empty felt, or the Missed card button, logs a card the
+  // reader never counted. End game saves the summary, which then opens over the page.
+  const KIND_NAME = { wrong: "Wrong card", double: "Double count", phantom: "Not a card", missed: "Missed" };
+  const POPUP_KEYS = { w: "wrong", d: "double", n: "phantom" };
+  const popup = document.getElementById("markPopup");
+  const summaryPanel = document.getElementById("summaryPanel");
+  let startingGame = false;   // the Start game form is open; the Game bar waits until it closes
+  let startDecks = "1";
+  let popupTarget = null;     // {order, label, seat} from the video or Hands, or {label} from a tile
+  let closedSummary = null;   // the summary PNG last closed, so it does not open again
+  try { closedSummary = sessionStorage.getItem("closedSummary"); } catch (error) { /* storage off */ }
+
+  function gameRunning() {
+    return Boolean(latest && latest.game && latest.game.running);
+  }
+
+  function dialogOpen() {
+    return [popup, summaryPanel, settingsPanel, sheetPanel].some((dialog) => !dialog.hidden);
+  }
+
+  // This round's marks: the placement numbers marked (for the Hands chips) and the names read (for tiles).
+  function currentMarks(game) {
+    return game && game.running ? game.marks.filter((mark) => mark.current && mark.kind !== "missed") : [];
+  }
+  function markedOrders(game) {
+    return new Set(currentMarks(game).map((mark) => mark.order));
+  }
+  function markedNames(game) {
+    return new Set(currentMarks(game).map((mark) => mark.read));
+  }
+
+  // A card name typed in any case: "ah" -> "AH", "10d" or "td" -> "10D", "back" -> "BACK"; null if none.
+  // The same rule as gameLog.parse_card_name, so a bad name is caught before it is sent.
+  function parseCardName(text) {
+    let name = text.trim().toUpperCase();
+    if (/^T[SHDC]$/.test(name)) name = `10${name[1]}`;
+    return name === "BACK" || /^(10|[2-9AJQK])[SHDC]$/.test(name) ? name : null;
+  }
+
+  function clock(started) {
+    const seconds = Math.max(0, Math.floor(Date.now() / 1000 - started));
+    return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+  }
+
+  function markText(mark) {
+    const where = mark.order !== null ? `#${mark.order} ` : "";
+    if (mark.kind === "missed") return `Missed ${mark.true}`;
+    if (mark.kind === "wrong") return `${where}${mark.read} read, really ${mark.true}`;
+    return `${where}${mark.read}: ${KIND_NAME[mark.kind].toLowerCase()}`;
+  }
+
+  function renderGame(game) {
+    if (!game || !game.running) {
+      return `<div class="gamebar"><span class="facts">Log the reader's mistakes during a game for a scored summary.</span>`
+        + `<span class="actions"><button class="primary" data-game="open">Start game</button></span></div>`;
+    }
+    const facts = [`${game.decks} deck${game.decks > 1 ? "s" : ""}`, game.label, clock(game.started)].filter(Boolean);
+    const t = game.tally;
+    const tally = [["Counted", t.counted], ["Wrong", t.wrong], ["Double", t.double], ["Not a card", t.phantom],
+      ["Missed", t.missed]].map(([label, value]) => `<span>${label} <b>${value}</b></span>`).join("");
+    const recent = game.marks.slice(-3).reverse().map((mark) => `<li>${esc(markText(mark))}`
+      + `<button data-game="clear" data-id="${mark.id}" title="Remove this mark">Clear</button></li>`).join("");
+    return `<div class="gamebar"><span class="facts">${esc(facts.join(" \u00b7 "))}</span><span class="tally">${tally}</span>`
+      + `<span class="actions"><button data-game="missed">Missed card</button><button data-game="undo">Undo mark</button>`
+      + `<button class="primary" data-game="end">End game</button></span></div>`
+      + (recent ? `<ul class="marks">${recent}</ul>` : "");
+  }
+
+  function renderStartForm(label) {
+    const decks = ["1", "2"].map((n) => `<button class="${n === startDecks ? "current" : ""}" data-game="decks"`
+      + ` data-decks="${n}">${n}</button>`).join("");
+    return `<div class="gamebar"><span>Decks</span><span class="picks">${decks}</span>`
+      + `<input id="gameLabel" maxlength="40" value="${esc(label)}" placeholder="Lighting, e.g. dim lamp"`
+      + ` aria-label="Lighting label"><span class="actions"><button class="primary" data-game="start">Start</button>`
+      + `<button data-game="cancel">Cancel</button></span></div>`;
+  }
+
+  function openStartForm(label = "") {
+    startingGame = true;
+    const body = document.getElementById("gameBody");
+    body.innerHTML = renderStartForm(label);
+    written.delete("gameBody");
+    const input = document.getElementById("gameLabel");
+    input.focus();
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") closeStartForm(true);
+      if (event.key === "Escape") closeStartForm(false);
+    });
+  }
+
+  function closeStartForm(start) {
+    const label = document.getElementById("gameLabel").value.trim();
+    if (start) postAction({ action: "start_game", decks: startDecks, label });
+    startingGame = false;
+    render();
+  }
+
+  document.getElementById("gameBody").addEventListener("click", (event) => {
+    const button = event.target.closest("button[data-game]");
+    if (!button) return;
+    const what = button.dataset.game;
+    if (what === "open") openStartForm();
+    else if (what === "decks") {
+      startDecks = button.dataset.decks;
+      openStartForm(document.getElementById("gameLabel").value);
+    } else if (what === "start" || what === "cancel") closeStartForm(what === "start");
+    else if (what === "missed") {
+      const box = button.getBoundingClientRect();
+      openMissedPopup(box.left, box.bottom);
+    } else if (what === "undo") postAction({ action: "undo_mark" });
+    else if (what === "clear") postAction({ action: "clear_mark", id: button.dataset.id });
+    else if (what === "end" && confirm("End the game and save its summary?")) postAction({ action: "end_game" });
+  });
+
+  // The popup sits by the click, kept inside the window.
+  function placePopup(x, y) {
+    popup.hidden = false;
+    const { width, height } = popup.getBoundingClientRect();
+    popup.style.left = `${Math.min(Math.max(8, x + 12), innerWidth - width - 8)}px`;
+    popup.style.top = `${Math.min(Math.max(8, y + 12), innerHeight - height - 8)}px`;
+  }
+
+  function closePopup() {
+    popup.hidden = true;
+    popupTarget = null;
+  }
+
+  function seatName(seat) {
+    const hand = latest.hands.find((entry) => entry.seat === seat);
+    return hand ? hand.name : seat;
+  }
+
+  function targetTitle(target) {
+    if (target.order === undefined) return `${target.label} (Cards Left)`;
+    const seat = target.seat && target.seat !== "OTHER" ? ` (${seatName(target.seat)})` : "";
+    return `#${target.order} ${target.label}${seat}`;
+  }
+
+  // The mark already logged on this card this round, if any.
+  function existingMark(target) {
+    return currentMarks(latest.game).find((mark) => mark.read === target.label
+      && (target.order === undefined || mark.order === target.order));
+  }
+
+  function openCardPopup(target, x, y) {
+    popupTarget = target;
+    const mark = existingMark(target);
+    const options = Object.entries(POPUP_KEYS).map(([key, kind]) =>
+      `<button data-kind="${kind}"><kbd>${key.toUpperCase()}</kbd> ${KIND_NAME[kind]}</button>`).join("");
+    popup.innerHTML = `<div class="title">${esc(targetTitle(target))}</div>`
+      + (mark ? `<div class="marked-note">Marked: ${esc(markText(mark))} <button data-clear="${mark.id}">Clear mark</button></div>` : "")
+      + `<div class="options">${options}<button data-close="1"><kbd>Esc</kbd> Close</button></div>`;
+    placePopup(x, y);
+  }
+
+  // A name field in the popup: Enter saves a valid card name (any case), Esc goes back.
+  function askName(prompt, onSave, onBack) {
+    popup.innerHTML = `<div class="title">${esc(prompt)}</div><input aria-label="${esc(prompt)}" placeholder="e.g. AH, 10d, qs">`
+      + `<div class="error" hidden></div><div class="hint">Enter saves, Esc goes back</div>`;
+    const input = popup.querySelector("input");
+    const error = popup.querySelector(".error");
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        onBack();
+      } else if (event.key === "Enter") {
+        const name = parseCardName(input.value);
+        if (name) {
+          onSave(name);
+          closePopup();
+        } else {
+          error.textContent = `"${input.value}" is not a card name: try AH, 10d, qs, or back`;
+          error.hidden = false;
+        }
+      }
+    });
+    input.focus();
+  }
+
+  function sendMark(kind, name) {
+    const target = popupTarget;
+    const body = { action: "mark", kind, card: target.label };
+    if (target.order !== undefined) body.order = String(target.order);
+    if (name) body.name = name;
+    postAction(body);
+    closePopup();
+  }
+
+  function choose(kind) {
+    const target = popupTarget;
+    if (kind !== "wrong") {
+      sendMark(kind);
+      return;
+    }
+    const box = popup.getBoundingClientRect();
+    askName(`${targetTitle(target)} is really:`, (name) => sendMark("wrong", name),
+      () => openCardPopup(target, box.left - 12, box.top - 12));
+  }
+
+  function openMissedPopup(x, y) {
+    popupTarget = { missed: true };
+    popup.hidden = false;
+    askName("Missed card: its name", (name) => postAction({ action: "missed", name }), closePopup);
+    placePopup(x, y);
+  }
+
+  popup.addEventListener("click", (event) => {
+    const button = event.target.closest("button");
+    if (!button) return;
+    if (button.dataset.kind) choose(button.dataset.kind);
+    else if (button.dataset.clear) {
+      postAction({ action: "clear_mark", id: button.dataset.clear });
+      closePopup();
+    } else if (button.dataset.close) closePopup();
+  });
+
+  // While the popup or the summary is open, keys go to it: W, D, N, and Esc (the name field takes its own).
+  document.addEventListener("keydown", (event) => {
+    if (!dialogOpen() || event.target.matches("input, select")) return;   // fields and the model list take their own keys
+    const kind = POPUP_KEYS[event.key.toLowerCase()];
+    if (event.key === "Escape" || (event.key === "?" && !sheetPanel.hidden)) {
+      if (!summaryPanel.hidden) closeSummary();
+      else if (!sheetPanel.hidden) closeSheet();
+      else if (!settingsPanel.hidden) closeSettings();
+      else closePopup();
+    } else if (kind && !popup.hidden && popupTarget && !popupTarget.missed) {
+      choose(kind);
+    }
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }, true);
+
+  // A press outside the popup, or outside Settings (other than on the gear), closes it.
+  document.addEventListener("pointerdown", (event) => {
+    if (!popup.hidden && !popup.contains(event.target)) closePopup();
+    if (!settingsPanel.hidden && !settingsPanel.contains(event.target) && !settingsButton.contains(event.target)) {
+      closeSettings();
+    }
+  }, true);
+
+  // A click on the video during a game picks the counted card of this round nearest the click, within
+  // reach of its corner; a click on empty felt logs a missed card instead. Zone editing takes clicks first.
+  picture.addEventListener("click", (event) => {
+    const game = latest && latest.game;
+    const rect = gameRunning() && !latest.editing ? pictureRect() : null;
+    if (!rect) return;
+    const perPixel = game.frame[0] / rect.width;
+    const x = (event.clientX - rect.left) * perPixel, y = (event.clientY - rect.top) * perPixel;
+    let best = null;
+    for (const card of game.cards) {
+      const distance = Math.hypot(card.x - x, card.y - y);
+      if (distance <= 0.06 * game.frame[0] && (!best || distance < best.distance)) best = { distance, card };
+    }
+    if (best) openCardPopup({ order: best.card.order, label: best.card.label, seat: best.card.seat }, event.clientX, event.clientY);
+    else openMissedPopup(event.clientX, event.clientY);
+  });
+
+  document.getElementById("deckBody").addEventListener("click", (event) => {
+    const tile = event.target.closest(".tile[data-name]:not(.unseen)");   // only a card counted can be wrong
+    if (tile && gameRunning()) openCardPopup({ label: tile.dataset.name }, event.clientX, event.clientY);
+  });
+
+  // The summary of the game just ended opens over the page once; Close (or Esc) puts it away.
+  function showSummary(game) {
+    const summary = game && !game.running ? game.summary : null;
+    if (!summary || summary.png === closedSummary || !summaryPanel.hidden) return;
+    document.getElementById("summaryImage").src = summary.png;
+    document.getElementById("summaryPath").textContent = `Saved to ${summary.path} and its .csv`;
+    summaryPanel.hidden = false;
+  }
+
+  function closeSummary() {
+    closedSummary = latest.game.summary.png;
+    try { sessionStorage.setItem("closedSummary", closedSummary); } catch (error) { /* storage off */ }
+    summaryPanel.hidden = true;
+  }
+  document.getElementById("summaryClose").addEventListener("click", closeSummary);
 
   // Decorative poker chips in casino colours, some alone and some stacked. The chip is the design of
   // react-pokerchip by yh54321 (MIT licence, PokerChip-LICENSE.txt beside this page), after a CodePen
@@ -1257,6 +1809,7 @@
   }
   drawChips();
   wideScreen.addEventListener("change", render);
+  addEventListener("resize", render);   // the chart is drawn at the section's width
 
   const events = new EventSource("/events");
   events.onopen = () => { connected = true; startVideo(); render(); };
@@ -1269,7 +1822,13 @@
     celebrate(latest.hands);
     render();
   };
-  document.getElementById("keysBody").addEventListener("click", (event) => {
+  document.getElementById("tableBody").addEventListener("click", (event) => {
+    const button = event.target.closest("button");
+    if (!button) return;
+    if (button.dataset.decks) postAction({ action: "set_decks", decks: button.dataset.decks });
+    else postAction({ action: button.dataset.action });
+  });
+  document.getElementById("roundBody").addEventListener("click", (event) => {
     const button = event.target.closest("button[data-action]");
     if (!button) return;
     if (button.dataset.action === "merge") startMerge(button);
@@ -1281,9 +1840,9 @@
   // and so does leaving both fields.
   function startMerge(button) {
     const form = document.createElement("div");
-    form.className = "key merge";
-    form.innerHTML = `<kbd>M</kbd><input inputmode="numeric" aria-label="Card to fold in" placeholder="#">`
-      + `<span class="action">into</span><input inputmode="numeric" aria-label="Card it joins" placeholder="#">`;
+    form.className = "mergeform";
+    form.innerHTML = `Merge <input inputmode="numeric" aria-label="Card to fold in" placeholder="#">`
+      + ` into <input inputmode="numeric" aria-label="Card it joins" placeholder="#">`;
     const [from, to] = form.querySelectorAll("input");
     let closed = false;
     const close = (save) => {
@@ -1291,7 +1850,7 @@
       closed = true;
       if (save) postAction({ action: "merge", from: from.value.trim(), to: to.value.trim() });
       merging = false;
-      written.delete("keysBody");  // put the merge button back
+      written.delete("roundBody");  // put the merge button back
       render();
     };
     form.addEventListener("keydown", (event) => {
@@ -1308,57 +1867,78 @@
     from.focus();
   }
 
-  // Choosing a model asks the reader to load it. The dropdown goes back to the model the
-  // reader runs until the reader reports the new one, which takes as long as loading it.
-  // Choosing a counting system asks the reader to recount in it, which it does at once.
-  // Choosing a camera asks the reader to open it; a camera that does not open flashes and
-  // the dropdown goes back to the camera in use.
-  document.getElementById("keysBody").addEventListener("change", (event) => {
-    if (event.target.id === "modelSelect") {
-      const choice = event.target.selectedOptions[0];
-      showFlash({ text: `Loading ${choice.textContent} ...`, seconds: 30 });
-      postAction({ action: "switch_model", path: choice.value });
-    } else if (event.target.id === "countSelect") {
-      postAction({ action: "switch_count", system: event.target.value });
-    } else if (event.target.id === "cameraSelect") {
-      postAction({ action: "switch_camera", index: event.target.value });
-    } else {
-      return;
-    }
-    written.delete("keysBody");
+  // Settings open under the gear button. Choosing a model asks the reader to load it; the dropdown
+  // goes back to the model the reader runs until the reader reports the new one, which takes as long
+  // as loading it. A counting system recounts at once. A camera that does not open flashes, and the
+  // one in use stays lit. Esc, the gear again, or a press outside closes Settings.
+  const settingsPanel = document.getElementById("settingsPanel");
+  const settingsButton = document.getElementById("settingsButton");
+  settingsButton.innerHTML = `<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none"`
+    + ` stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/>`
+    + `<path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1l2.1-2.1M17 7l2.1-2.1"/></svg>`;
+  function openSettings() {
+    written.delete("settingsPanel");
+    settingsPanel.hidden = false;
+    setHtml("settingsPanel", renderSettings(latest));
+    const box = settingsButton.getBoundingClientRect();
+    const width = settingsPanel.getBoundingClientRect().width;
+    settingsPanel.style.top = `${box.bottom + 8}px`;
+    settingsPanel.style.left = `${Math.max(8, Math.min(box.right - width, innerWidth - width - 8))}px`;
+    settingsButton.setAttribute("aria-expanded", "true");
+  }
+  function closeSettings() {
+    settingsPanel.hidden = true;
+    settingsButton.setAttribute("aria-expanded", "false");
+  }
+  settingsButton.addEventListener("click", () => (settingsPanel.hidden && latest ? openSettings() : closeSettings()));
+  settingsPanel.addEventListener("click", (event) => {
+    const button = event.target.closest("button");
+    if (!button || button.disabled) return;
+    if (button.dataset.system) postAction({ action: "switch_count", system: button.dataset.system });
+    else if (button.dataset.camera) postAction({ action: "switch_camera", index: button.dataset.camera });
+    else postAction({ action: button.dataset.action });
+  });
+  settingsPanel.addEventListener("change", (event) => {
+    if (event.target.id !== "modelSelect") return;
+    const choice = event.target.selectedOptions[0];
+    showFlash({ text: `Loading ${choice.textContent} ...`, seconds: 30 });
+    postAction({ action: "switch_model", path: choice.value });
+    event.target.blur();
+    written.delete("settingsPanel");
   });
 
-  // The arrow by KEYS, or K anywhere on the page outside a text field or dropdown, folds the
-  // section to its title. The browser remembers the choice; one that cannot store it still folds.
-  const keysToggle = document.getElementById("keysToggle");
-  function setKeysCollapsed(collapsed) {
-    document.getElementById("keys").classList.toggle("collapsed", collapsed);
-    keysToggle.setAttribute("aria-expanded", String(!collapsed));
-    try { localStorage.setItem("keysCollapsed", collapsed ? "1" : "0"); } catch (error) { /* storage off */ }
+  // The key cheat sheet: the ? button or the ? key opens it; Esc, Close, or a press outside it closes it.
+  const sheetPanel = document.getElementById("sheetPanel");
+  function openSheet() {
+    if (!latest) return;
+    document.getElementById("sheetBody").innerHTML = renderSheet(latest.keys);
+    sheetPanel.hidden = false;
   }
-  function keysCollapsed() {
-    return keysToggle.getAttribute("aria-expanded") === "false";
+  function closeSheet() {
+    sheetPanel.hidden = true;
   }
-  keysToggle.addEventListener("click", () => setKeysCollapsed(!keysCollapsed()));
-  document.addEventListener("keydown", (event) => {
-    if (event.key.toLowerCase() !== "k" || event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
-    if (document.activeElement.matches("input, select, textarea")) return;
-    setKeysCollapsed(!keysCollapsed());
+  document.getElementById("sheetButton").addEventListener("click", openSheet);
+  document.getElementById("sheetClose").addEventListener("click", closeSheet);
+  sheetPanel.addEventListener("click", (event) => {
+    if (event.target === sheetPanel) closeSheet();
   });
-  try { setKeysCollapsed(localStorage.getItem("keysCollapsed") === "1"); } catch (error) { /* storage off */ }
 
   // A key typed on the page goes to the reader: a character, Enter, Escape,
   // or Backspace. Not in a text field or dropdown, not with Cmd, Ctrl, or Alt (the browser's own
-  // shortcuts), and not while held down. K folds the keys list instead (above), q asks first like
-  // the Q button, and Enter or space on a focused button only presses that button.
+  // shortcuts), and not while held down. ? opens the key sheet instead, q asks first like the Quit
+  // button, and Enter or space on a focused button only presses that button.
   const NAMED_KEYS = new Set(["Enter", "Escape", "Backspace"]);
   document.addEventListener("keydown", (event) => {
     const key = event.key;
-    if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (dialogOpen() || event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
     if (document.activeElement.matches("input, select, textarea")) return;
-    if (key.toLowerCase() === "k" || (key.length !== 1 && !NAMED_KEYS.has(key))) return;
+    if (key.length !== 1 && !NAMED_KEYS.has(key)) return;
     if (document.activeElement.matches("button") && (key === "Enter" || key === " ")) return;
     event.preventDefault();
+    if (key === "?") {
+      openSheet();
+      return;
+    }
     if (key === "q") postAction({ action: "quit" });
     else postAction({ action: "key", key });
   });
@@ -1392,6 +1972,12 @@
     input.select();
   }
   document.getElementById("seatsBody").addEventListener("click", (event) => {
+    const chip = event.target.closest(".chip[data-order]");
+    if (chip && gameRunning()) {
+      openCardPopup({ order: Number(chip.dataset.order), label: chip.dataset.label, seat: chip.dataset.seat },
+        event.clientX, event.clientY);
+      return;
+    }
     const button = event.target.closest("button[data-action]");
     if (button) {
       postAction({ action: button.dataset.action, seat: button.dataset.seat });

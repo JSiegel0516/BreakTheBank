@@ -23,8 +23,9 @@ counts fewer cards than MIN_DECKS_LEFT of a deck (a quarter deck, 13 cards,
 which is half a half-deck), so the true count does not blow up as the last
 few cards come out. A positive
 true count means the cards left are rich in high cards (tens and aces), which
-favours the player; a negative one means low cards are left, which favours the
-dealer.
+helps the player; a negative one means low cards are left, which helps the dealer.
+The house starts ahead (about half a percent with basic strategy), so the player
+only has the edge from the system's player_edge_at upward (count_lean).
 
 Odds: player_odds, dealer_odds, dealer_final_odds, and stand_odds give a hand's
 chances as whole percentages, exact against the unseen cards: the shoe minus the
@@ -152,6 +153,9 @@ class CountSystem:
     unit_cards: int         # cards in one unit of the true count's divisor: a deck or a half-deck
     bet_more_at: float      # true count at or above which an empty seat's tip says bet more (tips.bet_tip)
     bet_less_at: float      # true count at or below which it says bet less
+    # true count from which the player has the edge: the house starts about 0.5% ahead with basic
+    # strategy, and each point of true count is worth roughly 0.5% (Hi-Lo; other systems scaled)
+    player_edge_at: float
 
     def value(self, label: str) -> int:
         """What one card adds to the running count. BACK is 0."""
@@ -168,12 +172,12 @@ DEFAULT_COUNT_SYSTEM = "hi_lo"
 # points are larger; Uston APC's are per half-deck.
 COUNT_SYSTEMS = {  # system id -> system, in the order the page's dropdown lists them
     "hi_lo": CountSystem("Hi-Lo", _by_rank({"2 3 4 5 6": 1, "7 8 9": 0, "10 J Q K A": -1}), CARDS_PER_DECK,
-                         bet_more_at=2, bet_less_at=-1),
+                         bet_more_at=2, bet_less_at=-1, player_edge_at=1),
     "hi_opt_ii": CountSystem("Hi-Opt II", _by_rank({"2 3 6 7": 1, "4 5": 2, "8 9 A": 0, "10 J Q K": -2}),
-                             CARDS_PER_DECK, bet_more_at=4, bet_less_at=-2),
+                             CARDS_PER_DECK, bet_more_at=4, bet_less_at=-2, player_edge_at=2),
     "uston_apc": CountSystem("Uston APC",
                              _by_rank({"2 8": 1, "3 4 6 7": 2, "5": 3, "9": -1, "10 J Q K": -3, "A": 0}),
-                             CARDS_PER_DECK // 2, bet_more_at=3, bet_less_at=-2),
+                             CARDS_PER_DECK // 2, bet_more_at=3, bet_less_at=-2, player_edge_at=1.5),
 }
 
 
@@ -186,11 +190,28 @@ def hi_lo(label: str) -> int:
 class ShoeCount:
     running: int      # sum of the system's values of every card seen this shoe
     true: float       # running count per deck (half-deck for Uston APC) still to be dealt, floored as above
-    # cards still in the shoe, the true count's divisor: the shoe minus faces seen and face-down cards
-    # never revealed. Displays show the unseen copies instead (hud.DealtCards.unseen), face-down cards included.
+    # cards still in the shoe: the shoe minus faces seen and face-down cards never revealed. The true count
+    # divides by units_left, these floored and in the system's units. Displays show the unseen copies
+    # instead (hud.DealtCards.unseen), face-down cards included.
     cards_left: int
     system: str = DEFAULT_COUNT_SYSTEM  # the COUNT_SYSTEMS id it was counted in
     decks: int = 1    # decks in the shoe: cards_left starts from decks * CARDS_PER_DECK
+
+    @property
+    def units_left(self) -> float:
+        """The true count's divisor: cards_left in the system's units (decks, or half-decks for
+        Uston APC), counting never fewer cards than MIN_DECKS_LEFT of a deck."""
+        divisor_cards = max(self.cards_left, MIN_DECKS_LEFT * CARDS_PER_DECK)
+        return divisor_cards / COUNT_SYSTEMS[self.system].unit_cards
+
+
+def count_lean(true: float, system: str = DEFAULT_COUNT_SYSTEM) -> str:
+    """Who the cards left favour at this true count in the COUNT_SYSTEMS entry system: "dealer" below
+    0, "house" from 0 up to the system's player_edge_at (the cards help the player, but the house is
+    still ahead), and "player" at or above it. Raises KeyError for an unknown system."""
+    if true < 0:
+        return "dealer"
+    return "player" if true >= COUNT_SYSTEMS[system].player_edge_at else "house"
 
 
 def shoe_count(seen: list[str], decks: int = 1, unrevealed: int = 0,
@@ -199,14 +220,14 @@ def shoe_count(seen: list[str], decks: int = 1, unrevealed: int = 0,
 
     unrevealed: face-down cards dealt this shoe and never turned over. They
     leave the deck, so they lower cards_left, but add nothing to the running count.
-    The true count divides by the system's units left (decks, or half-decks for Uston APC),
-    counting never fewer cards than MIN_DECKS_LEFT of a deck. Raises KeyError for an unknown system."""
+    The true count divides by the system's units left (ShoeCount.units_left: decks, or
+    half-decks for Uston APC). Raises KeyError for an unknown system."""
     counting = COUNT_SYSTEMS[system]
     running = sum(counting.value(label) for label in seen)
     cards_left = max(decks * CARDS_PER_DECK - len(seen) - unrevealed, 0)
-    divisor_cards = max(cards_left, MIN_DECKS_LEFT * CARDS_PER_DECK)
-    units_left = divisor_cards / counting.unit_cards
-    return ShoeCount(running, running / units_left, cards_left, system, decks)
+    count = ShoeCount(running, 0.0, cards_left, system, decks)
+    count.true = running / count.units_left
+    return count
 
 
 NEXT_CARD_TOTALS = (21, 20, 19, 18)  # the totals a live hand's odds give a chance for, then bust

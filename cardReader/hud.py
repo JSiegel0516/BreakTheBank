@@ -40,7 +40,7 @@ from dataclasses import dataclass, field
 import cv2
 import numpy as np
 
-from .blackjack import TEN_RANKS
+from .blackjack import DEFAULT_COUNT_SYSTEM, TEN_RANKS, count_lean
 from .cards import Card, Detection
 from .deck import BACK, RANKS, RED_SUITS, SUITS, rank_of, suit_of
 from .seats import DEALER, MAX_PLAYERS, SeatLayout, ZoneEditor
@@ -139,16 +139,19 @@ def card_colour(label: str):
     return RED if suit_of(label) in RED_SUITS else WHITE
 
 
-def count_cue(true: float) -> tuple[str, tuple]:
-    """What a true count says about the cards left and whom it favours, in words, and the
-    colour to draw it in: "high cards left" and "favours player" (green) when positive,
-    "low cards left" and "favours dealer" (red) when negative, "even deck" (white) at zero.
-    The halves of a two-part cue are joined by CUE_SEPARATOR, a middle dot."""
-    if true > 0:
-        return CUE_SEPARATOR.join(["high cards left", "favours player"]), GREEN
-    if true < 0:
+def count_cue(true: float, system: str = DEFAULT_COUNT_SYSTEM) -> tuple[str, tuple]:
+    """What a true count in the COUNT_SYSTEMS entry system says about the cards left and whom they
+    favour (blackjack.count_lean), in words, and its colour: "high cards left" (or "even deck" at 0)
+    with "house still ahead" (amber) below the system's player_edge_at, "high cards left" with
+    "favours player" (green) from it, and "low cards left" with "favours dealer" (red) below 0.
+    The halves are joined by CUE_SEPARATOR, a middle dot."""
+    lean = count_lean(true, system)
+    if lean == "dealer":
         return CUE_SEPARATOR.join(["low cards left", "favours dealer"]), RED
-    return "even deck", WHITE
+    cards = "high cards left" if true > 0 else "even deck"
+    if lean == "player":
+        return CUE_SEPARATOR.join([cards, "favours player"]), GREEN
+    return CUE_SEPARATOR.join([cards, "house still ahead"]), AMBER
 
 
 def status_text(fps: float, stage_ms: dict[str, float] | None, capture_mode: bool,

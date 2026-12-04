@@ -1,5 +1,16 @@
 # BreakTheBank
 
+> **New: one-page view.** `python read.py` now opens a single browser page with the live video,
+> the count, Cards Left, and every hand, and the separate OpenCV window is gone. Drag the player zones on the
+> video (pencil button or `E`), turn the view with the circular arrows, and choose the video size
+> (Full, Half, Quarter) to save processing. `--web` is removed; `--no-display` runs headless. See
+> [Browser dashboard](docs/reading.md#browser-dashboard).
+>
+> **New: game logging.** The page's `GAME` bar scores a live game. Click a card the reader got wrong and
+> press `W` (wrong card, then type its real name), `D` (double count), or `N` (not a card); click empty felt
+> for a missed card. `End game` saves a summary PNG and CSV in `results/games/`, handy for comparing
+> lighting. See [Logging a game](docs/reading.md#logging-a-game).
+>
 > **Report data:** model results for the final report are tables in
 > [docs/reportData/](docs/reportData/README.md): `accuracyByModel.csv` (real-photo scores for models 1-5),
 > `trainingCurves.csv` (per-epoch scores, models 3-5), and `errorsModel3vs5.csv` (missed and misnamed
@@ -29,8 +40,8 @@ the labelled photos from the team's shared folder (see [data/README.md](data/REA
 2. Point a camera straight down at the table (see [Setting up the camera](docs/reading.md#setting-up-the-camera)).
 3. Activate the environment (`source .venv/bin/activate`), then run `python read.py`.
    It opens the reader's page in your browser (`http://127.0.0.1:8765/`): the video beside
-   the count, the Cards Left grid, every hand with a tip, the keys, and the status. Type the
-   keys below on the page. Place cards one at a time. Each gets a number in the order placed.
+   the count, the Cards Left grid, every hand with a tip, and the status. Type the
+   keys below on the page; `?` there lists them all. Place cards one at a time. Each gets a number in the order placed.
 4. Press `1` to `5` for the number of players. Rounds end on their own when the table is cleared.
    The tags on the video show each card's name; press `N` to add its placement number.
    When a player splits a pair, press `Shift+1` to `Shift+5` for that seat to track two hands.
@@ -53,8 +64,11 @@ the labelled photos from the team's shared folder (see [data/README.md](data/REA
    when it is nearly level) with its lead in hundredths of a bet; an empty seat gets
    `Bet more`, `Bet less`, or `Bet flat` from the true count. See [Tips](docs/reading.md#tips).
    The page's buttons do what the keys do. Click a seat's name under Hands to give it the
-   player's name; names are kept between runs. The `model` dropdown switches to any trained
-   run in `models/` without restarting. `python read.py --source round1.mp4 --log round1.csv
+   player's name; names are kept between runs. The `Model` dropdown in Settings, the gear
+   beside `GAME`, switches to any trained run in `models/` without restarting. The `GAME` bar scores a live game: start it, click a card
+   the reader got wrong (`W` wrong card, `D` double count, `N` not a card; empty felt for a missed
+   card), and `End game` saves a summary PNG and CSV in `results/games/` (see
+   [Logging a game](docs/reading.md#logging-a-game)). `python read.py --source round1.mp4 --log round1.csv
    --no-display` runs headless, with no page. See
    [Browser dashboard](docs/reading.md#browser-dashboard), which also covers opening it on a phone.
 7. A covered card turns grey and stays in its hand. After 5 seconds out of sight
@@ -114,7 +128,7 @@ BreakTheBank/                 (the folder git clone creates)
 │   ├── detector.py           YOLO wrapper: frame -> list of detections
 │   ├── cards.py              the Detection, Card and Event types
 │   ├── hud.py                the overlay read.py draws on the live feed
-│   ├── seats.py              seat layout by number of players, and the mouse zone editor
+│   ├── seats.py              seat layout by number of players, and the zone editor
 │   ├── blackjack.py          hand totals and the counting systems
 │   ├── strategy.py           basic strategy: hit, stand, double, or split for a hand
 │   ├── tips.py               the page's tips: each play's value against the unseen cards, and bet tips
@@ -122,6 +136,8 @@ BreakTheBank/                 (the folder git clone creates)
 │   ├── tracker.py            detections -> cards in placement order (thresholds: TrackerConfig)
 │   ├── table.py              cards -> the hand at every seat
 │   ├── reader.py             per frame and per key: what read.py does between camera and page
+│   ├── gameLog.py            the Game bar's marks and score: accuracy, each mistake, the corrected count
+│   ├── gameSummary.py        a logged game's summary drawn as a PNG
 │   ├── deck.py               the 53 class labels (52 faces + BACK)
 │   ├── dataset.py            combines data/raw into data/dataset          (used by train.py)
 │   ├── synthetic.py          renders card art onto tables as extra data    (used by train.py)
@@ -132,12 +148,13 @@ BreakTheBank/                 (the folder git clone creates)
 │   ├── test_tracker.py       placement order, hidden cards, rounds, shoes, renaming
 │   ├── test_table.py         hands per seat
 │   ├── test_reader.py        events, logging, keys
-│   ├── test_read.py          stage timings, no signal, reconnect, camera switching, and page buttons in the main loop
+│   ├── test_read.py          stage timings, no signal, reconnect, camera switching, page buttons, and a logged game in the main loop
 │   ├── test_camera.py        stale detection, reopening, and switching cameras with a faked capture
 │   ├── test_preprocess.py    the preprocess modes: shape, auto's branches, colour kept
 │   ├── test_evaluate.py      scoring a log: missed, extra, wrong names, the count
 │   ├── test_benchmark.py     benchmark scoring, the level x mode loop, and the confusion listing with a faked detector
 │   ├── test_hud.py           the overlay draws
+│   ├── test_game.py          game logging: card names, the score and corrected count, the PNG and CSV
 │   ├── test_dataset.py       combining exports: class remap, splits, skips
 │   ├── test_synthetic.py     card art, geometry, composed images
 │   ├── test_autolabel.py     corner completion with a faked model

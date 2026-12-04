@@ -14,6 +14,7 @@ LABELED_DIR = "data/raw/labeled"        # Roboflow exports (YOLO format) of tabl
 CARD_ART_DIR = "data/raw/cardArt"       # AS.png ... KC.png, BACK_1.png, indexRect.json (train.py --extract-art)
 BACKGROUNDS_DIR = "data/raw/backgrounds"  # photos of the empty table
 FRAMES_DIR = "data/raw/frames"          # frames saved from read.py for labelling
+GAMES_DIR = "results/games"             # read.py page: each logged game's summary PNG and CSV (git-ignored)
 DATASET_DIR = "data/dataset"            # the training set train.py builds from everything above
 MANIFEST_FILE = "data/manifest.json"    # what data/raw should hold (train.py --manifest / --check-data)
 
@@ -89,6 +90,8 @@ SEATS_FILE = "data/seats.json"  # zones edited with the mouse (key E in read.py)
 COUNT_SYSTEM = "hi_lo"     # card count read.py starts with: "hi_lo", "hi_opt_ii", or "uston_apc" (Uston APC).
                            # The browser page's dropdown switches it live.
 DECKS = 1                  # decks in the shoe, 1 to 3. Each card may be seen once per deck before a duplicate.
+CUT_CARD = 0.75            # where the cut card sits, as the share of the shoe dealt before it (0.75 = three quarters
+                           # through). The page's SHOE bar marks it and says when the shoe is past it.
 
 
 def _is_whole(value) -> bool:
@@ -125,7 +128,7 @@ def validate(config) -> None:
          lambda v: v is None or (_is_whole(v) and v >= 1), "None or a whole number of 1 or more"),
         (("STILL_DISTANCE", "MATCH_DISTANCE", "SAME_CARD_DISTANCE"),
          lambda v: _is_number(v) and 0 < v <= 1, "a fraction above 0 and at most 1"),
-        (("VAL_FRACTION",), lambda v: _is_number(v) and 0 < v < 1, "a fraction above 0 and below 1"),
+        (("VAL_FRACTION", "CUT_CARD"), lambda v: _is_number(v) and 0 < v < 1, "a fraction above 0 and below 1"),
         (("TRAIN_ROTATED_COPIES",),
          lambda v: isinstance(v, tuple) and all(_is_whole(d) and d in ROTATIONS for d in v) and len(set(v)) == len(v),
          "a tuple of different angles from 90, 180, 270, or () for none"),

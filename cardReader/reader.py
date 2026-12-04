@@ -17,9 +17,18 @@ reader.count_system is the blackjack.COUNT_SYSTEMS id reader.count is made in.
 The running count printed with each placed card and logged in the CSV follows it.
 reader.decks is the decks in the shoe, from the tracker's config; the count's
 cards left start from 52 per deck. cycle_decks changes it and recounts the
-cards already seen. reader.count.cards_left is the true count's divisor, the
-cards still in the shoe; cards_left_text() gives what every display shows,
+cards already seen. reader.count.cards_left is the cards still in the shoe,
+which the true count divides by once floored and turned into decks or half-decks
+(ShoeCount.units_left); cards_left_text() gives what every display shows,
 the unseen copies with the face-down cards among them named beside it.
+
+reader.shoe_log (shoeLog.ShoeLog) records each closed round of the shoe with the
+count as it ended, the counting system of that count, and the player hands it held. A round closes on
+the tracker's round_over event and on key R; Shift+R clears the record. Rescan, undo, and
+merge rewrite the open round and close nothing. Hands are noted every frame (after the tracker moves
+the cards, so a frame that resizes the layout is noted with the cards' new positions), after any table
+change made between frames (a layout, split, join, or merge, a completed zone edit: a released drag or
+a right-click), and as R closes the round.
 
 reader.seat_names maps seat ids to display names, loaded from and saved to the
 seats file and shared by every player count. They are for people only: events
@@ -72,6 +81,7 @@ from .deck import BACK
 from .hud import SPLIT_KEYS, DealtCards, Hud, seat_title
 from .preprocess import MODES
 from .seats import DEALER, MAX_PLAYERS, SeatLayout, ZoneEditor, load_seat_names, save_seat_names
+from .shoeLog import ShoeLog
 from .table import Table
 from .tracker import CardTracker
 
@@ -100,6 +110,7 @@ class Reader:
         self.rotation = rotation % 4  # read.py turns each camera frame this many quarter turns clockwise
         self.seat_names = load_seat_names(self.seats_file)  # seat id -> display name, for renamed seats only
         self.merge_typing: list[str] | None = None  # after key M: the card numbers typed so far, else None
+        self.shoe_log = ShoeLog()  # this shoe's closed rounds: the count and the hands played in each
 
     @property
     def layout(self) -> SeatLayout:
@@ -111,10 +122,10 @@ class Reader:
         return self.tracker.cfg.decks
 
     def _recount(self) -> ShoeCount:
-        return shoe_count(self._counted_cards(), decks=self.decks, unrevealed=self.tracker.shoe_unrevealed,
+        return shoe_count(self.counted_cards(), decks=self.decks, unrevealed=self.tracker.shoe_unrevealed,
                           system=self.count_system)
 
-    def _counted_cards(self) -> list[str]:
+    def counted_cards(self) -> list[str]:
         """tracker.shoe_seen with each name kept at most `decks` times, its first copies.
 
         After fewer decks are chosen mid-shoe the tracker keeps every copy it saw, so a
@@ -127,6 +138,16 @@ class Reader:
             if copies[name] <= self.decks:
                 counted.append(name)
         return counted
+
+    def new_shoe(self):
+        """Start a new shoe after a reshuffle (key Shift+R): the count goes back to 0, every split is
+        cleared, and the shoe log forgets its rounds."""
+        self.tracker.new_shoe()
+        self.table.clear_splits()
+        self.shoe_log.clear()
+        self.count = self._recount()
+        print("--- new shoe: count reset ---")
+        self.hud.flash("new shoe: count reset to 0")
 
     def set_count_system(self, system: str) -> bool:
         """Count in another COUNT_SYSTEMS entry from now on, recounting the cards already seen this
@@ -149,7 +170,10 @@ class Reader:
         (Shift+R starts a new shoe). Copies of a name beyond the new deck count stay in the
         tracker but leave the count until more decks are chosen again. Prints and flashes the
         new deck count. Returns it."""
-        decks = self.decks % MAX_DECKS + 1
+        return self.set_decks(self.decks % MAX_DECKS + 1)
+
+    def set_decks(self, decks: int) -> int:
+        """Use `decks` decks in the shoe (1 to MAX_DECKS), recounting as cycle_decks does. Returns it."""
         self.tracker.cfg = replace(self.tracker.cfg, decks=decks)
         self.count = self._recount()
         shoe = f"{decks} deck{'s' if decks > 1 else ''}"
@@ -166,20 +190,36 @@ class Reader:
         return f"{text}, {dealt.unrevealed} face down" if dealt.unrevealed else text
 
     def set_layout(self, layout: SeatLayout):
-        """Swap the seat layout everywhere it is held."""
+        """Swap the seat layout everywhere it is held (an operator's change: players, a turn, a camera
+        switch), and note the hands it makes with the cards where they are now (note_hands)."""
+        self._swap_layout(layout)
+        self.note_hands()
+
+    def _swap_layout(self, layout: SeatLayout):
         self.table.layout = self.editor.layout = layout
         self.editor.selected = None
+
+    def note_hands(self):
+        """Note the hands on the table now in the shoe log's open round. process does this every frame,
+        after the tracker update; a change to the table between frames (a layout, split, join, merge, or
+        completed zone edit while the camera sends nothing) calls it too, so the round records the hands
+        the page showed. read.py calls it before each page snapshot it publishes while zones are edited on
+        a stale camera, so a hand a drag shows, then moves off before its release, still counts."""
+        self.shoe_log.observe(self.table.hands(self.tracker.round))
 
     def process(self, frame: np.ndarray, dets: list[Detection], now: float | None = None) -> list[Event]:
         """Feed one frame's detections to the tracker and report what changed.
 
         now: the frame's capture time in seconds, passed to CardTracker.update (None: one nominal frame on).
         Follows a change of frame size by rescaling the seat layout. Prints each
-        event, flashes "round over" on the overlay and clears every split, and appends
-        a row per event to the CSV log if there is one. Returns the tracker's events for this frame."""
+        event, flashes "round over" on the overlay, clears every split and closes the shoe log's
+        round, and appends a row per event to the CSV log if there is one. The hands on the table
+        are then noted in the shoe log's open round. Returns the tracker's events for this frame."""
         h, w = frame.shape[:2]
         if (w, h) != (self.layout.width, self.layout.height):
-            self.set_layout(self.layout.resized(w, h))
+            # not set_layout: the cards still have the old frame's positions until the tracker updates,
+            # and noting hands now could drop a split whose seeds sit near a zone's edge (Table.seeds)
+            self._swap_layout(self.layout.resized(w, h))
         events = self.tracker.update(dets, now)
         self.count = self._recount()
         for event in events:
@@ -191,6 +231,7 @@ class Reader:
             print(event, seat_text, count_text)
             if event.kind == "round_over":
                 self.table.clear_splits()
+                self.shoe_log.close(self.count)
                 self.hud.flash("round over: table cleared")
             if event.kind == "merged":  # logged as the operator's merge is, so evaluate.py scores it the same way
                 self.hud.flash(f"#{card.order} {card.label} was #{event.into.order} {event.into.label} read twice: "
@@ -198,6 +239,7 @@ class Reader:
                 self._log("merge", event.frame, card, card_text=str(event.into.order))
             else:
                 self._log(event.kind, event.frame, card)
+        self.note_hands()
         return events
 
     def _log(self, kind: str, frame: int, card: Card | None = None, card_text: str | None = None):
@@ -252,11 +294,7 @@ class Reader:
             self.merge_typing = [""]
             self._flash_merge_typing()
         elif k == ord("R"):
-            self.tracker.new_shoe()
-            self.table.clear_splits()
-            self.count = self._recount()
-            print("--- new shoe: count reset ---")
-            self.hud.flash("new shoe: count reset to 0")
+            self.new_shoe()
         elif k == ord("p"):
             self.preprocess = MODES[(MODES.index(self.preprocess) + 1) % len(MODES)]
             self.hud.flash(f"preprocess: {self.preprocess}")
@@ -273,9 +311,13 @@ class Reader:
         return True
 
     def new_round(self):
-        """Start a new round (key R): numbering restarts at 1, the shoe count is kept, splits are cleared."""
+        """Start a new round (key R): numbering restarts at 1, the shoe count is kept, splits are cleared,
+        and the shoe log closes the round if a card was placed in it, with the hands on the table now
+        noted first, since R can come with no detection frame since the last change."""
+        self.note_hands()
         self.tracker.new_round()
         self.table.clear_splits()
+        self.shoe_log.close(self.count)
         print("--- new round ---")
 
     def undo_last(self) -> Card | None:
@@ -318,6 +360,7 @@ class Reader:
         print(f"--- {message} ---")
         self.hud.flash(message)
         self._log("merge", self.tracker.frame, merged, card_text=str(target))
+        self.note_hands()
         return True
 
     def type_merge_key(self, k: int) -> bool:
@@ -421,6 +464,7 @@ class Reader:
         message = f"{seat} split: {first.label} | {second.label}"
         print(f"--- {message} ---")
         self.hud.flash(message)
+        self.note_hands()
         return True
 
     def join_seat(self, seat: str) -> bool:
@@ -433,6 +477,7 @@ class Reader:
         self.table.join(seat)
         print(f"--- {seat} joined: {seeds[0].label} | {seeds[1].label} ---")
         self.hud.flash(f"{seat} joined")
+        self.note_hands()
         return True
 
     def toggle_split(self, seat: str) -> bool:
@@ -444,14 +489,24 @@ class Reader:
     def _seat_cards(self, seat: str) -> list[Card]:
         return [c for c in self.tracker.round if self.table.seat_of(c) == seat]
 
+    def edit_zone(self, event: int, x: int, y: int):
+        """Pass one mouse event (a cv2.EVENT_* code) at (x, y) on the turned frame to the zone editor.
+        An edit that is complete when it lands, a drag's release or a right-click (a corner deleted, a
+        zone reset), notes the hands the zones now make (note_hands), so a round closed with no
+        detection frame since still counts them."""
+        self.editor.on_mouse(event, x, y)
+        if event in (cv2.EVENT_LBUTTONUP, cv2.EVENT_RBUTTONDOWN):
+            self.note_hands()
+
     def toggle_edit(self):
-        """Enter zone editing, or leave it and save the zones."""
+        """Enter zone editing, or leave it, save the zones, and note the hands they make (note_hands)."""
         self.editor.active = not self.editor.active
         if self.editor.active:
             self.hud.flash("edit zones: drag corners or zones", 2.5)
             return
         self.layout.save(self.seats_file)
         self.editor.selected = None
+        self.note_hands()
         print(f"{self.layout.players}-player zones saved to {self.seats_file}")
         self.hud.flash(f"{self.layout.players}-player zones saved")
 

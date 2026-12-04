@@ -2,6 +2,9 @@ import http.client
 import json
 import queue
 import re
+import shutil
+import subprocess
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -9,9 +12,9 @@ import urllib.request
 import numpy as np
 import pytest
 
-from cardReader.blackjack import _dealer_finals, dealer_final_chance, stood_odds
+from cardReader.blackjack import _dealer_finals, dealer_final_chance, shoe_count, stood_odds
 from cardReader.cards import Detection
-from cardReader.hud import CUE_SEPARATOR, EDIT_HELP, KEY_LIST, DealtCards, Hud, count_cue
+from cardReader.hud import EDIT_HELP, GRID_RANKS, KEY_LIST, DealtCards, Hud
 from cardReader.reader import Reader
 from cardReader.seats import SeatLayout
 from cardReader.sidebar import server as server_module
@@ -55,17 +58,24 @@ CAMERA = {"current": 1, "label": "cam 1", "choices": [0, 1, 2, 3, 4, 5]}
 STREAM = {"scale": "half", "choices": ["full", "half", "quarter"], "size": [960, 540]}
 
 
-def snapshot_of(reader, flash=None):
+def snapshot_of(reader, flash=None, cut_card=0.75):
     return build_snapshot(reader, fps=12.345, stage_ms={"detect": 31.26, "preprocess": 0.44, "stream": 4.26},
                           no_signal=False, capture_mode=False, showing_raw=True, flash=flash, model=MODEL,
-                          camera=CAMERA, stream=STREAM)
+                          camera=CAMERA, stream=STREAM, cut_card=cut_card)
 
 
 def test_snapshot_holds_the_count_grid_hands_and_status(reader):
     snapshot = snapshot_of(reader, flash=("new round: numbering restarts at 1", 1.5))
-    assert snapshot["count"] == {"headline": "+2.2", "cue": "high cards left \u00b7 favours player", "running": "+2",
+    assert snapshot["count"] == {"headline": "+2.2", "cue": "high cards left \u00b7 favours player", "lean": "player",
+                                 "running": "+2", "divisor": "0.9", "unit": "decks",  # +2 over 48/52 decks left
                                  "cards_left": 48, "deck_size": 52, "high_left": 19, "high_total": 20,
                                  "aces_left": 4, "aces_total": 4}
+    # round 1 (the 2S, +1 over 51/52 decks) closed on R; 4 of the 52 cards are dealt, 19 tens and aces of the
+    # 48 cards left against an even share of 20 * 48 / 52 = 18.5, so one card rich
+    assert snapshot["shoe"] == {"dealt": 4, "size": 52, "dealt_share": 4 / 52, "cut_card": 0.75, "past_cut": False,
+                                "rich": 1, "round": 2, "hands": 0,
+                                "history": [{"round": 0, "running": 0, "true": 0.0, "system": "Hi-Lo"},
+                                            {"round": 1, "running": 1, "true": 1.02, "system": "Hi-Lo"}]}
     rows = {row["rank"]: row for row in snapshot["grid"]}
     assert [row["rank"] for row in snapshot["grid"]] == ["2", "3", "4", "5", "6", "7", "8", "9", "10",
                                                          "J", "Q", "K", "A"]
@@ -112,7 +122,9 @@ def test_snapshot_holds_the_count_grid_hands_and_status(reader):
     assert keys["X"]["buttons"] == [{"action": "rescan", "text": "x"}]
     assert [button["text"] for button in keys["1-5"]["buttons"]] == ["1", "2", "3", "4", "5"]
     assert keys["N"]["buttons"] == [{"action": "placement_numbers", "text": "n"}]
-    assert keys["S"]["buttons"] == [] and "V" not in keys and "L" not in keys   # the pixel sidebar's keys are gone
+    assert keys["S"]["buttons"] == [{"action": "save_frame", "text": "s"}]
+    assert "V" not in keys and "L" not in keys                                       # the pixel sidebar's keys are gone
+    assert snapshot["view"] == {"grey_boxes": True, "numbers": False}
     assert keys["E"]["buttons"] == [{"action": "edit_zones", "text": "e"}]
     assert (keys["1-5"]["group"], keys["G"]["group"], keys["E"]["group"]) == ("table", "overlay", "more")
     assert (snapshot["preprocess"], snapshot["showing_raw"], snapshot["no_signal"]) == ("off", True, False)
@@ -150,7 +162,7 @@ def test_the_page_edits_zones_by_dragging_on_the_video_and_previews_the_drag():
     assert '<svg id="zonePreview" aria-hidden="true"></svg>' in page
     for event in ("down", "move", "up", "right"):
         assert f'sendZone("{event}"' in page
-    assert 'zoneQueue.push({ action: "zone_mouse", event, x: String(x), y: String(y) });' in page
+    assert 'actionQueue.push({ action: "zone_mouse", event, x: String(x), y: String(y) });' in page
     assert "picture.setPointerCapture(event.pointerId);" in page
     assert '<div class="edit">' not in page                       # the help left the Hands section
 
@@ -285,10 +297,21 @@ def test_the_snapshot_says_when_the_turned_frame_stands_portrait(reader):
 def test_cards_left_lies_across_under_a_landscape_video_and_stands_beside_a_portrait_one():
     page = server_module.PAGE.read_text()
     assert 'grid-template-areas: "video" "stream" "deck";' in page
-    assert 'grid-template-areas: "video deck" "stream deck"; }' in page
+    assert 'grid-template-areas: "video deck" "stream stream";' in page   # portrait: the Stream bar under both
     assert "const across = wideScreen.matches && !latest.portrait;" in page
-    assert "across ? renderDeckAcross(latest.grid, latest.unrevealed) : renderDeck(" in page
-    assert '.grid.across { grid-template-columns: 1.6em repeat(13, minmax(0, 1fr)); column-gap: .3em; }' in page
+    assert "setHtml(\"deckBody\", across ? renderDeckAcross(latest.grid, latest.unrevealed, marked)" in page
+    assert "grid-template-columns: 2.2em repeat(13, minmax(0, 1fr));" in page            # tiles fill the width
+    assert ".tile .face .pip { font-size: 2em;" in page and ".suitlabel { font-size: 2em;" in page   # big suits
+    assert "grid-template-rows: var(--row) var(--row) repeat(4, minmax(var(--card), 1fr)) var(--row);" in page
+
+
+def test_cards_left_fits_its_columns_height_at_any_turn_on_a_wide_screen():
+    page = server_module.PAGE.read_text()
+    assert "grid-template-rows: auto auto minmax(var(--deck-min), 1fr);" in page        # landscape: the height left
+    assert "#deck { container-type: size; display: flex; flex-direction: column; }" in page   # sized by its height
+    assert "(100cqh - var(--deck-chrome)) / 15.2" in page and "(100cqh - var(--deck-chrome)) / 6.4" in page
+    assert "--card-w: calc(var(--card-h) / 1.17);" in page                              # tiles keep a card-like shape
+    assert "#zonePreview { position: absolute; left: 0; top: 0; width: 0; height: 0;" in page  # adds no height
 
 
 def test_the_rotate_buttons_turn_the_view_as_the_angle_keys_do():
@@ -306,6 +329,34 @@ def test_the_chips_are_decoration_behind_the_page_credited_in_their_licence():
     licence = server_module.PAGE.with_name("PokerChip-LICENSE.txt").read_text()
     assert "react-pokerchip by yh54321" in licence and "MIT License" in licence
     assert "Copyright (c) 2023 yh54321" in licence
+
+
+def test_the_server_serves_a_saved_game_summary_and_nothing_outside_its_folder(tmp_path):
+    (tmp_path / "2026-12-03_214012_dim-lamp.png").write_bytes(b"\x89PNG fake")
+    (tmp_path / "secret.txt").write_text("no")
+    games = SidebarServer("127.0.0.1", 0, tmp_path)
+    try:
+        with urllib.request.urlopen(games.url + "games/2026-12-03_214012_dim-lamp.png", timeout=5) as png:
+            assert png.headers.get_content_type() == "image/png" and png.read() == b"\x89PNG fake"
+        for path in ("games/missing.png", "games/secret.txt", "games/..%2Fsecret.png", "games/a/b.png", "games/.png"):
+            with pytest.raises(urllib.error.HTTPError, match="404"):
+                urllib.request.urlopen(games.url + path, timeout=5)
+    finally:
+        games.close()
+
+
+def test_the_page_logs_mistakes_from_the_video_hands_and_tiles_and_shows_the_summary():
+    page = server_module.PAGE.read_text()
+    assert '<div class="headrow"><h2>GAME</h2><span class="headtools">' in page and '<div id="gameBody"></div>' in page
+    assert 'postAction({ action: "start_game", decks: startDecks, label });' in page
+    assert "const POPUP_KEYS = { w: \"wrong\", d: \"double\", n: \"phantom\" };" in page
+    assert 'const body = { action: "mark", kind, card: target.label };' in page
+    assert 'postAction({ action: "missed", name })' in page
+    assert 'picture.addEventListener("click", (event) => {' in page          # a card on the video
+    assert 'const chip = event.target.closest(".chip[data-order]");' in page   # its chip under Hands
+    assert 'const tile = event.target.closest(".tile[data-name]:not(.unseen)");' in page   # a counted card's tile
+    assert '<div id="summaryPanel" role="dialog" aria-label="Game summary" hidden>' in page
+    assert "function parseCardName(text) {" in page
 
 
 def test_server_serves_the_page_and_streams_the_last_snapshot(server):
@@ -380,7 +431,7 @@ def test_the_page_shows_the_video_beside_the_sections_with_size_buttons_and_forw
     assert 'postAction({ action: "stream_scale", scale: button.dataset.scale });' in page
     assert 'if (key === "q") postAction({ action: "quit" });' in page   # q asks first, like the Q button
     assert 'else postAction({ action: "key", key });' in page
-    assert "if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;" in page
+    assert "if (dialogOpen() || event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;" in page
 
 
 def post(server, body: bytes, content_type="application/json") -> int:
@@ -413,11 +464,55 @@ def test_posted_actions_are_drained_in_order_and_bad_posts_are_refused(server):
     assert server.drain_actions() == []
 
 
+def test_stop_actions_returns_every_action_taken_and_refuses_any_after(server):
+    assert post(server, b'{"action": "new_round"}') == 204
+    assert post(server, b'{"action": "end_game"}') == 204
+    assert server.stop_actions() == [{"action": "new_round"}, {"action": "end_game"}]
+    assert post(server, b'{"action": "end_game"}') == 503         # after the cutoff: refused, never a lost 204
+    assert server.drain_actions() == [] and server.stop_actions() == []
+
+
+def test_no_action_is_both_taken_and_left_behind_when_intake_stops_mid_stream(server):
+    results, stop = queue.Queue(), threading.Event()
+
+    def keep_posting():
+        try:
+            while not stop.is_set():
+                results.put(post(server, b'{"action": "new_round"}'))
+        except Exception as error:                               # handed to the test thread, which raises it
+            results.put(error)
+
+    def next_status() -> int:
+        status = results.get(timeout=10)   # longer than post's own timeout: a stuck post fails, never hangs
+        if isinstance(status, Exception):
+            raise status
+        return status
+
+    poster = threading.Thread(target=keep_posting, daemon=True)
+    poster.start()
+    try:
+        statuses = [next_status() for _ in range(5)]
+        taken = server.stop_actions()
+        deadline = time.monotonic() + 10
+        while statuses[-1] != 503:                                # posts go on after the cutoff until one is refused
+            assert time.monotonic() < deadline, "no post was refused after stop_actions"
+            statuses.append(next_status())
+    finally:
+        stop.set()
+        poster.join(timeout=10)
+    assert not poster.is_alive()
+    while not results.empty():                                    # the post in flight when the worker stopped
+        statuses.append(next_status())
+    # every 204 was taken before the cutoff and is in what stop_actions returned; every post after it got 503
+    assert statuses.count(204) == len(taken) and set(statuses) == {204, 503}
+    assert server.drain_actions() == []
+
+
 def test_every_button_presses_a_key_the_reader_handles():
     assert ACTION_KEYS["players_3"] == ord("3") and ACTION_KEYS["new_shoe"] == ord("R")
     assert set(ACTION_KEYS) == {f"players_{n}" for n in range(1, 6)} | {
         "placement_numbers", "grey_boxes", "new_round", "rescan", "undo", "merge", "new_shoe", "reconnect",
-        "next_camera", "preprocess", "raw_or_enhanced", "turn_left", "turn_right", "quit", "edit_zones"}
+        "next_camera", "preprocess", "raw_or_enhanced", "turn_left", "turn_right", "quit", "edit_zones", "save_frame"}
     assert set(BUTTONS) <= {key for key, _ in KEY_LIST}
 
 
@@ -438,20 +533,32 @@ def test_every_key_has_one_page_group_and_each_group_is_one_run_of_the_list():
     assert rows == ["table", "overlay", "image", "camera", "more"]   # each group's keys are consecutive
 
 
-def test_the_page_has_a_keys_fold_button_and_a_note_under_the_title():
+def test_controls_sit_by_purpose_with_plain_labels_and_keys_in_hover_text_and_a_sheet():
     page = server_module.PAGE.read_text()
-    assert '<button id="keysToggle" class="toggle" aria-expanded="true"' in page
-    assert '<p id="keysNote" class="note">' in page
-    assert 'localStorage.getItem("keysCollapsed")' in page
+    assert 'id="keys"' not in page and "keysCollapsed" not in page                  # the Keys section is gone
+    # the Hands toolbar: players and decks by the heading, the round's actions under it
+    assert '<h2 id="seatsTitle">HANDS</h2><div id="tableBody" class="toolbar"></div>' in page
+    assert '["new_round", "New round", "R"], ["rescan", "Rescan", "X"], ["undo", "Undo", "U"]' in page
+    assert '`<button data-action="${action}" title="${label} (${key})">${label}</button>`' in page
+    assert 'postAction({ action: "set_decks", decks: button.dataset.decks });' in page
+    # the View row under the Stream bar, its toggles lit when on
+    assert 'toggle("grey_boxes", "Grey boxes", snapshot.view.grey_boxes, "G")' in page
+    assert 'toggle("placement_numbers", "Numbers", snapshot.view.numbers, "N")' in page
+    assert 'data-action="save_frame" title="Save this frame for labelling (S)"' in page
+    # Settings behind the gear, and the ? key sheet
+    assert '<div id="settingsPanel" role="dialog" aria-label="Settings" hidden></div>' in page
+    assert 'postAction({ action: "switch_camera", index: button.dataset.camera });' in page
+    assert '<button id="sheetButton" title="Every key (?)" aria-label="Keys">?</button>' in page
+    assert "if (key === \"?\") {" in page and "renderSheet(latest.keys)" in page
 
 
 def test_the_page_colours_every_count_cue_and_stacks_hands_above_cards_left_when_narrow():
     page = server_module.PAGE.read_text()
-    for true, tone in [(1.0, "favours-player"), (-1.0, "favours-dealer"), (0.0, "favours-neither")]:
-        cue = count_cue(true)[0].replace(CUE_SEPARATOR, " \\u00b7 ")   # the page writes the dot as an escape
-        assert f'"{cue}": "{tone}"' in page
-    assert 'grid-template-areas: "video" "stream" "count" "seats" "deck" "keys" "status";' in page   # narrow
-    assert 'grid-template-areas: "count" "seats" "keys" "status";' in page                           # wide, right
+    assert "const tone = `lean-${count.lean}`;" in page                      # coloured by blackjack.count_lean
+    for lean, colour in [("player", "green"), ("house", "amber"), ("dealer", "red")]:
+        assert f".lean-{lean} {{ color: var(--{colour}); }}" in page
+    assert 'grid-template-areas: "video" "stream" "game" "count" "shoe" "seats" "deck" "status";' in page  # narrow
+    assert 'grid-template-areas: "game" "count" "shoe" "seats" "status";' in page                          # wide, right
     assert "fraction(count.high_left, count.high_total)" in page
     assert "fraction(count.aces_left, count.aces_total)" in page
 
@@ -526,11 +633,10 @@ def test_cards_left_is_one_figure_with_face_down_cards_a_duplicate_and_fewer_dec
     assert reader.count.cards_left == 97                             # the true count's divisor leaves out both
 
 
-def test_the_page_offers_the_decks_button_in_the_table_row_and_dims_tiles_by_copies_seen():
+def test_the_page_offers_the_decks_on_the_hands_toolbar_and_dims_tiles_by_copies_seen():
     page = server_module.PAGE.read_text()
-    assert 'data-action="cycle_decks"' in page
-    assert "renderKeys(latest.keys, latest.players, latest.decks)" in page
-    assert 'if (entry.group === "table" && groupEnds) rows[rows.length - 1].push(renderDecks(decks));' in page
+    assert 'title="${n} deck${n > 1 ? "s" : ""} in the shoe">${n}</button>`' in page
+    assert 'setHtml("tableBody", renderPlayersDecks(latest));' in page
     assert "linear-gradient(to right, var(--seen-tint) var(--seen), #fff var(--seen))" in page
     assert "`${card.seen} of ${card.copies} seen`" in page
     assert "--seen: ${(100 * card.seen / card.copies).toFixed(1)}%" in page
@@ -544,6 +650,7 @@ def test_the_snapshot_follows_the_counting_system(reader):
     assert [rows[rank]["value"] for rank in ["2", "5", "9", "K", "A"]] == [1, 3, -1, -3, 0]
     assert snapshot["count"]["running"] == "+2"     # 1 + 2 - 3 + 2
     assert snapshot["count"]["headline"] == "+1.1"  # +2 per 48/26 half-decks left
+    assert (snapshot["count"]["divisor"], snapshot["count"]["unit"]) == ("1.8", "half-decks")
 
 
 def test_the_dealer_with_a_hole_card_gets_its_blackjack_chance_and_loose_cards_none(tmp_path):
@@ -644,10 +751,225 @@ def test_a_hand_finished_before_the_dealer_has_no_stand_figure_yet(tmp_path):
     assert hands["dealer"]["was"] is None
 
 
-def test_the_page_has_a_counting_system_dropdown_and_scales_the_row_shading():
+def test_the_shoe_figures_follow_two_decks_and_the_cut_card(tmp_path):
+    tracker = CardTracker(confirm_seconds=2 * FRAME, drop_seconds=5 * FRAME, match_dist=20, decks=2)
+    reader = Reader(tracker, SeatLayout(3, W, H), Hud(), tmp_path / "seats.json", tmp_path / "frames")
+    place(reader, ("AS", 1, -30), ("KH", 1, 30), ("10D", 2, -30), ("AC", 2, 30))
+    snapshot = snapshot_of(reader)
+    count = snapshot["count"]
+    assert (count["headline"], count["divisor"], count["unit"]) == ("-2.1", "1.9", "decks")   # -4 over 100/52
+    # 36 of 40 tens and aces are left of 100 cards: an even share is 40 * 100 / 104 = 38.5, so two cards poor.
+    # The round is still open, so no hand is played yet.
+    assert snapshot["shoe"] == {"dealt": 4, "size": 104, "dealt_share": 4 / 104, "cut_card": 0.75, "past_cut": False,
+                                "rich": -2, "round": 1, "hands": 0,
+                                "history": [{"round": 0, "running": 0, "true": 0.0, "system": None}]}
+    past = snapshot_of(reader, cut_card=0.03)["shoe"]
+    assert (past["cut_card"], past["past_cut"]) == (0.03, True)
+
+
+FULL_DECK = [rank + suit for suit in "SHDC" for rank in GRID_RANKS]
+
+
+@pytest.mark.parametrize("dealt, cut_card, past", [(38, 0.731, False), (38, 0.73, True), (39, 0.75, True)])
+def test_the_cut_card_is_passed_on_the_exact_share_dealt_not_a_rounded_one(tmp_path, dealt, cut_card, past):
+    reader = new_reader(tmp_path, 3)
+    reader.count = shoe_count(FULL_DECK[:dealt])                  # 38 of 52 is 0.730769, 39 of 52 is 0.75
+    shoe = snapshot_of(reader, cut_card=cut_card)["shoe"]
+    assert (shoe["dealt"], shoe["dealt_share"], shoe["past_cut"]) == (dealt, dealt / 52, past)
+
+
+def test_the_share_dealt_is_sent_unrounded_so_the_page_rounds_it_once():
+    # 7 of 52 is 13.46%: the page's Math.round(100 * share) shows 13%, where a share rounded to 0.135 showed 14%
     page = server_module.PAGE.read_text()
-    assert '<select id="countSelect">' in page
-    assert 'postAction({ action: "switch_count", system: event.target.value });' in page
+    assert "const dealt = 100 * shoe.dealt_share, cut = 100 * shoe.cut_card;" in page
+    assert "${Math.round(dealt)}% dealt</span>" in page
+
+
+def test_seven_of_fifty_two_dealt_is_an_unrounded_share(tmp_path):
+    reader = new_reader(tmp_path, 3)
+    reader.count = shoe_count(FULL_DECK[:7])
+    share = snapshot_of(reader)["shoe"]["dealt_share"]
+    assert share == 7 / 52 and round(100 * share) == 13
+
+
+def test_an_untouched_shoe_is_even_with_nothing_dealt(tmp_path):
+    snapshot = snapshot_of(new_reader(tmp_path, 3))
+    assert snapshot["shoe"] == {"dealt": 0, "size": 52, "dealt_share": 0.0, "cut_card": 0.75, "past_cut": False,
+                                "rich": 0, "round": 1, "hands": 0,
+                                "history": [{"round": 0, "running": 0, "true": 0.0, "system": None}]}
+    assert (snapshot["count"]["divisor"], snapshot["count"]["unit"]) == ("1.0", "decks")
+
+
+def test_a_face_down_card_never_revealed_is_dealt_and_the_rounds_hands_follow_the_shoe_log(tmp_path):
+    reader = new_reader(tmp_path, 3)
+    place(reader, ("BACK", 0, 0), ("KS", 1, -30), ("6H", 1, 30))
+    reader.new_round()
+    snapshot = snapshot_of(reader)["shoe"]
+    assert (snapshot["dealt"], snapshot["round"], snapshot["hands"]) == (3, 2, 1)
+    assert snapshot["history"][-1] == {"round": 1, "running": 0, "true": 0.0, "system": "Hi-Lo"}
+
+
+def test_the_shoe_history_names_the_system_each_round_was_counted_in(tmp_path):
+    reader = new_reader(tmp_path, 3)
+    place(reader, ("KS", 1, -30))
+    reader.new_round()                                               # Hi-Lo: the king is -1
+    reader.set_count_system("uston_apc")
+    place(reader, ("5H", 1, 30))
+    reader.new_round()                                               # Uston APC: -3 for the king, +3 for the five
+    history = snapshot_of(reader)["shoe"]["history"]
+    assert [(point["running"], point["system"]) for point in history] == [(0, "Hi-Lo"), (-1, "Hi-Lo"),
+                                                                          (0, "Uston APC")]
+
+
+def test_the_page_shows_the_shoe_between_the_count_and_hands_and_the_divisor_under_the_true_count():
+    page = server_module.PAGE.read_text()
+    assert '<section id="shoe"><h2>SHOE</h2><div id="shoeBody"></div></section>' in page
+    assert page.index('id="count"') < page.index('id="shoe"') < page.index('id="seats"')
+    assert 'setHtml("shoeBody", renderShoe(latest.shoe, chartWidth()));' in page
+    divisor = "Running ${esc(count.running)} \\u00f7 ${esc(count.divisor)} ${esc(count.unit)} left"
+    assert f'<div class="divisor">{divisor}</div>' in page
+    # the penetration bar: filled by the share dealt, a marker at the cut card, amber with a warning once past it
+    assert '<div class="fill" style="width: ${dealt.toFixed(1)}%"></div>' in page
+    assert '<div class="cut" style="left: ${cut.toFixed(1)}%"></div>' in page
+    assert "${Math.round(dealt)}% dealt</span>${note}<span>Cut ${Math.round(cut)}%</span>" in page
+    assert '`<div class="penetration${shoe.past_cut ? " past" : ""}"' in page
+    assert '<span class="cutnote">Past the cut card: reshuffle due</span>' in page
+    assert ".penetration.past .fill { background: var(--amber); }" in page
+    # rich in green, poor in red, even in grey, then the round and hands played
+    assert '<span class="richness even">Even</span>' in page
+    assert '${rich > 0 ? "Rich" : "Poor"} ${sign}${Math.abs(rich)} tens &amp; aces</span>' in page
+    for state, colour in [("rich", "green"), ("poor", "red"), ("even", "grey")]:
+        assert f".richness.{state} {{ color: var(--{colour}); }}" in page
+    assert 'Round ${shoe.round} \\u00b7 ${shoe.hands} hand${shoe.hands === 1 ? "" : "s"}</span>' in page
+
+
+def test_the_page_draws_the_count_by_round_as_an_inline_svg_with_a_legend_zero_line_labels_and_hover_values():
+    page = server_module.PAGE.read_text()
+    assert "${renderChart(shoe.history, chartWidth)}" in page and "renderShoe(latest.shoe, chartWidth())" in page
+    assert '`<div class="chartnote">The chart starts after the first round</div>`' in page
+    assert '<span class="key key-true">True count</span><span class="key key-running">Running count</span>' in page
+    assert '<line class="zero" x1="${CHART_PAD.left}" y1="${y(0)}"' in page
+    # the true line is solid with round markers; the running line is dashed with smaller square markers,
+    # drawn after it, so both show when the counts are equal (a balanced first round)
+    assert ('`<polyline class="line-true" points="${line("true", run)}"/>`\n'
+            '      + `<polyline class="line-running" points="${line("running", run)}"/>`') in page
+    assert ".chart .line-running { stroke: var(--seat); stroke-dasharray: 5 3; }" in page
+    assert '<circle cx="${x(i + 1)}" cy="${y(point.true)}" r="3.5" fill="var(--badge)"/>' in page
+    square = '<rect x="${(xr - 2).toFixed(1)}" y="${(yr - 2).toFixed(1)}" width="4" height="4" fill="var(--seat)"/>'
+    assert square in page
+    assert "repeating-linear-gradient(90deg, var(--seat) 0 5px, transparent 5px 8px)" in page   # a dashed legend key
+    # the lines break where the counting system changed, and a dotted line names the new system
+    assert "i === 0 || history[i].system !== history[i - 1].system" in page
+    assert '<line class="switch" x1="${at.toFixed(1)}"' in page and "${esc(history[i].system)}</text>" in page
+    assert 'text-anchor="middle">R${point.round}</text>` : "";' in page
+    # every round keeps a hover column with its system and its stored two-decimal true count, bounded to the chart
+    assert ("<title>Round ${point.round} (${esc(point.system)}): true ${signedTrue(point.true)}, "
+            "running ${signedValue(point.running)}") in page
+    assert "${value.toFixed(2)}" in page
+    clamp = "const left = Math.max(CHART_PAD.left, centre - slot / 2), right = Math.min(width, centre + slot / 2);"
+    assert clamp in page
+    # labels thin out to every few rounds when they would sit closer than ROUND_LABEL_PX
+    assert "const labelEvery = Math.max(1, Math.ceil(ROUND_LABEL_PX / slot));" in page
+    assert "const label = point.round % labelEvery === 0" in page
+    assert "const CHART_HEIGHT = 80;" in page and ".chart { display: block; width: 100%; height: 80px;" in page
+    assert 'addEventListener("resize", render);' in page
+    assert "<script src=" not in page                                               # no chart library
+
+
+# Stubs for running the page's own senders (postAction, sendZone, queueMove) in node: fetch's first request is
+# slow to reach the reader, as a browser's separate connections can be, and an animation frame comes 16 ms on.
+# The scenario after the page's code prints the requests in the order they arrived (a zone drag as
+# "zone_mouse:<event>"), the most ever in flight at once, and which had started while the first was still on its way.
+PAGE_SENDER_STUBS = """
+let connected = true;
+const confirm = () => true, showFlash = () => {}, render = () => {}, previewDrag = () => {};
+const requestAnimationFrame = (callback) => setTimeout(callback, 16), cancelAnimationFrame = clearTimeout;
+const arrived = [], started = [];
+let inFlight = 0, mostInFlight = 0;
+function fetch(url, options) {
+  const body = JSON.parse(options.body);
+  const name = body.event ? `${body.action}:${body.event}` : body.action;
+  started.push(name);
+  inFlight += 1;
+  mostInFlight = Math.max(mostInFlight, inFlight);
+  const delay = started.length === 1 ? 60 : 1;
+  return new Promise((resolve) => setTimeout(() => {
+    arrived.push(body.event === "move" ? `${name}@${body.x},${body.y}` : name);
+    inFlight -= 1;
+    resolve({ ok: true });
+  }, delay));
+}
+let startedWhileFirstSent;
+setTimeout(() => { startedWhileFirstSent = [...started]; }, 30);
+setTimeout(() => console.log(JSON.stringify({ arrived, mostInFlight, startedWhileFirstSent })), 400);
+"""
+
+
+def page_function_block(page: str, first_line: str, last_function: str) -> str:
+    """The page's code from the line starting first_line to the end of function last_function."""
+    start = page.index(first_line)
+    return page[start:page.index("\n  }\n", page.index(f"function {last_function}(", start)) + len("\n  }\n")]
+
+
+def run_page_senders(tmp_path, scenario: str) -> dict:
+    """Run the page's action queue and zone sender with PAGE_SENDER_STUBS, then scenario; its printed result."""
+    page = server_module.PAGE.read_text()
+    senders = page_function_block(page, "  // body: {action:", "sendNextAction")
+    zones = page_function_block(page, "  // Zone drags go", "flushMove")
+    script = tmp_path / "senders.js"
+    script.write_text(PAGE_SENDER_STUBS + senders + zones + scenario)
+    result = subprocess.run([shutil.which("node"), str(script)], capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
+def test_page_actions_are_sent_one_at_a_time_in_click_order(tmp_path):
+    result = run_page_senders(tmp_path, """
+postAction({ action: "new_round" });
+postAction({ action: "switch_count", system: "uston_apc" });
+postAction({ action: "end_game" });
+""")
+    # the reader gets New round, Switch count, End game as clicked, though the first request was slow
+    assert result == {"arrived": ["new_round", "switch_count", "end_game"], "mostInFlight": 1,
+                      "startedWhileFirstSent": ["new_round"]}
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
+def test_a_zone_drag_released_before_new_round_reaches_the_reader_first(tmp_path):
+    result = run_page_senders(tmp_path, """
+sendZone("down", [100, 120]);
+sendZone("move", [140, 120]);
+sendZone("move", [180, 120]);
+sendZone("move", [230, 119]);
+sendZone("up", [230, 119]);
+postAction({ action: "new_round" });
+""")
+    # the drag's first request was slow, yet its release reaches the reader before the New round pressed after
+    # it; the moves still waiting while it was on its way were merged into the newest
+    assert result == {"arrived": ["zone_mouse:down", "zone_mouse:move@230,119", "zone_mouse:up", "new_round"],
+                      "mostInFlight": 1, "startedWhileFirstSent": ["zone_mouse:down"]}
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
+def test_a_pointer_move_still_waiting_for_its_animation_frame_is_sent_before_a_new_round_pressed_after_it(tmp_path):
+    page = server_module.PAGE.read_text()
+    assert "if (rect) queueMove(framePoint(event, rect));" in page          # what the pointermove handler does
+    result = run_page_senders(tmp_path, """
+sendZone("down", [100, 120]);
+queueMove([140, 120]);                          // a pointer move, its animation frame not yet come
+queueMove([180, 121]);
+postAction({ action: "new_round" });            // R pressed before that frame
+""")
+    # the move goes ahead of New round, at its newest point, and the cancelled frame sends nothing more
+    assert result == {"arrived": ["zone_mouse:down", "zone_mouse:move@180,121", "new_round"], "mostInFlight": 1,
+                      "startedWhileFirstSent": ["zone_mouse:down"]}
+
+
+def test_the_page_offers_the_counting_systems_in_settings_and_scales_the_row_shading():
+    page = server_module.PAGE.read_text()
+    assert '`<button data-system="${esc(choice.id)}"`' in page
+    assert 'postAction({ action: "switch_count", system: button.dataset.system });' in page
     assert "TRUE COUNT \\u00b7 ${systemName(latest.count_system)}" in page
     assert "background: ${shade(row.value)}" in page and "color: ${valueColour(row.value)}" in page
     assert "row.hi_lo" not in page
@@ -675,17 +997,17 @@ def test_the_page_writes_labels_in_sentence_case_and_keeps_headings_and_tile_lab
                   "<span>Detect ${t.detect_ms.toFixed(1)} ms</span>",
                   "<span>Prep ${esc(snapshot.preprocess)} ${t.preprocess_ms.toFixed(1)} ms</span>",
                   "<span>Showing raw</span>", "${t.fps.toFixed(1)} fps", 'title="Click to rename"',
-                  '<span class="action">Deck${decks > 1 ? "s" : ""}</span>',
-                  "<span>Model</span>", "<span>Count</span>"]:
+                  '<span class="lbl">Model</span>', '<span class="lbl">Count</span>',
+                  '<span class="lbl">Players</span>', '<span class="lbl">Decks</span>']:
         assert label in page
     # labels the snapshot sends in lower case, and that the window shares, get a capital on the page
-    assert '<span class="action">${esc(sentence(entry.label))}</span>' in page
+    assert "groups.get(entry.group).push([entry.key, sentence(entry.label)]);" in page   # the key sheet
     assert '<span class="cue">${esc(sentence(count.cue))}</span>' in page
     assert "flash = sentence(message.text);" in page
     assert "${esc(sentence(hand.total))}" in page                                       # "Soft 18"
     assert "snapshot.edit_help.map((line) => esc(sentence(line)))" in page
     for heading in ["TRUE COUNT \\u00b7 ${systemName(latest.count_system)}", "<h2>CARDS LEFT</h2>",
-                    '<h2 id="seatsTitle">HANDS</h2>', ">KEYS</button></h2>"]:
+                    '<h2 id="seatsTitle">HANDS</h2>', "<b>KEYS</b>"]:
         assert heading in page
     assert 'statTile("BLACKJACK", hand.odds.blackjack)' in page and "<span class=\"group\">STAND</span>" in page
     assert ".tag {" in page and "text-transform: uppercase; vertical-align" not in page   # tags keep their case

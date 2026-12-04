@@ -34,6 +34,7 @@ from ..blackjack import (
     CARDS_PER_DECK,
     COUNT_SYSTEMS,
     CountSystem,
+    count_lean,
     dealer_final_chance,
     dealer_final_odds,
     insurance,
@@ -53,8 +54,8 @@ from ..table import OTHER, Hand
 from ..tips import Tip, bet_tip, tip
 
 # The page's buttons, by the KEY_LIST key they stand for: (action name, the key it presses).
-# S has no button: type it on the page. Shift+1-5 has its
-# buttons on the hands instead. E's button sits in the Keys list, and the page's pencil button posts it too.
+# Shift+1-5 has its buttons on the hands instead. The page places each button by purpose (Hands toolbar,
+# View row, Stream bar, Settings); the keys list feeds its key cheat sheet.
 # The merge button posts its card numbers rather than pressing M (see read.page_keys).
 BUTTONS = {
     f"1-{MAX_PLAYERS}": [(f"players_{n}", str(n)) for n in range(1, MAX_PLAYERS + 1)],
@@ -71,6 +72,7 @@ BUTTONS = {
     "< >": [("turn_left", "<"), ("turn_right", ">")],
     "Q": [("quit", "q")],
     "E": [("edit_zones", "e")],
+    "S": [("save_frame", "s")],
 }
 ACTION_KEYS = {action: ord(key) for buttons in BUTTONS.values() for action, key in buttons}  # name -> key code
 # The page's row for each KEY_LIST key. Rows appear in KEY_LIST order, which keeps each group's keys together.
@@ -86,22 +88,33 @@ KEY_GROUPS = {
 
 def build_snapshot(reader: Reader, *, fps: float, stage_ms: dict[str, float], no_signal: bool,
                    capture_mode: bool, showing_raw: bool, flash: tuple[str, float] | None, model: dict,
-                   camera: dict, stream: dict) -> dict:
+                   camera: dict, stream: dict, cut_card: float, game: dict | None = None) -> dict:
     """The dashboard's view of reader (its tracker, layout, count, and modes) this frame.
 
-    count: the true count as "headline" with its "cue" (hud.count_cue), the running count,
+    count: the true count as "headline" with its "cue" (hud.count_cue) and "lean" ("dealer",
+    "house", or "player": blackjack.count_lean, which the page colours), the running count,
     "cards_left" of "deck_size" (52 per deck), and the unseen tens and aces ("high_left" of
     "high_total") and aces ("aces_left" of "aces_total"), counted in copies, which match
     the grid's "left" column. cards_left is every unseen copy (DealtCards.unseen), so it is
     the sum of the grid's "left" column and the odds' card pool; it keeps the face-down cards
-    never revealed ("unrevealed", shown beside it), unlike the true count's divisor
-    (ShoeCount.cards_left). decks: the decks in the shoe, shown on the decks button.
+    never revealed ("unrevealed", shown beside it), unlike the cards still in the shoe
+    (ShoeCount.cards_left, a raw count of cards). "divisor" is what the true count divides by
+    (ShoeCount.units_left): those cards floored at MIN_DECKS_LEFT of a deck and turned into the
+    system's units, as text to one decimal, so the quarter-deck floor shows as "0.2" decks ("0.5"
+    half-decks). "unit" names the units: "decks", or "half-decks" for Uston APC.
+    decks: the decks in the shoe, shown on the decks button.
     Each grid card gives "seen" of its "copies" (one per deck).
+    shoe: the SHOE section (_shoe): the cards "dealt" of the shoe's "size" (the shoe less
+    ShoeCount.cards_left), their exact "dealt_share", the "cut_card" share (settings.CUT_CARD, passed
+    in), whether the shoe is "past_cut", how "rich" the cards left are in tens and aces (whole cards
+    above or below an even share, _richness), the open "round" number, the "hands" played in the
+    closed rounds, and the count "history" by closed round (ShoeLog.history).
     count_system: the counting-system dropdown, {"current": the COUNT_SYSTEMS id reader counts
     in, "choices": [{"id", "name"}]}. Each grid row's "value" is its rank's value in that system.
 
     stage_ms: smoothed milliseconds per stage; "detect", "preprocess", and "stream" are shown.
     showing_raw: the video shows the raw camera frame rather than the preprocessed one.
+    view: the View row's toggles, whether grey boxes (key G) and placement numbers (key N) are shown.
     flash: Hud.pop_flash(), a message (text, seconds) flashed since the last snapshot, or None.
     model: the model dropdown, {"current": weights path or None, "choices": [{"path", "label"}]}
     (read.LiveDetector.snapshot), passed through as it is.
@@ -110,6 +123,7 @@ def build_snapshot(reader: Reader, *, fps: float, stage_ms: dict[str, float], no
     stream: the video's size buttons, {"scale": a STREAM_SCALES name, "choices": [names],
     "size": [width, height] of the last frame sent, or None} (read.VideoStream.snapshot), passed through as it is.
     portrait: the turned frame is taller than it is wide, so the page stands Cards Left beside the video.
+    game: the Game bar's state (read.game_snapshot), passed through as it is: None before the first game.
     editing: None, or while zones are edited (key E) what the page needs to send drags and preview them
     (_editing): the frame's [width, height], the editor's handle radius, and each zone's corners, all
     in pixels of the turned frame.
@@ -120,18 +134,24 @@ def build_snapshot(reader: Reader, *, fps: float, stage_ms: dict[str, float], no
     dealer_labels = next((hand.labels for hand in hands if hand.seat == DEALER), [])
     unseen = dealt.unseen()
     bet = bet_tip(count.true, count.system)
+    deck_size = count.decks * CARDS_PER_DECK
+    high_left, high_total = dealt.left(HIGH_RANKS), len(HIGH_RANKS) * len(SUITS) * dealt.decks
     return {
         "count": {
             "headline": f"{count.true:+.1f}",
-            "cue": count_cue(count.true)[0],
+            "cue": count_cue(count.true, count.system)[0],
+            "lean": count_lean(count.true, count.system),
             "running": f"{count.running:+d}",
+            "divisor": f"{count.units_left:.1f}",
+            "unit": "decks" if COUNT_SYSTEMS[count.system].unit_cards == CARDS_PER_DECK else "half-decks",
             "cards_left": len(unseen),
-            "deck_size": count.decks * CARDS_PER_DECK,
-            "high_left": dealt.left(HIGH_RANKS),
-            "high_total": len(HIGH_RANKS) * len(SUITS) * dealt.decks,
+            "deck_size": deck_size,
+            "high_left": high_left,
+            "high_total": high_total,
             "aces_left": dealt.left(["A"]),
             "aces_total": len(SUITS) * dealt.decks,
         },
+        "shoe": _shoe(reader, cut_card, _richness(high_left, high_total, len(unseen), deck_size)),
         "decks": reader.decks,
         "count_system": {
             "current": count.system,
@@ -147,10 +167,12 @@ def build_snapshot(reader: Reader, *, fps: float, stage_ms: dict[str, float], no
         "keys": [_key(key, label) for key, label in KEY_LIST],
         "preprocess": reader.preprocess,
         "showing_raw": showing_raw,
+        "view": {"grey_boxes": reader.hud.show_unmatched, "numbers": reader.hud.show_order},
         "capture_mode": capture_mode,
         "model": model,
         "camera": camera,
         "stream": stream,
+        "game": game,
         "no_signal": no_signal,
         "flash": {"text": flash[0], "seconds": flash[1]} if flash else None,
         "timing": {
@@ -159,6 +181,34 @@ def build_snapshot(reader: Reader, *, fps: float, stage_ms: dict[str, float], no
             "preprocess_ms": round(stage_ms.get("preprocess", 0.0), 1),
             "stream_ms": round(stage_ms.get("stream", 0.0), 1),
         },
+    }
+
+
+def _richness(high_left: int, high_total: int, cards_left: int, deck_size: int) -> int:
+    """How many more tens and aces are left than an even share of the cards left would hold, as a
+    whole card: positive when the cards left are rich in them, negative when poor, 0 when even."""
+    expected = high_total * cards_left / deck_size
+    return round(high_left - expected)
+
+
+def _shoe(reader: Reader, cut_card: float, rich: int) -> dict:
+    """The SHOE section's figures (see build_snapshot). Cards dealt is the shoe less the cards still in
+    it (ShoeCount.cards_left, before the true count's floor), so a face-down card never revealed counts
+    as dealt. The share dealt is exact: it decides past_cut, and only the page rounds it for display."""
+    count, log = reader.count, reader.shoe_log
+    size = count.decks * CARDS_PER_DECK
+    dealt = size - count.cards_left
+    dealt_share = dealt / size
+    return {
+        "dealt": dealt,
+        "size": size,
+        "dealt_share": dealt_share,
+        "cut_card": cut_card,
+        "past_cut": dealt_share >= cut_card,
+        "rich": rich,
+        "round": log.round,
+        "hands": log.hands_played,
+        "history": log.history(),
     }
 
 

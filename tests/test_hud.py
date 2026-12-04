@@ -7,6 +7,7 @@ import pytest
 
 from cardReader.cards import Card, Detection
 from cardReader.hud import (
+    AMBER,
     BADGE,
     DUPLICATE,
     GREEN,
@@ -14,7 +15,6 @@ from cardReader.hud import (
     KEY_LIST,
     KEYS,
     RED,
-    WHITE,
     DealtCards,
     Hud,
     count_cue,
@@ -131,10 +131,19 @@ def test_no_signal_message_is_drawn_over_the_video_and_c_is_listed(W, H):
     assert ("C Shift+C", "camera: retry, next") in KEY_LIST
 
 
-def test_count_cue_says_which_cards_are_left_and_whom_that_favours():
-    assert count_cue(1.5) == ("high cards left \u00b7 favours player", GREEN)
-    assert count_cue(-0.2) == ("low cards left \u00b7 favours dealer", RED)
-    assert count_cue(0.0) == ("even deck", WHITE)
+@pytest.mark.parametrize(("true", "system", "cue", "colour"), [
+    (1.5, "hi_lo", "high cards left \u00b7 favours player", GREEN),
+    (1.0, "hi_lo", "high cards left \u00b7 favours player", GREEN),      # the player's edge starts here
+    (0.6, "hi_lo", "high cards left \u00b7 house still ahead", AMBER),   # better for the player, house still ahead
+    (0.0, "hi_lo", "even deck \u00b7 house still ahead", AMBER),
+    (-0.2, "hi_lo", "low cards left \u00b7 favours dealer", RED),
+    (1.5, "hi_opt_ii", "high cards left \u00b7 house still ahead", AMBER),  # its points are bigger: edge at +2
+    (2.0, "hi_opt_ii", "high cards left \u00b7 favours player", GREEN),
+    (1.2, "uston_apc", "high cards left \u00b7 house still ahead", AMBER),  # per half-deck: edge at +1.5
+    (1.5, "uston_apc", "high cards left \u00b7 favours player", GREEN),
+])
+def test_count_cue_says_which_cards_are_left_and_whether_the_player_has_the_edge(true, system, cue, colour):
+    assert count_cue(true, system) == (cue, colour)
 
 
 def test_dealt_cards_count_the_unseen_cards_of_given_ranks():

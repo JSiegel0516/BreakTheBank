@@ -24,6 +24,11 @@ def test_one_to_three_decks_are_valid_and_one_is_the_default(decks):
     settings.validate(shipped(DECKS=decks))
 
 
+def test_the_cut_card_sits_three_quarters_through_the_shoe_and_any_share_between_is_valid():
+    assert settings.CUT_CARD == 0.75
+    settings.validate(shipped(CUT_CARD=0.5))
+
+
 def test_no_rotated_copies_is_valid():
     settings.validate(shipped(TRAIN_ROTATED_COPIES=()))
 
@@ -87,6 +92,9 @@ def test_focus_defaults_are_the_eight_misread_cards_with_two_extra_copies_and_no
     ("FOCUS_EXTRA_COPIES", True, "whole number of 0 or more"),
     ("STREAM_SCALE", "huge", "one of 'full', 'half', 'quarter'"),
     ("STREAM_SCALE", 0.5, "one of 'full', 'half', 'quarter'"),
+    ("CUT_CARD", 0, "fraction above 0 and below 1"),
+    ("CUT_CARD", 1, "fraction above 0 and below 1"),
+    ("CUT_CARD", 1.5, "fraction above 0 and below 1"),
 ])
 def test_invalid_value_is_reported_with_its_name_and_allowed_range(name, value, allowed):
     with pytest.raises(ValueError) as error:
