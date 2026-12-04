@@ -14,7 +14,7 @@ import pytest
 
 from cardReader.blackjack import _dealer_finals, dealer_final_chance, shoe_count, stood_odds
 from cardReader.cards import Detection
-from cardReader.hud import CUE_SEPARATOR, EDIT_HELP, GRID_RANKS, KEY_LIST, DealtCards, Hud, count_cue
+from cardReader.hud import EDIT_HELP, GRID_RANKS, KEY_LIST, DealtCards, Hud
 from cardReader.reader import Reader
 from cardReader.seats import SeatLayout
 from cardReader.sidebar import server as server_module
@@ -66,8 +66,8 @@ def snapshot_of(reader, flash=None, cut_card=0.75):
 
 def test_snapshot_holds_the_count_grid_hands_and_status(reader):
     snapshot = snapshot_of(reader, flash=("new round: numbering restarts at 1", 1.5))
-    assert snapshot["count"] == {"headline": "+2.2", "cue": "high cards left \u00b7 favours player", "running": "+2",
-                                 "divisor": "0.9", "unit": "decks",                # +2 over 48/52 decks left
+    assert snapshot["count"] == {"headline": "+2.2", "cue": "high cards left \u00b7 favours player", "lean": "player",
+                                 "running": "+2", "divisor": "0.9", "unit": "decks",  # +2 over 48/52 decks left
                                  "cards_left": 48, "deck_size": 52, "high_left": 19, "high_total": 20,
                                  "aces_left": 4, "aces_total": 4}
     # round 1 (the 2S, +1 over 51/52 decks) closed on R; 4 of the 52 cards are dealt, 19 tens and aces of the
@@ -554,9 +554,9 @@ def test_controls_sit_by_purpose_with_plain_labels_and_keys_in_hover_text_and_a_
 
 def test_the_page_colours_every_count_cue_and_stacks_hands_above_cards_left_when_narrow():
     page = server_module.PAGE.read_text()
-    for true, tone in [(1.0, "favours-player"), (-1.0, "favours-dealer"), (0.0, "favours-neither")]:
-        cue = count_cue(true)[0].replace(CUE_SEPARATOR, " \\u00b7 ")   # the page writes the dot as an escape
-        assert f'"{cue}": "{tone}"' in page
+    assert "const tone = `lean-${count.lean}`;" in page                      # coloured by blackjack.count_lean
+    for lean, colour in [("player", "green"), ("house", "amber"), ("dealer", "red")]:
+        assert f".lean-{lean} {{ color: var(--{colour}); }}" in page
     assert 'grid-template-areas: "video" "stream" "game" "count" "shoe" "seats" "deck" "status";' in page  # narrow
     assert 'grid-template-areas: "game" "count" "shoe" "seats" "status";' in page                          # wide, right
     assert "fraction(count.high_left, count.high_total)" in page

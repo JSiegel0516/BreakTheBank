@@ -34,6 +34,7 @@ from ..blackjack import (
     CARDS_PER_DECK,
     COUNT_SYSTEMS,
     CountSystem,
+    count_lean,
     dealer_final_chance,
     dealer_final_odds,
     insurance,
@@ -90,7 +91,8 @@ def build_snapshot(reader: Reader, *, fps: float, stage_ms: dict[str, float], no
                    camera: dict, stream: dict, cut_card: float, game: dict | None = None) -> dict:
     """The dashboard's view of reader (its tracker, layout, count, and modes) this frame.
 
-    count: the true count as "headline" with its "cue" (hud.count_cue), the running count,
+    count: the true count as "headline" with its "cue" (hud.count_cue) and "lean" ("dealer",
+    "house", or "player": blackjack.count_lean, which the page colours), the running count,
     "cards_left" of "deck_size" (52 per deck), and the unseen tens and aces ("high_left" of
     "high_total") and aces ("aces_left" of "aces_total"), counted in copies, which match
     the grid's "left" column. cards_left is every unseen copy (DealtCards.unseen), so it is
@@ -137,7 +139,8 @@ def build_snapshot(reader: Reader, *, fps: float, stage_ms: dict[str, float], no
     return {
         "count": {
             "headline": f"{count.true:+.1f}",
-            "cue": count_cue(count.true)[0],
+            "cue": count_cue(count.true, count.system)[0],
+            "lean": count_lean(count.true, count.system),
             "running": f"{count.running:+d}",
             "divisor": f"{count.units_left:.1f}",
             "unit": "decks" if COUNT_SYSTEMS[count.system].unit_cards == CARDS_PER_DECK else "half-decks",

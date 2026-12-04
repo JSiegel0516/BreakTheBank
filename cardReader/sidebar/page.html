@@ -202,9 +202,11 @@
   .headline { display: flex; align-items: baseline; gap: .8rem; flex-wrap: wrap; }
   .true { font-size: 3.6rem; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
   .cue { font-size: 1.3rem; }
-  .favours-player { color: var(--green); }
-  .favours-dealer { color: var(--red); }
-  .favours-neither { color: var(--text); }
+  /* the count's lean (blackjack.count_lean): the player has the edge, the house is still ahead, or
+     low cards favour the dealer */
+  .lean-player { color: var(--green); }
+  .lean-house { color: var(--amber); }
+  .lean-dealer { color: var(--red); }
   /* each figure: a grey label beside a bold value; a fraction stacks its count over a thin
      line over its total, and Left may end in a grey face-down note */
   .figures { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1.8rem; margin-top: .6rem; font-size: 1.3rem; }
@@ -603,12 +605,6 @@
     if (value === 0) return "var(--grey)";
     return value > 0 ? "var(--green)" : "var(--red)";
   }
-  // hud.count_cue's texts; \u00b7 is the middle dot between the halves
-  const CUE_CLASS = {
-    "high cards left \u00b7 favours player": "favours-player",
-    "low cards left \u00b7 favours dealer": "favours-dealer",
-    "even deck": "favours-neither",
-  };
   const OUTCOME_TAG = { win: "Win", push: "Push", lose: "Lost" };
 
   let latest = null;
@@ -647,7 +643,7 @@
   // Under the headline, how it is worked out: the running count over the decks (half-decks for
   // Uston APC) left, the true count's actual divisor.
   function renderCount(count, unrevealed) {
-    const tone = CUE_CLASS[count.cue];
+    const tone = `lean-${count.lean}`;
     const faceDown = unrevealed ? `<span class="facedown">\u00b7 ${unrevealed} face down</span>` : "";
     return `
       <div class="headline ${tone}"><span class="true">${esc(count.headline)}</span>

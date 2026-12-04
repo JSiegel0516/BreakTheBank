@@ -79,7 +79,7 @@ same colours paler (see [Browser dashboard](#browser-dashboard)).
 | Amber outline | zones | the dealer's zone |
 | Light blue outline | zones | a player's zone |
 | Yellow tint | zones, edit mode | the zone you last clicked |
-| Green or red count | True Count | a positive count (high cards left, favours the player) or a negative one (low cards left, favours the dealer) |
+| Green, amber, or red count | True Count | green: the player has the edge (`favours player`); amber: high cards are left or the deck is even, but the house is still ahead (`house still ahead`); red: low cards are left (`favours dealer`). See [What the count's words mean](#what-the-counts-words-mean) |
 
 ### Keys
 
@@ -307,7 +307,7 @@ grey-green at 0, and brown below, deeper for bigger values:
 
 | On the page | Meaning |
 |---|---|
-| True count | the title names the counting system (`TRUE COUNT · Hi-Lo`); below it the true count in large type with what it means and whom it favours (`High cards left · favours player`, `Low cards left · favours dealer`, or `Even deck`), then a grey line showing how it is worked out: the running count over what the true count divides by, to one decimal (`Running +5 ÷ 1.4 decks left`, or `half-decks` in Uston APC). That divisor is the cards still in the shoe, never fewer than a quarter deck, turned into decks or half-decks (see [Seats, hands, and the count](#seats-hands-and-the-count)); at the floor the line reads `0.2 decks` or `0.5 half-decks`. Then the running count, cards left (`Left 39/52`, or `90/104` with two decks), tens and aces left (`Tens & aces 17/20`, out of 40 with two decks), and aces left (`Aces 3/4`, out of 8 with two decks). Labels are grey; values are bold, and the three fractions stack the count over a thin line over the total. Cards left is the sum of the Cards Left grid's right-hand column, and while face-down cards are still unrevealed a light grey note follows it (`Left 99/104 · 2 face down`). Tens and aces are 10, J, Q, K, and A; both figures match the Cards Left grid |
+| True count | the title names the counting system (`TRUE COUNT · Hi-Lo`); below it the true count in large type with what it means and whom it favours (`High cards left · favours player`, `High cards left · house still ahead`, `Even deck · house still ahead`, or `Low cards left · favours dealer`; see [What the count's words mean](#what-the-counts-words-mean)), then a grey line showing how it is worked out: the running count over what the true count divides by, to one decimal (`Running +5 ÷ 1.4 decks left`, or `half-decks` in Uston APC). That divisor is the cards still in the shoe, never fewer than a quarter deck, turned into decks or half-decks (see [Seats, hands, and the count](#seats-hands-and-the-count)); at the floor the line reads `0.2 decks` or `0.5 half-decks`. Then the running count, cards left (`Left 39/52`, or `90/104` with two decks), tens and aces left (`Tens & aces 17/20`, out of 40 with two decks), and aces left (`Aces 3/4`, out of 8 with two decks). Labels are grey; values are bold, and the three fractions stack the count over a thin line over the total. Cards left is the sum of the Cards Left grid's right-hand column, and while face-down cards are still unrevealed a light grey note follows it (`Left 99/104 · 2 face down`). Tens and aces are 10, J, Q, K, and A; both figures match the Cards Left grid |
 | Shoe | between True Count and Hands: a penetration bar filled by the share of the shoe dealt, with a yellow marker at the cut card and `31% dealt` and `Cut 75%` under it. Cards dealt are the shoe (52 per deck) minus the cards still in the shoe, before the true count's quarter-deck floor, so a face-down card never revealed counts as dealt. The shoe is past the cut card once the exact share dealt reaches it; the percentages under the bar are rounded only for display. Once the shoe is past the marker the bar turns amber and reads `Past the cut card: reshuffle due`. The cut card sits at `CUT_CARD` in `settings.py`, a share of the shoe between 0 and 1 (0.75: three quarters through). Below the bar: how rich the cards left are in tens and aces against an even share of them, in whole cards (`Rich +4 tens & aces` in green, `Poor −3 tens & aces` in red, `Even` in grey), and `Round 6 · 14 hands`, the round now open in this shoe and the player hands played in the rounds already closed. A round closes when the table has been clear for `ROUND_END_SECONDS` or on `R` (New round), and only if a card was placed in it; `Rescan`, `Undo`, and `Merge` change the open round and close nothing. A hand is a player seat, or one part of a split seat, that held two or more cards at some point in the round. A split seat counts each part that reached two cards; if neither did, the seat counts as one hand for the pair it held before the split. The dealer and loose cards are not hands. Under these, a chart of the count by round: a solid yellow true count line with round markers and a dashed blue running count line with smaller square markers drawn over it (so both show when the counts are equal), from a round-0 point at 0 through each closed round, with a legend above, a zero line, `R1`, `R2`, ... under the points (every few rounds, such as `R3`, `R6`, when the labels would crowd; every point stays), and each round's counting system and values in the hover text of its column, with the true count to two decimals (`Round 4 (Hi-Lo): true +1.25, running +5`). Changing the Count setting recounts the shoe in the new system, so where the system changed between rounds both lines break at a dotted line naming the new system. It fills the section's width at about 80 pixels tall and is drawn as inline SVG, with no chart library. Before the first round closes a grey note says the chart starts after the first round. `Shift+R` (New shoe) and Start game clear all of it |
 | Cards Left | under the video, turned across, or beside a portrait video (see above): one row per rank (a column when across) with its value in the counting system, a mini card per suit, and how many of that rank are left. Unseen cards are white. A card counted this round has a yellow slash and border. A card counted in an earlier round has a red cross on a darkened tile. A duplicate is ringed in magenta. With two or three decks a card with copies left is dimmed from the left by the share seen, and its hover text says so (`KH: 1 of 2 seen, locked`); the column on the right counts copies. Below it: the face-down cards never revealed |
 | Hands | one line per seat: its name (click it to rename the seat, see below), its cards in placement order (a numbered badge, then the rank and suit), its total, and for a player seat a [tip](#tips): the play the unseen cards favour, how strongly, and its lead in hundredths of a bet, or a bet tip on an empty seat. A covered card is greyed out. A player holding a pair has a `Split` button; a split seat has two lines, `<name> 1` and `<name> 2`, each with a `Join` button. Lines glow and gain tags as hands finish (see Outcome cues below). A row of tiles under a hand gives its odds from the unseen cards (see Odds row below) |
@@ -852,8 +852,8 @@ true count of +4, since half a deck is one half-deck. Hi-Opt II and Uston APC
 count aces as 0, and the reader does not adjust for them; the page shows the
 aces left beside the count instead. A positive
 true count means the remaining cards are rich in high cards (tens and aces),
-which favours the player. A negative one means low cards are left, which
-favours the dealer.
+which helps the player. A negative one means low cards are left, which helps
+the dealer.
 
 - **Cards left** is 52 per deck in the shoe (see [Decks in the shoe](#decks-in-the-shoe))
   minus the face cards seen: the unseen copies, one per card per deck. It is
@@ -879,6 +879,28 @@ favours the dealer.
   half-deck for Uston APC). Near the end of the deck, dividing by a sliver of a
   deck would make the true count huge: in Hi-Lo, with one card left and a
   running count of -1 it reads -4, not -52.
+
+#### What the count's words mean
+
+The house starts ahead: with basic strategy and the usual rules it keeps about
+half a percent of each bet. Each point of Hi-Lo true count moves roughly half a
+percent towards the player. So the player has the edge only from about +1 up,
+not from just above 0. These are rules of thumb; the exact point depends on the
+table's rules and the number of decks. The words under the true count follow
+that:
+
+| True count | Words | Colour |
+|---|---|---|
+| below 0 | `Low cards left · favours dealer` | red |
+| 0 | `Even deck · house still ahead` | amber |
+| above 0, below the player's edge | `High cards left · house still ahead` | amber |
+| at or above the player's edge | `High cards left · favours player` | green |
+
+The player's edge starts at +1 in Hi-Lo, +2 in Hi-Opt II (its points are about
+twice as big), and +1.5 in Uston APC (counted per half-deck). These values are
+`player_edge_at` in `cardReader/blackjack.py`. The empty seats' bet tip asks
+for more than an edge, so it says `Bet more` only from +2 in Hi-Lo, +4 in Hi-Opt
+II, and +3 in Uston APC (see [Tips](#tips)).
 
 ### Tips
 
