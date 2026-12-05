@@ -13,6 +13,7 @@ import pytest
 import read
 from cardReader.cards import Detection
 from cardReader.hud import Hud
+from cardReader.shoeLog import ShoeLog
 from cardReader.sidebar.server import SidebarServer
 from cardReader.tracker import TrackerConfig
 from read import STAGES, StageTimer, VideoStream, capture_time, page_key_code, reconnect
@@ -461,6 +462,60 @@ def test_page_split_and_join_reach_the_reader_and_press_no_key(monkeypatch, tmp_
 
     assert handled == [ord("q")]
     assert calls == [("split", "P1"), ("join", "P2")]
+
+
+def test_a_round_played_with_no_page_connected_scores_no_tip(monkeypatch, tmp_path):
+    shown, closed = [], []
+    show_tip, close = ShoeLog.show_tip, ShoeLog.close
+    monkeypatch.setattr(ShoeLog, "show_tip", lambda self, *tip: shown.append(tip) or show_tip(self, *tip))
+    monkeypatch.setattr(ShoeLog, "close", lambda self, count: closed.append(close(self, count)) or closed[-1])
+    layout = read.SeatLayout(3, 640, 360)
+    dealer, p1 = (layout.seats[i].polygon.mean(axis=0) for i in (0, 1))
+    table = [Detection("9C", 0.9, float(dealer[0]) - 30, float(dealer[1])),   # 17
+             Detection("8D", 0.9, float(dealer[0]) + 30, float(dealer[1])),
+             Detection("KS", 0.9, float(p1[0]) - 25, float(p1[1])),           # 19 stands and wins
+             Detection("9H", 0.9, float(p1[0]) + 25, float(p1[1]))]
+    server, _, _ = run_with_page(monkeypatch, tmp_path, {14: ["new_round"], 16: ["quit"]}, detect=lambda frame: table)
+
+    published = [hand for snapshot in server.published for hand in snapshot["hands"]]
+    published_tips = [hand["hint"] for hand in published if hand["seat"] == "P1"]
+    assert "stand" in published_tips                                 # the server published P1's tip ...
+    assert shown == []                                               # ... but no page drew it, so nothing is scored
+    (round_one,) = [shoe_round for shoe_round in closed if shoe_round]
+    assert [(record.seat, record.result, record.followed) for record in round_one.records] == [("P1", "win", None)]
+
+
+def test_the_tips_a_page_reports_drawing_reach_the_reader_and_a_bad_report_is_ignored(monkeypatch, capsys, tmp_path):
+    noted = []
+    monkeypatch.setattr(read.Reader, "note_tips", lambda self, shown: noted.append(shown))
+    tips = json.dumps([["P1", None, "hit", [2, 3]], ["P2", 1, None, [4]]])
+    posts = {2: [{"action": "tips_shown", "tips": tips}], 3: [{"action": "tips_shown", "tips": "[1, 2]"}],
+             4: ["quit"]}
+    _, handled, _ = run_with_page(monkeypatch, tmp_path, posts)
+
+    assert handled == [ord("q")]                                     # a report presses no key
+    assert noted == [[("P1", None, "hit", [2, 3]), ("P2", 1, None, [4])]]
+    assert "ignored tips '[1, 2]'" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("text", ["", "not json", "{}", '[["P1", null, "hit"]]', '[["P1", 3, "hit", [2]]]',
+                                  '[[1, null, "hit", [2]]]', '[["P1", null, 5, [2]]]', '[["P1", null, "hit", ["x"]]]'])
+def test_a_tips_report_that_is_not_a_list_of_seat_part_play_and_card_numbers_notes_nothing(tmp_path, text):
+    reader = read.Reader(read.CardTracker(), read.SeatLayout(3, 640, 360), Hud(), tmp_path / "seats.json",
+                         tmp_path / "frames")
+    reader.note_tips = lambda shown: pytest.fail("noted a bad report")
+    assert read.note_shown_tips(reader, text) is False
+
+
+def test_the_page_double_toggle_reaches_the_reader_with_its_seat_and_part_and_presses_no_key(monkeypatch, tmp_path):
+    calls = []
+    monkeypatch.setattr(read.Reader, "double_hand", lambda self, seat, part: calls.append((seat, part)))
+    posts = {2: [{"action": "double_hand", "seat": "P1", "part": "2"}], 3: [{"action": "double_hand", "seat": "P2"}],
+             4: ["quit"]}
+    _, handled, _ = run_with_page(monkeypatch, tmp_path, posts)
+
+    assert handled == [ord("q")]
+    assert calls == [("P1", "2"), ("P2", "")]                        # a one-hand line posts no part
 
 
 def test_page_merge_reaches_the_reader_with_its_numbers_and_undo_presses_u(monkeypatch, tmp_path):
@@ -1047,7 +1102,7 @@ def test_end_game_saves_the_rounds_the_reader_closed_since_the_last_frame_the_ga
     assert game.last_summary["shoe_rounds"] == [{"shoe": 1, "round": 1, "running": -1, "true": -1.02, "hands": 0,
                                                  "system": "Hi-Lo"}]
     (table,) = (tmp_path / "games").glob("*.csv")
-    assert table.read_text().splitlines()[-1] == "1,1,-1,-1.02,0"
+    assert "1,1,-1,-1.02,0" in table.read_text().splitlines()
 
 
 def test_shift_r_during_a_game_keeps_the_shoes_cards_in_the_game(monkeypatch, tmp_path):
@@ -1091,7 +1146,7 @@ def test_new_round_then_end_game_in_one_batch_saves_the_round_new_round_closes(m
     summary = games[0].last_summary
     assert [(closed["shoe"], closed["round"], closed["running"]) for closed in summary["shoe_rounds"]] == [(1, 1, -1)]
     (table,) = games_dir.glob("*.csv")
-    assert table.read_text().splitlines()[-1].startswith("1,1,-1,")
+    assert any(line.startswith("1,1,-1,") for line in table.read_text().splitlines())
     flashes = [snapshot["flash"]["text"] for snapshot in server.published if snapshot["flash"]]
     assert flashes.index("new round: numbering restarts at 1") < next(
         i for i, text in enumerate(flashes) if text.startswith("game saved"))
@@ -1106,7 +1161,8 @@ def test_actions_queued_on_a_recordings_last_frame_are_done_before_the_reader_st
     assert game.running is False and game.last_summary is not None             # End game ran, after New round
     assert [(closed["round"], closed["running"]) for closed in game.last_summary["shoe_rounds"]] == [(1, -1)]
     (table,) = (tmp_path / "games").glob("*.csv")
-    assert table.with_suffix(".png").exists() and table.read_text().splitlines()[-1].startswith("1,1,-1,")
+    assert table.with_suffix(".png").exists()
+    assert any(line.startswith("1,1,-1,") for line in table.read_text().splitlines())
 
 
 def test_end_game_sent_while_the_recording_reports_its_end_is_still_done(monkeypatch, tmp_path):
@@ -1216,7 +1272,7 @@ def test_a_count_switch_waits_behind_new_round_so_the_round_closes_in_its_own_sy
     assert games[0].last_summary["shoe_rounds"] == [{"shoe": 1, "round": 1, "running": -1, "true": -1.02,
                                                      "hands": 0, "system": "Hi-Lo"}]
     (table,) = (tmp_path / "games").glob("*.csv")
-    assert table.read_text().splitlines()[-1] == "1,1,-1,-1.02,0"
+    assert "1,1,-1,-1.02,0" in table.read_text().splitlines()
     assert server.published[-1]["count_system"]["current"] == "uston_apc"      # the switch still happened
 
 

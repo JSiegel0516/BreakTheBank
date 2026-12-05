@@ -10,11 +10,13 @@ from cardReader.gameSummary import (
     header_lines,
     mark_rows,
     render_png,
+    results_rows,
     round_ticks,
     system_runs,
     tiles,
+    tip_lines,
 )
-from cardReader.shoeLog import ShoeRound
+from cardReader.shoeLog import HandRecord, ShoeRound
 
 
 @pytest.mark.parametrize(("typed", "name"), [("ah", "AH"), ("AH", "AH"), (" 10d ", "10D"), ("td", "10D"),
@@ -160,11 +162,56 @@ def test_the_summary_is_saved_as_a_png_and_a_csv(tmp_path):
     assert "shoe_rounds" not in figures and "marks" not in figures
     rounds_at = rows.index([], 5) + 1
     assert figures["count_system"] == "Hi-Lo"                     # the system the game started in
+    assert "seat_results" not in figures and "tips" not in figures
     # the approved five columns; each round's system (Uston APC for the last) stays in the summary for the PNG
     assert rows[rounds_at] == ["shoe", "round", "running", "true", "hands"]
-    assert rows[rounds_at + 1:] == [["1", "1", "2", "2.1", "3"], ["1", "2", "-1", "-1.0", "2"],
-                                    ["2", "1", "0", "0.0", "1"]]
+    results_at = rows.index([], rounds_at) + 1
+    assert rows[rounds_at + 1:results_at - 1] == [["1", "1", "2", "2.1", "3"], ["1", "2", "-1", "-1.0", "2"],
+                                                  ["2", "1", "0", "0.0", "1"]]
     assert summary["shoe_rounds"][-1]["system"] == "Uston APC"
+    # then the results by seat and the tip figures: none, since these rounds hold no hand records
+    assert rows[results_at:] == [SEAT_COLUMNS, [], ["tips", "value"], ["hands", "0"], ["followed", "0"],
+                                 ["followed_units", "0.0"], ["ignored_units", "0.0"]]
+
+
+SEAT_COLUMNS = ["seat", "hands", "wins", "blackjacks", "pushes", "losses", "busts", "unsettled", "units"]
+
+
+def test_the_summary_sums_the_results_by_seat_and_the_tip_figures_over_every_shoe_and_saves_them(tmp_path):
+    game = started()
+    first = [ShoeRound(1, 0, 0.0, 2, records=[HandRecord("P1", None, "win", followed=True),
+                                             HandRecord("P2", None, "lose", followed=False)])]
+    game.observe(["KS"], object(), None, 1.0, rounds=first)
+    game.archive(["KS"], rounds=first)                                    # Shift+R mid-game keeps the hands
+    second = [ShoeRound(1, 0, 0.0, 2, records=[HandRecord("P1", 1, "bust", doubled=True),
+                                              HandRecord("P1", 2, None, followed=True)])]
+    summary = game.end(2.0, rounds=second)
+    assert summary["seat_results"] == [
+        {"seat": "P1", "hands": 3, "wins": 1, "blackjacks": 0, "pushes": 0, "losses": 1, "busts": 1, "unsettled": 1,
+         "units": -1.0},
+        {"seat": "P2", "hands": 1, "wins": 0, "blackjacks": 0, "pushes": 0, "losses": 1, "busts": 0, "unsettled": 0,
+         "units": -1.0}]
+    assert summary["tips"] == {"hands": 3, "followed": 2, "followed_units": 1.0, "ignored_units": -1.0}
+    assert results_rows(summary) == [["P1", "3", "1-0-1", "\u22121"], ["P2", "1", "0-0-1", "\u22121"]]
+    assert tip_lines(summary) == ["Tips followed on 2 of 3 hands (67%)", "followed +1 unit", "ignored \u22121 unit"]
+
+    table = tmp_path / "g.csv"
+    save_csv(summary, table)
+    render_png(summary, tmp_path / "g.png")
+    rows = list(csv.reader(table.open()))
+    rounds_at = rows.index(["shoe", "round", "running", "true", "hands"])
+    assert rows[rounds_at + 1:] == [["1", "1", "0", "0.0", "2"], ["2", "1", "0", "0.0", "2"], [],
+                                    SEAT_COLUMNS, ["P1", "3", "1", "0", "0", "1", "1", "1", "-1.0"],
+                                    ["P2", "1", "0", "0", "0", "1", "0", "0", "-1.0"], [],
+                                    ["tips", "value"], ["hands", "3"], ["followed", "2"], ["followed_units", "1.0"],
+                                    ["ignored_units", "-1.0"]]
+    assert (tmp_path / "g.png").read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
+
+
+def test_a_game_with_no_recorded_hand_says_so_on_the_summary():
+    summary = started().end(now=5.0)
+    assert summary["seat_results"] == [] and results_rows(summary) == []
+    assert tip_lines(summary) == ["No hand scored against the tips."]
 
 
 def test_a_summary_saved_before_rounds_were_kept_exports_with_no_rounds_beside_a_two_shoe_game(tmp_path):
@@ -174,9 +221,10 @@ def test_a_summary_saved_before_rounds_were_kept_exports_with_no_rounds_beside_a
     game.archive(["6H", "KS"])
     game.observe(["AH"], object(), None, 2.0, rounds=[ShoeRound(1, -1, -1.0, 1)])
     current = game.end(now=30.0)
-    previous = {name: value for name, value in current.items() if name != "shoe_rounds"}   # GameLog.end's old fields
+    old_fields = ("shoe_rounds", "seat_results", "tips")                   # GameLog.end's fields before each was kept
+    previous = {name: value for name, value in current.items() if name not in old_fields}
     assert [lines["shoe"] for lines in count_by_round_lines(current)] == [1, 2]
-    assert count_by_round_lines(previous) == []
+    assert count_by_round_lines(previous) == [] and results_rows(previous) == []
     for name, summary in [("current", current), ("previous", previous)]:
         render_png(summary, tmp_path / f"{name}.png")
         save_csv(summary, tmp_path / f"{name}.csv")
@@ -184,8 +232,12 @@ def test_a_summary_saved_before_rounds_were_kept_exports_with_no_rounds_beside_a
     current_rows = list(csv.reader((tmp_path / "current.csv").open()))
     previous_rows = list(csv.reader((tmp_path / "previous.csv").open()))
     header_at = current_rows.index(["shoe", "round", "running", "true", "hands"])
-    assert previous_rows == current_rows[:header_at + 1]          # the same marks and figures, then the header alone
-    assert current_rows[header_at + 1:] == [["1", "1", "0", "0.0", "2"], ["2", "1", "-1", "-1.0", "1"]]
+    assert previous_rows[:header_at + 1] == current_rows[:header_at + 1]   # the same marks and figures
+    assert current_rows[header_at + 1:header_at + 3] == [["1", "1", "0", "0.0", "2"], ["2", "1", "-1", "-1.0", "1"]]
+    # the old summary gets the rounds and seat headers alone, and zero tip figures
+    assert previous_rows[header_at:] == [["shoe", "round", "running", "true", "hands"], [], SEAT_COLUMNS, [],
+                                         ["tips", "value"], ["hands", "0"], ["followed", "0"],
+                                         ["followed_units", "0.0"], ["ignored_units", "0.0"]]
 
 
 def long_game(shoes, rounds):
@@ -301,7 +353,8 @@ def test_a_game_without_a_closed_round_saves_an_empty_rounds_table_and_draws_the
     render_png(summary, tmp_path / "g.png")
     save_csv(summary, tmp_path / "g.csv")
     rows = list(csv.reader((tmp_path / "g.csv").open()))
-    assert rows[-1] == ["shoe", "round", "running", "true", "hands"] and rows[-2] == []
+    rounds_at = rows.index(["shoe", "round", "running", "true", "hands"])
+    assert rows[rounds_at - 1] == [] and rows[rounds_at + 1] == []    # the header alone, then the seats table
 
 
 def test_the_summary_text_names_the_game_and_lists_each_mark():

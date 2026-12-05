@@ -13,7 +13,11 @@ button does exactly what its key does. Renaming a seat posts "rename_seat" with 
 seat id and the new name, which read.py passes to Reader.rename_seat. A hand's split
 and join buttons post "split_seat" and "join_seat" with the seat id, for
 Reader.split_seat and Reader.join_seat; they stand in for keys Shift+1-5, which
-have no button in the keys list. Choosing a model posts "switch_model" with its
+have no button in the keys list. A hand's Double toggle posts "double_hand" with the seat
+id and, on a line of a split seat, "part" ("1" or "2"), for Reader.double_hand; it has no
+key. Once the page has drawn the hands it posts "tips_shown" with "tips", the tips it shows
+(each player hand's "hint", by seat, part, and card numbers), for read.note_shown_tips,
+whenever they change. Choosing a model posts "switch_model" with its
 weights path, which read.LiveDetector loads. Choosing a counting system posts
 "switch_count" with its COUNT_SYSTEMS id, which read.py passes to Reader.set_count_system.
 Choosing a camera posts "switch_camera" with its number as "index", for read.switch_camera.
@@ -50,6 +54,7 @@ from ..deck import SUITS
 from ..hud import EDIT_HELP, GRID_RANKS, HIGH_RANKS, KEY_LIST, DealtCards, count_cue, seat_title
 from ..reader import Reader
 from ..seats import DEALER, MAX_PLAYERS
+from ..shoeLog import SeatResults, ShoeLog, TipFigures, signed_units, units_text
 from ..table import OTHER, Hand
 from ..tips import Tip, bet_tip, tip
 
@@ -108,7 +113,7 @@ def build_snapshot(reader: Reader, *, fps: float, stage_ms: dict[str, float], no
     ShoeCount.cards_left), their exact "dealt_share", the "cut_card" share (settings.CUT_CARD, passed
     in), whether the shoe is "past_cut", how "rich" the cards left are in tens and aces (whole cards
     above or below an even share, _richness), the open "round" number, the "hands" played in the
-    closed rounds, and the count "history" by closed round (ShoeLog.history).
+    closed rounds, the count "history" by closed round (ShoeLog.history), and the "tips" lines (_tips).
     count_system: the counting-system dropdown, {"current": the COUNT_SYSTEMS id reader counts
     in, "choices": [{"id", "name"}]}. Each grid row's "value" is its rank's value in that system.
 
@@ -159,7 +164,7 @@ def build_snapshot(reader: Reader, *, fps: float, stage_ms: dict[str, float], no
         },
         "grid": [_grid_row(rank, dealt, COUNT_SYSTEMS[count.system]) for rank in GRID_RANKS],
         "unrevealed": dealt.unrevealed,
-        "hands": [_hand(hand, dealer_labels, reader.seat_names, unseen, bet) for hand in hands],
+        "hands": [_hand(hand, dealer_labels, reader.seat_names, unseen, bet, reader.shoe_log) for hand in hands],
         "players": reader.layout.players,
         "portrait": reader.layout.height > reader.layout.width,
         "edit_help": EDIT_HELP if reader.editor.active else [],
@@ -209,7 +214,17 @@ def _shoe(reader: Reader, cut_card: float, rich: int) -> dict:
         "round": log.round,
         "hands": log.hands_played,
         "history": log.history(),
+        "tips": _tips(log.tip_figures()),
     }
+
+
+def _tips(figures: TipFigures) -> dict:
+    """The SHOE section's tips lines: the "hands" scored against the tips, how many "followed" every tip
+    and their "share" in whole percent (None with no scored hand), and the net units of the hands that
+    followed and of those that ignored a tip, as text ("+2 units", "\u22121 unit")."""
+    share = round(100 * figures.followed / figures.hands) if figures.hands else None
+    return {"hands": figures.hands, "followed": figures.followed, "share": share,
+            "followed_units": units_text(figures.followed_units), "ignored_units": units_text(figures.ignored_units)}
 
 
 def _editing(reader: Reader) -> dict | None:
@@ -244,11 +259,16 @@ def _grid_row(rank: str, dealt: DealtCards, counting: CountSystem) -> dict:
     return {"rank": rank, "value": counting.values[rank], "cards": cards, "left": left}
 
 
-def _hand(hand: Hand, dealer_labels: list[str], names: dict[str, str], unseen: list[str], bet: Tip) -> dict:
+def _hand(hand: Hand, dealer_labels: list[str], names: dict[str, str], unseen: list[str], bet: Tip,
+          log: ShoeLog) -> dict:
     """One hand's block: its seat id ("dealer", "P1", "OTHER"), the seat's display name, and its cards.
 
     part: 1 or 2 for a hand of a split seat, else None; the page shows it after the name.
     can_split: a player seat that is not split and holds a pair, so the page offers a split button.
+    can_double: a player hand of two or three cards, so the page offers its Double toggle; doubled is
+    the toggle's state in the shoe log's open round (ShoeLog.doubled), False for other hands.
+    results: the seat's results chip from the shoe's closed rounds (_results), on a player seat's
+    first line only (part None or 1), so a split seat shows it once; None without a recorded hand.
     hint and tip: only player seats get them. A player hand gets tips.tip against the unseen
     cards, which never says split for a hand of a split seat; an empty player seat gets bet,
     the bet tip for the true count (tips.bet_tip). hint is the tip's play, which names the
@@ -290,7 +310,34 @@ def _hand(hand: Hand, dealer_labels: list[str], names: dict[str, str], unseen: l
         "stand": stand_odds(hand.labels, dealer_labels, unseen) if kind == "player" else None,
         "insurance": insurance(hand.labels, unseen) if kind == "dealer" else None,
         "was": _was(kind, hand.labels, dealer_labels, unseen),
+        "can_double": kind == "player" and len(hand.cards) in (2, 3),
+        "doubled": kind == "player" and log.doubled(hand.seat, hand.part),
+        "results": _results(log.seat_results(hand.seat)) if kind == "player" and hand.part != 2 else None,
     }
+
+
+def _results(results: SeatResults | None) -> dict | None:
+    """A seat's results chip: "text", wins-pushes-losses and the net units ("4-1-3 +1.5"), and its hover
+    "title", the full breakdown ("4 wins (1 blackjack), 1 push, 3 losses (1 bust), 1 unsettled, net +1.5
+    units"). Blackjacks count as wins and busts as losses; unsettled hands show only when there are any."""
+    if results is None:
+        return None
+    parts = [_plural(results.wins, "win") + _aside(results.blackjacks, "blackjack"),
+             _plural(results.pushes, "push", "pushes"),
+             _plural(results.losses, "loss", "losses") + _aside(results.busts, "bust")]
+    if results.unsettled:
+        parts.append(f"{results.unsettled} unsettled")
+    parts.append(f"net {units_text(results.units)}")
+    return {"text": f"{results.wins}-{results.pushes}-{results.losses} {signed_units(results.units)}",
+            "title": ", ".join(parts)}
+
+
+def _plural(count: int, one: str, many: str | None = None) -> str:
+    return f"{count} {one if count == 1 else many or one + 's'}"
+
+
+def _aside(count: int, one: str) -> str:
+    return f" ({_plural(count, one)})" if count else ""
 
 
 def _tip_fields(hand_tip: Tip | None) -> dict | None:

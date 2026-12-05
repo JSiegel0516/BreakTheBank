@@ -8,6 +8,7 @@ everything in between, so it can be driven in a test without either:
     keep_going = reader.handle_key(key, frame)     # the keys listed in hud.KEY_LIST (C is read.py's)
     reader.rename_seat("P1", "Ann")                # from the browser page; "" restores P1
     reader.split_seat("P1"), reader.join_seat("P1") # from the browser page; keys Shift+1-5 toggle_split
+    reader.double_hand("P1", "2")                  # the page's Double toggle on a hand ("" for an unsplit seat)
     reader.set_count_system("uston_apc")           # from the browser page's dropdown: recounts the shoe
     reader.cycle_decks()                           # from the browser page's deck button: 1 -> 2 -> 3 -> 1
     reader.undo_last()                             # key U: take back the card placed last this round
@@ -23,12 +24,17 @@ which the true count divides by once floored and turned into decks or half-decks
 the unseen copies with the face-down cards among them named beside it.
 
 reader.shoe_log (shoeLog.ShoeLog) records each closed round of the shoe with the
-count as it ended, the counting system of that count, and the player hands it held. A round closes on
-the tracker's round_over event and on key R; Shift+R clears the record. Rescan, undo, and
-merge rewrite the open round and close nothing. Hands are noted every frame (after the tracker moves
+count as it ended, the counting system of that count, and the player hands it held, each with its
+settled result and whether the page's Double toggle marked it (double_hand). A round closes on
+the tracker's round_over event and on key R; Shift+R clears the record. Undo and merge rewrite the
+open round and close nothing; rescan drops its results and doubled marks, keeps its hands, and closes nothing.
+Hands are noted every frame (after the tracker moves
 the cards, so a frame that resizes the layout is noted with the cards' new positions), after any table
 change made between frames (a layout, split, join, or merge, a completed zone edit: a released drag or
-a right-click), and as R closes the round.
+a right-click), and as R closes the round. A card the tracker removes freezes the result of the hand it
+was in first (ShoeLog.freeze), so the hands the dealer collects keep what they settled. Each hand's
+decisions (hit, double, split, stand) are scored against the tip the page last showed for its cards,
+which the page reports once it has drawn it (note_tips).
 
 reader.seat_names maps seat ids to display names, loaded from and saved to the
 seats file and shared by every player count. They are for people only: events
@@ -199,6 +205,13 @@ class Reader:
         self.table.layout = self.editor.layout = layout
         self.editor.selected = None
 
+    def note_tips(self, shown: list[tuple[str, int | None, str | None, list[int]]]):
+        """Note the tips a page drew, so the shoe log scores each hand's next decision against the tip
+        shown for its cards (ShoeLog.show_tip). shown: (seat, part, the tip's play or None, the hand's card
+        numbers) per player hand with cards, from the page's tips_shown action (read.note_shown_tips)."""
+        for seat, part, play, orders in shown:
+            self.shoe_log.show_tip(seat, part, play, orders)
+
     def note_hands(self):
         """Note the hands on the table now in the shoe log's open round. process does this every frame,
         after the tracker update; a change to the table between frames (a layout, split, join, merge, or
@@ -212,9 +225,10 @@ class Reader:
 
         now: the frame's capture time in seconds, passed to CardTracker.update (None: one nominal frame on).
         Follows a change of frame size by rescaling the seat layout. Prints each
-        event, flashes "round over" on the overlay, clears every split and closes the shoe log's
-        round, and appends a row per event to the CSV log if there is one. The hands on the table
-        are then noted in the shoe log's open round. Returns the tracker's events for this frame."""
+        event, freezes the shoe log's result for the hand of a removed card, flashes "round over" on
+        the overlay, clears every split and closes the shoe log's round, and appends a row per event
+        to the CSV log if there is one. The hands on the table are then noted in the shoe log's open
+        round. Returns the tracker's events for this frame."""
         h, w = frame.shape[:2]
         if (w, h) != (self.layout.width, self.layout.height):
             # not set_layout: the cards still have the old frame's positions until the tracker updates,
@@ -229,6 +243,8 @@ class Reader:
             counted = event.kind in ("placed", "renamed", "merged", "counted")
             count_text = f"count {self.count.running:+d}" if counted else ""
             print(event, seat_text, count_text)
+            if event.kind == "removed":
+                self.shoe_log.freeze(card.order)
             if event.kind == "round_over":
                 self.table.clear_splits()
                 self.shoe_log.close(self.count)
@@ -280,8 +296,10 @@ class Reader:
             self.new_round()
             self.hud.flash("new round: numbering restarts at 1")
         elif k == ord("x"):
+            self.note_hands()   # the shoe log keeps hands collected by now, even those still hidden
             placed_this_round = self.tracker.rescan()
             self.table.clear_splits()
+            self.shoe_log.rescan()
             self.count = self._recount()
             print("--- rescan: this round is read again ---")
             self.hud.flash("rescan: reading this round again")
@@ -468,16 +486,47 @@ class Reader:
         return True
 
     def join_seat(self, seat: str) -> bool:
-        """Make a split seat one hand again; prints it with the seed cards and flashes it.
+        """Make a split seat one hand again; prints it with the seed cards and flashes it. The shoe log
+        drops the parts' results and doubled marks (ShoeLog.join).
         Returns False, with a message and nothing changed, when the seat is not split."""
         seeds = self.table.seeds(seat, self._seat_cards(seat))
         if not seeds:
             self.hud.flash(f"{seat} is not split", 2.5)
             return False
         self.table.join(seat)
+        self.shoe_log.join(seat)
         print(f"--- {seat} joined: {seeds[0].label} | {seeds[1].label} ---")
         self.hud.flash(f"{seat} joined")
         self.note_hands()
+        return True
+
+    def double_hand(self, seat: str, part: str = "") -> bool:
+        """Mark a player hand doubled in the shoe log's open round, or unmark it (the page's Double toggle);
+        flashes which. part: "1" or "2" for a hand of a split seat, "" for a seat that is one hand.
+
+        Returns False, with a message and nothing changed, unless the hand is a player hand on the
+        table holding two or three cards. The mark clears when the round closes, on rescan, and on join."""
+        label = f"{seat} {part}" if part else seat
+        if seat not in self.layout.names():
+            self.hud.flash(f"no seat {seat} at a {self.layout.players}-player table", 2.5)
+            return False
+        if seat == DEALER:
+            self.hud.flash("the dealer's hand cannot be doubled", 2.5)
+            return False
+        if part not in ("", "1", "2"):
+            self.hud.flash(f"{seat} has no hand {part}", 2.5)
+            return False
+        part_number = int(part) if part else None
+        hands = self.table.hands(self.tracker.round)
+        hand = next((h for h in hands if h.seat == seat and h.part == part_number), None)
+        if hand is None:
+            self.hud.flash(f"{seat} is not split" if part else f"{seat} is split", 2.5)
+            return False
+        if len(hand.cards) not in (2, 3):
+            self.hud.flash(f"{label} can double two or three cards, not {len(hand.cards)}", 2.5)
+            return False
+        doubled = self.shoe_log.double_hand(seat, part_number)
+        self.hud.flash(f"{label} doubled" if doubled else f"{label} not doubled")
         return True
 
     def toggle_split(self, seat: str) -> bool:

@@ -4,10 +4,12 @@ import io
 import numpy as np
 import pytest
 
+import settings
 from cardReader.cards import Detection
 from cardReader.hud import GRID_RANKS, DealtCards, Hud
 from cardReader.reader import LOG_HEADER, Reader
 from cardReader.seats import SeatLayout
+from cardReader.shoeLog import TipFigures
 from cardReader.tracker import CardTracker, TrackerConfig
 
 FRAME = 1 / TrackerConfig.nominal_fps  # one update() given no time
@@ -707,3 +709,720 @@ def test_a_merged_card_is_printed_with_the_count_logged_as_a_merge_row_and_flash
     row = list(csv.reader(io.StringIO(buf.getvalue())))[-1]
     assert len(row) == len(LOG_HEADER) and row[2:7] == ["merge", "2", "1", "P1", "1"]
     assert [c.label for c in tracker.round] == ["2S"] and r.count.running == 1
+
+
+def show(r, *cards, frames=1):
+    """Show cards (label, seat index, dx, dy) for `frames` frames. Returns the last frame's event kinds."""
+    dets = []
+    for label, seat, dx, dy in cards:
+        cx, cy = r.layout.seats[seat].polygon.mean(axis=0)
+        dets.append(Detection(label, 0.9, float(cx + dx), float(cy + dy)))
+    kinds = []
+    for _ in range(frames):
+        kinds = [e.kind for e in r.process(frame(), dets)]
+    return kinds
+
+
+def removing_reader(tmp_path):
+    """A reader whose tracker hides a card missing 2 frames and removes it 3 frames later."""
+    tracker = CardTracker(confirm_seconds=2 * FRAME, drop_seconds=2 * FRAME, match_dist=20, hidden_seconds=3 * FRAME)
+    return Reader(tracker, SeatLayout(3, W, H), Hud(), tmp_path / "seats.json", tmp_path / "frames")
+
+
+def records_of(r):
+    return [(record.seat, record.part, record.result, record.doubled) for record in r.shoe_log.rounds[-1].records]
+
+
+def test_a_removed_card_freezes_its_hand_and_a_removed_dealer_card_every_hand_as_the_dealer_sweeps(tmp_path):
+    r = removing_reader(tmp_path)
+    dealer = [("9C", 0, -40, 0), ("8D", 0, 0, 0), ("3S", 0, 40, 0)]                     # 20
+    p1 = [("5S", 1, -40, 0), ("6H", 1, 0, 0), ("KD", 1, 40, 0)]                         # 21: win
+    p2 = [("KS", 2, -25, 0), ("9H", 2, 25, 0)]                                          # 19: lose
+    show(r, *dealer, *p1, *p2, frames=2)
+    assert show(r, *dealer[:2], *p1, *p2, frames=5) == ["removed"]                     # the 3S is swept first
+    # the dealer now shows 17, so P2 would win and, once the KD goes, P1's 11 would lose
+    assert show(r, *dealer[:2], *p1[:2], *p2, frames=5) == ["removed"]
+    show(r, frames=5)                                                                   # the rest is swept
+    kinds = []
+    while "round_over" not in kinds and r.tracker.frame < 200:
+        kinds = [e.kind for e in r.process(frame(), [])]
+    assert records_of(r) == [("P1", None, "win", False), ("P2", None, "lose", False)]
+
+
+def test_a_busted_split_part_collected_mid_round_keeps_its_bust_and_the_collapsed_row_records_nothing(tmp_path):
+    r = removing_reader(tmp_path)
+    dealer = [("9C", 0, 0, 0)]
+    pair = [("8S", 1, -25, 0), ("8H", 1, 25, 0)]
+    show(r, *dealer, *pair, frames=2)
+    r.split_seat("P1")
+    first = [("KD", 1, -25, 40), ("5C", 1, -45, 15)]                                    # part 1: 23, bust
+    second = [("3C", 1, 25, 40)]                                                        # part 2: 11
+    show(r, *dealer, *pair, *first, *second, frames=2)
+    assert [(h.part, h.labels) for h in r.table.hands(r.tracker.round) if h.seat == "P1"] == [
+        (1, ["8S", "KD", "5C"]), (2, ["8H", "3C"])]
+    show(r, *dealer, pair[1], *second, frames=5)                                        # the dealer collects part 1
+    assert r.table.splits == {}                                                         # its seed left: one row again
+    show(r, *dealer, ("8D", 0, 40, 0), pair[1], *second, ("9S", 1, 45, 20), frames=2)   # the row draws to 20 against 17
+    r.new_round()
+    assert records_of(r) == [("P1", 1, "bust", False), ("P1", 2, None, False)]
+
+
+@pytest.mark.parametrize("close", ["new round", "round over"])
+def test_x_after_a_split_part_was_collected_counts_it_unsettled_beside_the_other_read_again(tmp_path, close):
+    r = removing_reader(tmp_path)
+    dealer = [("9C", 0, 0, 0), ("8D", 0, 40, 0)]                                        # 17
+    pair = [("8S", 1, -25, 0), ("8H", 1, 25, 0)]
+    show(r, *dealer, *pair, frames=2)
+    r.split_seat("P1")
+    first = [("KD", 1, -25, 40), ("5C", 1, -45, 15)]                                    # part 1: 23, bust
+    second = [("KH", 1, 25, 40)]                                                        # part 2: 18
+    show(r, *dealer, *pair, *first, *second, frames=2)
+    assert [len(h.cards) for h in r.table.hands(r.tracker.round) if h.seat == "P1"] == [3, 2]
+    show(r, *dealer, pair[1], *second, frames=5)                                        # the dealer collects part 1
+    r.handle_key(ord("x"), frame())
+    show(r, *dealer, pair[1], *second, frames=2)                                        # 18 read again: it wins
+    if close == "new round":
+        r.new_round()
+    else:
+        kinds = []
+        while "round_over" not in kinds and r.tracker.frame < 200:
+            kinds = [e.kind for e in r.process(frame(), [])]
+    # the busted part was collected before the rescan: still a hand, unsettled; the hand read again wins
+    assert records_of(r) == [("P1", 1, None, False), ("P1", None, "win", False)]
+    assert r.shoe_log.hands_played == 2 and r.shoe_log.seat_results("P1").units == 1
+
+
+@pytest.mark.parametrize("close", ["new round", "round over"])
+def test_x_while_a_split_part_lies_hidden_counts_it_unsettled_beside_the_other_read_again(tmp_path, close):
+    tracker = CardTracker(confirm_seconds=2 * FRAME, drop_seconds=2 * FRAME, match_dist=20,
+                          hidden_seconds=settings.HIDDEN_SECONDS)                       # the default hidden window
+    r = Reader(tracker, SeatLayout(3, W, H), Hud(), tmp_path / "seats.json", tmp_path / "frames")
+    dealer = [("9C", 0, 0, 0), ("8D", 0, 40, 0)]                                        # 17
+    pair = [("8S", 1, -25, 0), ("8H", 1, 25, 0)]
+    show(r, *dealer, *pair, frames=2)
+    r.split_seat("P1")
+    first = [("KD", 1, -25, 40), ("5C", 1, -45, 15)]                                    # part 1: 23, bust
+    second = [("KH", 1, 25, 40)]                                                        # part 2: 18
+    show(r, *dealer, *pair, *first, *second, frames=2)
+    kinds = show(r, *dealer, pair[1], *second, frames=round(3 / FRAME))                 # part 1 picked up 3 s ago
+    assert "removed" not in kinds and all(card.hidden for card in r.tracker.round if card.label in ("8S", "KD", "5C"))
+    r.handle_key(ord("x"), frame())
+    show(r, *dealer, pair[1], *second, frames=2)                                        # 18 read again: it wins
+    if close == "new round":
+        r.new_round()
+    else:
+        kinds = []
+        while "round_over" not in kinds and r.tracker.frame < 400:
+            kinds = [e.kind for e in r.process(frame(), [])]
+    assert records_of(r) == [("P1", 1, None, False), ("P1", None, "win", False)]
+    assert r.shoe_log.hands_played == 2 and r.shoe_log.seat_results("P1").units == 1
+
+
+SECOND = round(1 / FRAME)   # frames in a second at the nominal rate
+
+
+def split_eights_then_rescan(tmp_path):
+    """A reader on settings.py's tracker settings, with P1's eights split and each part on 18 against the
+    dealer's 17, then X pressed. Returns (reader, the dealer's cards, P1's four cards)."""
+    r = Reader(CardTracker(TrackerConfig.from_settings(settings, W)), SeatLayout(3, W, H), Hud(),
+               tmp_path / "seats.json", tmp_path / "frames")
+    dealer = [("9C", 0, 0, 0), ("8D", 0, 40, 0)]
+    pair = [("8S", 1, -25, 0), ("8H", 1, 25, 0)]
+    show(r, *dealer, *pair, frames=SECOND)
+    r.split_seat("P1")
+    p1 = [*pair, ("KD", 1, -25, 40), ("KH", 1, 25, 40)]
+    show(r, *dealer, *p1, frames=SECOND)
+    assert [len(h.cards) for h in r.table.hands(r.tracker.round) if h.seat == "P1"] == [2, 2]
+    r.handle_key(ord("x"), frame())                                                     # clears the split
+    return r, dealer, p1
+
+
+def close_round(r, close):
+    if close == "new round":
+        r.new_round()
+        return
+    kinds = []
+    while "round_over" not in kinds and r.tracker.frame < 2000:
+        kinds = [e.kind for e in r.process(frame(), [])]
+
+
+@pytest.mark.parametrize("close", ["new round", "round over"])
+def test_a_split_read_again_one_card_late_still_counts_its_parts_unsettled_and_not_the_row(tmp_path, close):
+    r, dealer, p1 = split_eights_then_rescan(tmp_path)
+    show(r, *dealer, *p1[:3], frames=SECOND)                                            # the KH obscured a moment
+    assert [h.labels for h in r.table.hands(r.tracker.round) if h.seat == "P1"] == [["8S", "8H", "KD"]]   # 26
+    show_tips(r, {("P1", None): "stand"})
+    show(r, *dealer, *p1, frames=SECOND)                                                # then all four: the split
+    close_round(r, close)
+    assert followed_of(r) == [(1, None, None), (2, None, None)]
+    assert r.shoe_log.hands_played == 2 and r.shoe_log.seat_results("P1").units == 0
+
+
+@pytest.mark.parametrize("close", ["new round", "round over"])
+def test_a_split_read_again_and_collected_a_card_at_a_time_still_counts_its_parts_unsettled(tmp_path, close):
+    r, dealer, p1 = split_eights_then_rescan(tmp_path)
+    show(r, *dealer, *p1, frames=SECOND)                                                # all four read again
+    for left in (3, 2, 1, 0):                                                           # the dealer takes one at a time
+        kinds = show(r, *dealer, *p1[:left], frames=7 * SECOND)
+        assert len([h for h in r.table.hands(r.tracker.round) if h.seat == "P1"][0].cards) == left, kinds
+    close_round(r, close)
+    assert followed_of(r) == [(1, None, None), (2, None, None)]
+    assert r.shoe_log.hands_played == 2 and r.shoe_log.seat_results("P1").units == 0
+
+
+@pytest.mark.parametrize("close", ["new round", "round over"])
+def test_a_split_read_again_with_a_draw_corrected_still_counts_its_parts_unsettled(tmp_path, close):
+    r, dealer, p1 = split_eights_then_rescan(tmp_path)
+    corrected = [*p1[:3], ("9H", 1, 25, 40)]                                            # the KH was a 9H
+    show(r, *dealer, *corrected, frames=SECOND)
+    assert [h.labels for h in r.table.hands(r.tracker.round) if h.seat == "P1"] == [["8S", "8H", "KD", "9H"]]   # 35
+    close_round(r, close)
+    assert followed_of(r) == [(1, None, None), (2, None, None)]                         # both seeds read again
+    assert r.shoe_log.hands_played == 2 and r.shoe_log.seat_results("P1").units == 0
+
+
+@pytest.mark.parametrize("close", ["new round", "round over"])
+def test_a_second_rescan_that_corrects_a_seed_records_the_one_hand_it_reads(tmp_path, close):
+    r, dealer, p1 = split_eights_then_rescan(tmp_path)
+    show(r, *dealer, *p1, frames=SECOND)                                                # the first rescan: the split
+    r.handle_key(ord("x"), frame())
+    corrected = [p1[0], ("3H", 1, 25, 0), *p1[2:]]                                      # the 8H was a 3H: no pair
+    show(r, *dealer, *corrected, frames=SECOND)
+    assert [h.labels for h in r.table.hands(r.tracker.round) if h.seat == "P1"] == [["8S", "3H", "KD", "KH"]]   # 31
+    close_round(r, close)
+    assert followed_of(r) == [(None, "bust", None)]
+    assert r.shoe_log.hands_played == 1 and r.shoe_log.seat_results("P1").units == -1
+
+
+@pytest.mark.parametrize("close", ["new round", "round over"])
+def test_a_part_collected_during_a_reread_still_counts_when_a_later_rescan_reads_the_other(tmp_path, close):
+    r, dealer, p1 = split_eights_then_rescan(tmp_path)
+    show(r, *dealer, *p1, frames=SECOND)                                                # the first rescan: the split
+    survivors = [p1[1], p1[3]]                                                          # 8H and KH: 18
+    show(r, *dealer, *survivors, frames=7 * SECOND)                                     # 8S and KD collected
+    assert sorted(card.label for card in r.tracker.round) == ["8D", "8H", "9C", "KH"]
+    r.handle_key(ord("x"), frame())
+    show(r, *dealer, *survivors, frames=SECOND)                                         # 18 read again: it wins
+    close_round(r, close)
+    assert followed_of(r) == [(1, None, None), (None, "win", None)]                     # part 1 collected, unsettled
+    assert r.shoe_log.hands_played == 2 and r.shoe_log.seat_results("P1").units == 1
+
+
+@pytest.mark.parametrize("close", ["new round", "round over"])
+def test_a_part_hidden_during_a_reread_still_counts_when_a_later_rescan_reads_the_other(tmp_path, close):
+    r = Reader(CardTracker(TrackerConfig.from_settings(settings, W)), SeatLayout(3, W, H), Hud(),
+               tmp_path / "seats.json", tmp_path / "frames")
+    dealer = [("9C", 0, 0, 0), ("8D", 0, 40, 0)]                                        # 17
+    pair = [("8S", 1, -25, 0), ("8H", 1, 25, 0)]
+    show(r, *dealer, *pair, frames=SECOND)
+    r.split_seat("P1")
+    bust, standing = [pair[0], ("KD", 1, -25, 40), ("5C", 1, -45, 15)], [pair[1], ("KH", 1, 25, 40)]   # 23 and 18
+    show(r, *dealer, *bust, *standing, frames=SECOND)
+    r.handle_key(ord("x"), frame())
+    show(r, *dealer, *bust, *standing, frames=SECOND)                                   # one row of all five
+    show(r, *dealer, *standing, frames=3 * SECOND)                                      # the bust picked up 3 s ago
+    assert sorted(card.label for card in r.tracker.round if card.hidden) == ["5C", "8S", "KD"]
+    r.handle_key(ord("x"), frame())
+    show(r, *dealer, *standing, frames=SECOND)                                          # 18 read again: it wins
+    close_round(r, close)
+    assert followed_of(r) == [(1, None, None), (None, "win", None)]                     # the bust collected, unsettled
+    assert r.shoe_log.hands_played == 2 and r.shoe_log.seat_results("P1").units == 1
+
+
+@pytest.mark.parametrize("close", ["new round", "round over"])
+@pytest.mark.parametrize("timing", ["read so at once", "renamed later"])
+def test_a_seed_corrected_to_another_suit_keeps_the_split_read_back_as_one_row(tmp_path, timing, close):
+    r, dealer, p1 = split_eights_then_rescan(tmp_path)
+    corrected = [p1[0], ("8C", 1, 25, 0), *p1[2:]]                                      # the 8H was an 8C: still a pair
+    if timing == "renamed later":
+        show(r, *dealer, *p1, frames=SECOND)                                            # read as 8H first ...
+        order = {card.label: card.order for card in r.tracker.round}["8H"]
+        show(r, *dealer, *corrected, frames=3 * SECOND)                                 # ... then renamed in place
+        assert {card.order: card.label for card in r.tracker.round}[order] == "8C"
+    else:
+        show(r, *dealer, *corrected, frames=SECOND)
+    assert [h.labels for h in r.table.hands(r.tracker.round) if h.seat == "P1"] == [["8S", "8C", "KD", "KH"]]
+    close_round(r, close)
+    assert followed_of(r) == [(1, None, None), (2, None, None)]
+    assert r.shoe_log.hands_played == 2 and r.shoe_log.seat_results("P1").units == 0
+
+
+@pytest.mark.parametrize("close", ["new round", "round over"])
+def test_a_part_whose_seed_was_corrected_to_another_suit_is_still_the_one_collected(tmp_path, close):
+    r, dealer, p1 = split_eights_then_rescan(tmp_path)
+    corrected = [p1[0], ("8C", 1, 25, 0), *p1[2:]]
+    show(r, *dealer, *corrected, frames=SECOND)
+    first = [p1[0], p1[2]]                                                              # 8S and KD: 18
+    show(r, *dealer, *first, frames=7 * SECOND)                                         # part 2 (8C, KH) collected
+    r.handle_key(ord("x"), frame())
+    show(r, *dealer, *first, frames=SECOND)                                             # 18 read again: it wins
+    close_round(r, close)
+    assert followed_of(r) == [(2, None, None), (None, "win", None)]
+    assert r.shoe_log.hands_played == 2 and r.shoe_log.seat_results("P1").units == 1
+
+
+@pytest.mark.parametrize("close", ["new round", "round over"])
+def test_a_draw_collected_before_a_rescan_leaves_the_split_read_back_with_both_seeds(tmp_path, close):
+    r = Reader(CardTracker(TrackerConfig.from_settings(settings, W)), SeatLayout(3, W, H), Hud(),
+               tmp_path / "seats.json", tmp_path / "frames")
+    dealer = [("9C", 0, 0, 0), ("8D", 0, 40, 0)]                                        # 17
+    pair = [("8S", 1, -25, 0), ("8H", 1, 25, 0)]
+    show(r, *dealer, *pair, frames=SECOND)
+    r.split_seat("P1")
+    show(r, *dealer, *pair, ("KD", 1, -25, 40), ("KH", 1, 25, 40), frames=SECOND)      # 18 and 18
+    left = [*pair, ("KH", 1, 25, 40)]
+    show(r, *dealer, *left, frames=7 * SECOND)                                          # the KD collected first
+    assert sorted(card.label for card in r.tracker.round) == ["8D", "8H", "8S", "9C", "KH"]
+    r.handle_key(ord("x"), frame())
+    show(r, *dealer, *left, frames=SECOND)                                              # one row: 8S 8H KH
+    close_round(r, close)
+    assert followed_of(r) == [(1, None, None), (2, None, None)]                         # both seeds still there
+    assert r.shoe_log.hands_played == 2 and r.shoe_log.seat_results("P1").units == 0
+
+
+@pytest.mark.parametrize("close", ["new round", "round over"])
+@pytest.mark.parametrize(("draws", "seconds"), [("removed", 7), ("hidden", 3)])   # past or within HIDDEN_SECONDS
+def test_both_draws_collected_before_a_rescan_leave_the_seeds_as_the_split_not_a_new_hand(tmp_path, draws, seconds,
+                                                                                          close):
+    r = Reader(CardTracker(TrackerConfig.from_settings(settings, W)), SeatLayout(3, W, H), Hud(),
+               tmp_path / "seats.json", tmp_path / "frames")
+    dealer = [("9C", 0, 0, 0), ("8D", 0, 40, 0)]                                        # 17
+    pair = [("8S", 1, -25, 0), ("8H", 1, 25, 0)]
+    show(r, *dealer, *pair, frames=SECOND)
+    r.split_seat("P1")
+    show(r, *dealer, *pair, ("KD", 1, -25, 40), ("KH", 1, 25, 40), frames=SECOND)      # 18 and 18
+    show(r, *dealer, *pair, frames=seconds * SECOND)                                    # both draws picked up first
+    on_table = {card.label: card.hidden for card in r.tracker.round}
+    if draws == "removed":
+        assert sorted(on_table) == ["8D", "8H", "8S", "9C"]
+    else:
+        assert on_table["KD"] and on_table["KH"] and not on_table["8S"]                  # still hidden, not removed
+    r.handle_key(ord("x"), frame())
+    show(r, *dealer, *pair, frames=SECOND)                                              # the eights left behind
+    close_round(r, close)
+    assert followed_of(r) == [(1, None, None), (2, None, None)]                         # no new hand of 16
+    assert r.shoe_log.hands_played == 2 and r.shoe_log.seat_results("P1").units == 0
+
+
+@pytest.mark.parametrize("close", ["new round", "round over"])
+def test_draws_picked_up_from_a_reread_split_leave_the_seeds_as_the_split_at_the_next_rescan(tmp_path, close):
+    r, dealer, p1 = split_eights_then_rescan(tmp_path)
+    show(r, *dealer, *p1, frames=SECOND)                                                # the first rescan: the split
+    eights = p1[:2]
+    show(r, *dealer, *eights, frames=3 * SECOND)                                        # both kings picked up
+    on_table = {card.label: card.hidden for card in r.tracker.round}
+    assert on_table["KD"] and on_table["KH"] and not on_table["8S"]                      # still hidden, not removed
+    r.handle_key(ord("x"), frame())
+    show(r, *dealer, *eights, frames=SECOND)                                            # the eights left behind
+    close_round(r, close)
+    assert followed_of(r) == [(1, None, None), (2, None, None)]
+    assert r.shoe_log.hands_played == 2 and r.shoe_log.seat_results("P1").units == 0
+
+
+@pytest.mark.parametrize("close", ["new round", "round over"])
+@pytest.mark.parametrize("rescans", [2, 3])
+@pytest.mark.parametrize(("draw", "seconds"), [("removed", 7), ("hidden", 3)])
+def test_a_draw_corrected_at_the_rescan_and_picked_up_leaves_the_seeds_as_the_split(tmp_path, draw, seconds, rescans,
+                                                                                    close):
+    r = Reader(CardTracker(TrackerConfig.from_settings(settings, W)), SeatLayout(3, W, H), Hud(),
+               tmp_path / "seats.json", tmp_path / "frames")
+    dealer = [("9C", 0, 0, 0), ("8D", 0, 40, 0)]                                        # 17
+    pair = [("8S", 1, -25, 0), ("8H", 1, 25, 0)]
+    show(r, *dealer, *pair, frames=SECOND)
+    r.split_seat("P1")
+    show(r, *dealer, *pair, ("KD", 1, -25, 40), frames=SECOND)                          # part 1 draws, read as KD
+    r.handle_key(ord("x"), frame())
+    show(r, *dealer, *pair, ("4D", 1, -25, 40), frames=SECOND)                          # read again: a 4D
+    show(r, *dealer, *pair, frames=seconds * SECOND)                                    # the 4D picked up
+    assert ("4D" in {card.label for card in r.tracker.round}) == (draw == "hidden")
+    for _ in range(rescans - 1):                                                        # the second, then any third
+        r.handle_key(ord("x"), frame())
+        show(r, *dealer, *pair, frames=SECOND)                                          # the eights left behind
+    close_round(r, close)
+    assert followed_of(r) == [(1, None, None)]                                          # part 1, unsettled
+    assert r.shoe_log.hands_played == 1 and r.shoe_log.seat_results("P1").units == 0
+
+
+@pytest.mark.parametrize("close", ["new round", "round over"])
+def test_a_starting_card_read_back_late_takes_its_place_from_a_draw_of_its_rank(tmp_path, close):
+    r = Reader(CardTracker(TrackerConfig.from_settings(settings, W)), SeatLayout(3, W, H), Hud(),
+               tmp_path / "seats.json", tmp_path / "frames")
+    dealer = [("10C", 0, 0, 0), ("7S", 0, 40, 0)]                                       # 17
+    pair = [("8S", 1, -25, 0), ("8H", 1, 25, 0)]
+    show(r, *dealer, *pair, frames=SECOND)
+    r.split_seat("P1")
+    draws = [("8C", 1, -25, 40), ("8D", 1, 25, 40)]                                     # 16 and 16
+    show(r, *dealer, *pair, *draws, frames=SECOND)
+    r.handle_key(ord("x"), frame())
+    show(r, *dealer, pair[0], *draws, frames=SECOND)                                    # the 8H covered a moment ...
+    show(r, *dealer, *pair, *draws, frames=SECOND)                                      # ... then read again too
+    show(r, *dealer, *pair, draws[1], frames=7 * SECOND)                                # the 8C collected
+    assert "8C" not in {card.label for card in r.tracker.round}
+    r.handle_key(ord("x"), frame())
+    show(r, *dealer, *pair, draws[1], frames=SECOND)                                    # both starting eights remain
+    close_round(r, close)
+    assert followed_of(r) == [(1, None, None), (2, None, None)]
+    assert r.shoe_log.hands_played == 2 and r.shoe_log.seat_results("P1").units == 0
+
+
+@pytest.mark.parametrize("close", ["new round", "round over"])
+def test_a_starting_card_corrected_in_place_takes_its_place_from_a_draw_of_its_rank(tmp_path, close):
+    r = Reader(CardTracker(TrackerConfig.from_settings(settings, W)), SeatLayout(3, W, H), Hud(),
+               tmp_path / "seats.json", tmp_path / "frames")
+    dealer = [("10C", 0, 0, 0), ("7S", 0, 40, 0)]                                       # 17
+    pair = [("8S", 1, -25, 0), ("8H", 1, 25, 0)]
+    show(r, *dealer, *pair, frames=SECOND)
+    r.split_seat("P1")
+    draws = [("8C", 1, -25, 40), ("8D", 1, 25, 40)]                                     # 16 and 16
+    show(r, *dealer, *pair, *draws, frames=SECOND)
+    r.handle_key(ord("x"), frame())
+    show(r, *dealer, pair[0], ("9H", 1, 25, 0), *draws, frames=SECOND)                  # the 8H read as a 9H ...
+    order = {card.label: card.order for card in r.tracker.round}["9H"]
+    show(r, *dealer, *pair, *draws, frames=3 * SECOND)                                  # ... then corrected in place
+    assert {card.order: card.label for card in r.tracker.round}[order] == "8H"
+    show(r, *dealer, *pair, draws[1], frames=7 * SECOND)                                # the 8C collected
+    assert "8C" not in {card.label for card in r.tracker.round}
+    r.handle_key(ord("x"), frame())
+    show(r, *dealer, *pair, draws[1], frames=SECOND)                                    # both starting eights remain
+    close_round(r, close)
+    assert followed_of(r) == [(1, None, None), (2, None, None)]
+    assert r.shoe_log.hands_played == 2 and r.shoe_log.seat_results("P1").units == 0
+
+
+@pytest.mark.parametrize("close", ["new round", "round over"])
+@pytest.mark.parametrize("confirmed", [["8S", "8H", "8C", "8D"], ["8H", "8C", "8D", "8S"]])
+def test_a_starting_card_collected_during_a_reread_keeps_its_place_from_a_draw_of_its_rank(tmp_path, confirmed,
+                                                                                         close):
+    r = Reader(CardTracker(TrackerConfig.from_settings(settings, W)), SeatLayout(3, W, H), Hud(),
+               tmp_path / "seats.json", tmp_path / "frames")
+    dealer = [("10C", 0, 0, 0), ("7S", 0, 40, 0)]                                       # 17
+    pair = [("8S", 1, -25, 0), ("8H", 1, 25, 0)]
+    show(r, *dealer, *pair, frames=SECOND)
+    r.split_seat("P1")
+    draws = [("8C", 1, -25, 40), ("8D", 1, 25, 40)]                                     # read as 8C and 8D
+    show(r, *dealer, *pair, *draws, frames=SECOND)
+    r.handle_key(ord("x"), frame())
+    by_label = {card[0]: card for card in [*pair, *draws]}
+    show(r, *dealer, *[by_label[label] for label in confirmed], frames=SECOND)          # read again in this order
+    placed = sorted((card for card in r.tracker.round if card.label in by_label), key=lambda card: card.order)
+    assert [card.label for card in placed] == confirmed
+    show(r, *dealer, pair[0], *draws, frames=7 * SECOND)                                # the 8H collected
+    assert "8H" not in {card.label for card in r.tracker.round}
+    order = {card.label: card.order for card in r.tracker.round}["8C"]
+    show(r, *dealer, pair[0], ("3C", 1, -25, 40), draws[1], frames=3 * SECOND)          # the 8C was a 3C
+    assert {card.order: card.label for card in r.tracker.round}[order] == "3C"
+    close_round(r, close)
+    assert followed_of(r) == [(1, None, None), (2, None, None)]                         # no win for 8S 3C 8D
+    assert r.shoe_log.hands_played == 2 and r.shoe_log.seat_results("P1").units == 0
+
+
+@pytest.mark.parametrize("close", ["new round", "round over"])
+def test_the_fourth_card_of_a_rank_read_back_with_a_split_is_a_draw_not_a_seed(tmp_path, close):
+    r = Reader(CardTracker(TrackerConfig.from_settings(settings, W)), SeatLayout(3, W, H), Hud(),
+               tmp_path / "seats.json", tmp_path / "frames")
+    dealer = [("10C", 0, 0, 0), ("7S", 0, 40, 0)]                                       # 17
+    pair = [("8S", 1, -25, 0), ("8H", 1, 25, 0)]
+    show(r, *dealer, *pair, frames=SECOND)
+    r.split_seat("P1")
+    eights = [*pair, ("8C", 1, -25, 40), ("8D", 1, 25, 40)]                             # 16 and 16
+    show(r, *dealer, *eights, frames=SECOND)
+    r.handle_key(ord("x"), frame())
+    show(r, *dealer, *eights, frames=SECOND)                                            # the four eights, in order
+    show(r, *dealer, *eights[:3], frames=7 * SECOND)                                    # the 8D collected
+    assert "8D" not in {card.label for card in r.tracker.round}
+    r.handle_key(ord("x"), frame())
+    show(r, *dealer, *eights[:3], frames=SECOND)                                        # both starting eights remain
+    close_round(r, close)
+    assert followed_of(r) == [(1, None, None), (2, None, None)]
+    assert r.shoe_log.hands_played == 2 and r.shoe_log.seat_results("P1").units == 0
+
+
+@pytest.mark.parametrize("close", ["new round", "round over"])
+def test_a_surviving_part_that_lost_a_draw_is_recorded_once_when_read_again(tmp_path, close):
+    r = Reader(CardTracker(TrackerConfig.from_settings(settings, W)), SeatLayout(3, W, H), Hud(),
+               tmp_path / "seats.json", tmp_path / "frames")
+    dealer = [("9C", 0, 0, 0), ("8D", 0, 40, 0)]                                        # 17
+    pair = [("8S", 1, -25, 0), ("8H", 1, 25, 0)]
+    show(r, *dealer, *pair, frames=SECOND)
+    r.split_seat("P1")
+    left, right = [pair[0], ("KD", 1, -25, 40)], [pair[1], ("2D", 1, 25, 40), ("KH", 1, 45, 20)]   # 18 and 20
+    show(r, *dealer, *left, *right, frames=SECOND)
+    survivors = [pair[1], ("KH", 1, 45, 20)]
+    show(r, *dealer, *left, *survivors, frames=7 * SECOND)                              # the 2D swept first
+    show(r, *dealer, *survivors, frames=7 * SECOND)                                     # then the left part
+    assert sorted(card.label for card in r.tracker.round) == ["8D", "8H", "9C", "KH"]
+    r.handle_key(ord("x"), frame())
+    show(r, *dealer, *survivors, frames=SECOND)                                         # 18 read again: it wins
+    close_round(r, close)
+    assert followed_of(r) == [(1, None, None), (None, "win", None)]                     # the right part once
+    assert r.shoe_log.hands_played == 2 and r.shoe_log.seat_results("P1").units == 1
+
+
+@pytest.mark.parametrize("close", ["new round", "round over"])
+def test_a_surviving_part_drawing_the_collected_seeds_rank_is_not_taken_for_the_split(tmp_path, close):
+    r = Reader(CardTracker(TrackerConfig.from_settings(settings, W)), SeatLayout(3, W, H), Hud(),
+               tmp_path / "seats.json", tmp_path / "frames")
+    dealer = [("9C", 0, 0, 0), ("8D", 0, 40, 0)]                                        # 17
+    pair = [("8S", 1, -25, 0), ("8H", 1, 25, 0)]
+    show(r, *dealer, *pair, frames=SECOND)
+    r.split_seat("P1")
+    bust, second = [pair[0], ("KD", 1, -25, 40), ("5C", 1, -45, 15)], [pair[1], ("8C", 1, 25, 40)]   # 23 and 16
+    show(r, *dealer, *bust, *second, frames=SECOND)
+    show(r, *dealer, *second, frames=7 * SECOND)                                        # the bust collected
+    assert sorted(card.label for card in r.tracker.round) == ["8C", "8D", "8H", "9C"]
+    r.handle_key(ord("x"), frame())
+    show(r, *dealer, *second, frames=SECOND)
+    show(r, *dealer, *second, ("3C", 1, 45, 20), frames=SECOND)                         # part 2 hits to 19
+    close_round(r, close)
+    assert followed_of(r) == [(1, None, None), (None, "win", None)]                     # the 8C was no seed
+    assert r.shoe_log.hands_played == 2 and r.shoe_log.seat_results("P1").units == 1
+
+
+def split_eights_drawing_once_then_rescan_and_reread(tmp_path):
+    """P1's eights split, part 1 drawing a KD against the dealer's 17, then X pressed and the three cards read
+    again as one row. Returns (reader, the dealer's cards, P1's three cards)."""
+    r = Reader(CardTracker(TrackerConfig.from_settings(settings, W)), SeatLayout(3, W, H), Hud(),
+               tmp_path / "seats.json", tmp_path / "frames")
+    dealer = [("9C", 0, 0, 0), ("8D", 0, 40, 0)]
+    pair = [("8S", 1, -25, 0), ("8H", 1, 25, 0)]
+    show(r, *dealer, *pair, frames=SECOND)
+    r.split_seat("P1")
+    p1 = [*pair, ("KD", 1, -25, 40)]
+    show(r, *dealer, *p1, frames=SECOND)
+    r.handle_key(ord("x"), frame())
+    show(r, *dealer, *p1, frames=SECOND)                                                # the KD placed last
+    assert [h.labels for h in r.table.hands(r.tracker.round) if h.seat == "P1"] == [["8S", "8H", "KD"]]
+    return r, dealer, p1
+
+
+@pytest.mark.parametrize("close", ["new round", "round over"])
+@pytest.mark.parametrize("correction", ["merge", "undo"])
+def test_undo_or_merge_of_the_card_that_made_a_reread_a_split_reads_the_row_again(tmp_path, correction, close):
+    r, dealer, p1 = split_eights_drawing_once_then_rescan_and_reread(tmp_path)
+    order = {card.label: card.order for card in r.tracker.round}
+    if correction == "merge":                                                           # the 8H was the 8S read twice
+        assert r.merge_cards(str(order["8H"]), str(order["8S"]))
+        left, result, units = [p1[0], p1[2]], "win", 1                                  # 18
+    else:                                                                               # the KD was no card
+        assert r.undo_last().label == "KD"
+        left, result, units = p1[:2], "lose", -1                                        # 16
+    show(r, *dealer, *left, frames=SECOND)
+    close_round(r, close)
+    assert followed_of(r) == [(None, result, None)]
+    assert r.shoe_log.hands_played == 1 and r.shoe_log.seat_results("P1").units == units
+
+
+@pytest.mark.parametrize("close", ["new round", "round over"])
+@pytest.mark.parametrize(("renamed", "read_as", "records", "units"), [
+    ("8H", ("3H", 1, 25, 0), [(None, "win", None)], 1),           # a seed: no pair after all, a winning 21
+    ("KD", ("9D", 1, -25, 40), [(1, None, None)], 0),             # a draw: still the split, its part unsettled
+])
+def test_a_tracker_rename_during_a_reread_reads_the_row_again_only_when_a_seed_changes(tmp_path, renamed, read_as,
+                                                                                    records, units, close):
+    r, dealer, p1 = split_eights_drawing_once_then_rescan_and_reread(tmp_path)
+    order = {card.label: card.order for card in r.tracker.round}[renamed]
+    corrected = [read_as if card[0] == renamed else card for card in p1]
+    show(r, *dealer, *corrected, frames=3 * SECOND)                                    # the vote corrects the card
+    assert {card.order: card.label for card in r.tracker.round}[order] == read_as[0]   # renamed, same number
+    close_round(r, close)
+    assert followed_of(r) == records
+    assert r.shoe_log.seat_results("P1").units == units
+
+
+@pytest.mark.parametrize("close", ["new round", "round over"])
+def test_a_pair_read_again_before_either_part_drew_plays_a_double_as_one_hand(tmp_path, close):
+    r = Reader(CardTracker(TrackerConfig.from_settings(settings, W)), SeatLayout(3, W, H), Hud(),
+               tmp_path / "seats.json", tmp_path / "frames")
+    dealer = [("6C", 0, 0, 0)]
+    pair = [("5S", 1, -25, 0), ("5H", 1, 25, 0)]
+    show(r, *dealer, *pair, frames=SECOND)
+    r.split_seat("P1")
+    show(r, *dealer, *pair, frames=SECOND)
+    r.handle_key(ord("x"), frame())                                                     # before either part drew
+    show(r, *dealer, *pair, frames=SECOND)                                              # 10 read again
+    show_tips(r, {("P1", None): "double"})
+    assert r.double_hand("P1", "")
+    doubled = [*pair, ("KD", 1, -25, 40)]                                               # 20
+    show(r, *dealer, *doubled, frames=SECOND)
+    show(r, *dealer, ("2D", 0, 40, 0), ("KC", 0, 80, 0), *doubled, frames=SECOND)       # the dealer stands on 18
+    close_round(r, close)
+    assert followed_of(r) == [(None, "win", True)]
+    assert r.shoe_log.seat_results("P1").units == 2
+    assert r.shoe_log.tip_figures() == TipFigures(hands=1, followed=1, followed_units=2.0)
+
+
+@pytest.mark.parametrize("close", ["new round", "round over"])
+def test_a_pair_read_again_and_split_once_more_scores_the_split_against_the_stand_tip_shown(tmp_path, close):
+    r = Reader(CardTracker(TrackerConfig.from_settings(settings, W)), SeatLayout(3, W, H), Hud(),
+               tmp_path / "seats.json", tmp_path / "frames")
+    dealer = [("6C", 0, 0, 0)]
+    pair = [("10S", 1, -25, 0), ("10H", 1, 25, 0)]
+    show(r, *dealer, *pair, frames=SECOND)
+    r.split_seat("P1")
+    show(r, *dealer, *pair, frames=SECOND)
+    r.handle_key(ord("x"), frame())                                                     # before either part drew
+    show(r, *dealer, *pair, frames=SECOND)                                              # the pair read again
+    show_tips(r, {("P1", None): "stand"})                                               # the page shows Stand ...
+    assert r.split_seat("P1")                                                           # ... and P1 splits anyway
+    parts = [*pair, ("8D", 1, -25, 40), ("8C", 1, 25, 40)]                              # 18 and 18
+    show(r, *dealer, *parts, frames=SECOND)
+    show_tips(r, {("P1", 1): "stand", ("P1", 2): "stand"})                              # both stand, as tipped
+    show(r, *dealer, ("KC", 0, 40, 0), ("9D", 0, 80, 0), *parts, frames=SECOND)         # the dealer busts: 25
+    close_round(r, close)
+    assert followed_of(r) == [(1, "win", False), (2, "win", False)]                     # the split ignored Stand
+    assert r.shoe_log.tip_figures() == TipFigures(hands=2, followed=0, followed_units=0.0, ignored_units=2.0)
+
+
+@pytest.mark.parametrize("close", ["new round", "round over"])
+def test_x_on_a_split_seat_reads_both_parts_as_one_row_and_counts_the_parts_unsettled(tmp_path, close):
+    tracker = CardTracker(confirm_seconds=2 * FRAME, drop_seconds=2 * FRAME, match_dist=20,
+                          hidden_seconds=settings.HIDDEN_SECONDS)
+    r = Reader(tracker, SeatLayout(3, W, H), Hud(), tmp_path / "seats.json", tmp_path / "frames")
+    dealer = [("9C", 0, 0, 0), ("8D", 0, 40, 0)]                                        # 17
+    pair = [("8S", 1, -25, 0), ("8H", 1, 25, 0)]
+    show(r, *dealer, *pair, frames=2)
+    r.split_seat("P1")
+    table = [*dealer, *pair, ("KD", 1, -25, 40), ("KH", 1, 25, 40)]                     # 18 and 18, both visible
+    show(r, *table, frames=2)
+    r.handle_key(ord("x"), frame())                                                     # clears the split ...
+    show(r, *table, frames=2)
+    assert [len(h.cards) for h in r.table.hands(r.tracker.round) if h.seat == "P1"] == [4]   # ... one row: 36
+    show_tips(r, {("P1", None): "stand"})                                               # a tip for that row
+    if close == "new round":
+        r.new_round()
+    else:
+        kinds = []
+        while "round_over" not in kinds and r.tracker.frame < 400:
+            kinds = [e.kind for e in r.process(frame(), [])]
+    # the two parts counted before the rescan stay hands, unsettled; the row of both is no bust and scores no stand
+    assert followed_of(r) == [(1, None, None), (2, None, None)]
+    assert r.shoe_log.hands_played == 2 and r.shoe_log.seat_results("P1").units == 0
+
+
+def test_x_drops_the_open_rounds_results_and_doubled_marks(tmp_path):
+    r = make_reader(tmp_path)
+    show(r, ("9C", 0, -25, 0), ("8D", 0, 25, 0), ("KS", 1, -25, 0), ("9H", 1, 25, 0), frames=2)   # 19 v 17: win
+    r.double_hand("P1", "")
+    r.handle_key(ord("x"), frame())
+    assert r.shoe_log.doubled("P1", None) is False
+    show(r, ("9C", 0, -25, 0), ("8D", 0, 25, 0), ("KS", 1, -25, 0), ("6H", 1, 25, 0), frames=2)   # read again: 16, lose
+    r.new_round()
+    assert records_of(r) == [("P1", None, "lose", False)]
+
+
+def test_x_after_a_bust_was_collected_keeps_that_hand_in_the_count_unsettled(tmp_path):
+    r = removing_reader(tmp_path)
+    dealer = [("9C", 0, -25, 0), ("8D", 0, 25, 0)]                                      # 17
+    p1 = [("KS", 1, -25, 0), ("6H", 1, 25, 0), ("QD", 1, -25, 40)]                      # 26: bust
+    p2 = [("KH", 2, -25, 0), ("9S", 2, 25, 0)]                                          # 19: win
+    show(r, *dealer, *p1, *p2, frames=2)
+    assert "removed" in [kind for _ in range(5) for kind in show(r, *dealer, *p2)]      # the dealer collects P1
+    assert [h.cards for h in r.table.hands(r.tracker.round) if h.seat == "P1"] == [[]]
+    r.handle_key(ord("x"), frame())
+    show(r, *dealer, *p2, frames=2)                                                     # the table is read again
+    kinds = []
+    while "round_over" not in kinds and r.tracker.frame < 200:
+        kinds = [e.kind for e in r.process(frame(), [])]
+    assert records_of(r) == [("P1", None, None, False), ("P2", None, "win", False)]
+    assert r.shoe_log.hands_played == 2
+
+
+def test_double_hand_marks_a_two_or_three_card_player_hand_and_the_round_close_clears_it(tmp_path):
+    r = make_reader(tmp_path)
+    assert r.double_hand("P4", "") is False and r.hud._message == "no seat P4 at a 3-player table"
+    assert r.double_hand("dealer", "") is False and r.hud._message == "the dealer's hand cannot be doubled"
+    assert r.double_hand("P1", "3") is False and r.hud._message == "P1 has no hand 3"
+    assert r.double_hand("P1", "") is False and r.hud._message == "P1 can double two or three cards, not 0"
+    deal(r, ("5H", -25, 0), ("6S", 25, 0))
+    assert r.double_hand("P1", "1") is False and r.hud._message == "P1 is not split"
+    assert r.double_hand("P1", "") is True and r.shoe_log.doubled("P1", None) is True
+    assert r.hud._message == "P1 doubled"
+    assert r.double_hand("P1", "") is True and r.shoe_log.doubled("P1", None) is False
+    assert r.hud._message == "P1 not doubled"
+    deal(r, ("5H", -25, 0), ("6S", 25, 0), ("KD", -25, 40))
+    assert r.double_hand("P1", "") is True and r.shoe_log.doubled("P1", None) is True
+    deal(r, ("5H", -25, 0), ("6S", 25, 0), ("KD", -25, 40), ("2C", 25, 40))
+    assert r.double_hand("P1", "") is False and r.hud._message == "P1 can double two or three cards, not 4"
+    r.new_round()
+    assert r.shoe_log.doubled("P1", None) is False
+    assert records_of(r) == [("P1", None, "bust", True)]                                 # 23, marked doubled
+
+
+def test_double_hand_marks_one_part_of_a_split_seat_and_join_clears_the_parts(tmp_path):
+    r = make_reader(tmp_path)
+    deal(r, ("8S", -25, 0), ("8H", 25, 0))
+    r.split_seat("P1")
+    assert r.double_hand("P1", "1") is False and r.hud._message == "P1 1 can double two or three cards, not 1"
+    deal(r, ("8S", -25, 0), ("8H", 25, 0), ("3D", -25, 40))
+    assert r.double_hand("P1", "1") is True and r.hud._message == "P1 1 doubled"
+    assert r.shoe_log.doubled("P1", 1) is True and r.shoe_log.doubled("P1", 2) is False
+    r.join_seat("P1")
+    assert r.shoe_log.doubled("P1", 1) is False
+
+
+def test_note_tips_scores_each_player_hands_next_decision_against_the_tip_the_page_showed(tmp_path):
+    r = make_reader(tmp_path)
+    table = [("KC", 0, 0, 0), ("KS", 1, -25, 0), ("6H", 1, 25, 0), ("9D", 2, -25, 0), ("8H", 2, 25, 0)]
+    show(r, *table, frames=2)                                                           # 16 and 17 against a ten
+    r.note_tips([("P1", None, "hit", [2, 3]), ("P2", None, "hit", [4, 5])])             # what the page drew
+    show(r, *table, ("2C", 1, -25, 40), frames=2)                                       # P1 hits, P2 stands
+    r.new_round()
+    assert records_of(r) == [("P1", None, None, False), ("P2", None, None, False)]      # no dealer hole card: unsettled
+    assert [record.followed for record in r.shoe_log.rounds[-1].records] == [True, False]
+
+
+def show_tips(r, plays):
+    """Note the tips the page would show: plays maps (seat, part) to a tip play; other player hands show none."""
+    hands = r.table.hands(r.tracker.round)
+    r.note_tips([(h.seat, h.part, plays.get((h.seat, h.part)), [c.order for c in h.cards])
+                 for h in hands if h.seat.startswith("P") and h.cards])
+
+
+def followed_of(r):
+    return [(record.part, record.result, record.followed) for record in r.shoe_log.rounds[-1].records]
+
+
+def test_a_split_that_collapses_before_either_part_draws_keeps_its_followed_split_whatever_the_row_does(tmp_path):
+    r = removing_reader(tmp_path)
+    dealer = [("9C", 0, 0, 0)]
+    show(r, *dealer, ("8S", 1, -25, 0), ("8H", 1, 25, 0), frames=2)
+    show_tips(r, {("P1", None): "split"})
+    r.split_seat("P1")                                                                  # the split tip followed
+    show(r, *dealer, ("8H", 1, 25, 0), frames=5)                                        # the 8S goes before a draw
+    assert r.table.splits == {}                                                         # one row again: 8H
+    show(r, *dealer, ("8H", 1, 25, 0), ("3C", 1, 25, 40), frames=2)                     # it draws to 11
+    show_tips(r, {("P1", None): "double"})
+    show(r, *dealer, ("8H", 1, 25, 0), ("3C", 1, 25, 40), ("KD", 1, -45, 15), frames=2)   # and hits to 21
+    r.new_round()
+    assert followed_of(r) == [(None, None, True)]                                       # the pair: split, followed
+
+
+def test_a_split_part_that_plays_on_after_the_other_is_collected_scores_no_stand_against_its_old_tip(tmp_path):
+    r = removing_reader(tmp_path)
+    dealer = [("9C", 0, 0, 0)]
+    pair = [("8S", 1, -25, 0), ("8H", 1, 25, 0)]
+    show(r, *dealer, *pair, frames=2)
+    show_tips(r, {("P1", None): "split"})
+    r.split_seat("P1")                                                                  # the split tip followed
+    first = [("KD", 1, -25, 40), ("5C", 1, -45, 15)]                                    # part 1: 23, bust
+    second = [("3C", 1, 25, 40)]                                                        # part 2: 11
+    show(r, *dealer, *pair, *first, *second, frames=2)
+    show_tips(r, {("P1", 2): "double"})
+    show(r, *dealer, pair[1], *second, frames=5)                                        # part 1 is collected
+    assert r.table.splits == {}                                                         # part 2 plays on as one row
+    show(r, *dealer, ("8D", 0, 40, 0), pair[1], *second, ("9S", 1, 45, 20), frames=2)   # it draws to 20 against 17
+    show_tips(r, {("P1", None): "stand"})
+    r.new_round()
+    # part 2's double tip covered cards its row no longer shows, so the close scores no stand against it
+    assert followed_of(r) == [(1, "bust", True), (2, None, True)]
+
+
+def test_a_hand_undone_to_one_card_scores_no_stand_against_the_tip_its_two_cards_had(tmp_path):
+    r = make_reader(tmp_path)
+    show(r, ("KC", 0, 0, 0), ("KS", 1, -25, 0), frames=2)
+    show(r, ("KC", 0, 0, 0), ("KS", 1, -25, 0), ("6H", 1, 25, 0), frames=2)            # 16 against a ten
+    show_tips(r, {("P1", None): "hit"})
+    assert r.undo_last().label == "6H"                                                  # it was no card
+    show(r, ("KC", 0, 0, 0), ("KS", 1, -25, 0))
+    r.new_round()
+    assert followed_of(r) == [(None, None, None)]                                       # one card left: no decision
