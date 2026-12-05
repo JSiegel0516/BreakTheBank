@@ -8,7 +8,8 @@ chart of mistakes by kind, the reader's running count against the corrected one,
 running count by round (count_by_round_lines: the starting counting system named at the top left,
 a gap and a dashed "new shoe" line where a new shoe started, which also names the new system when
 the shoe is counted in a different one from the shoe before, and a break with a dotted line naming
-the new system where the system changed between rounds of one shoe), and a table of every mark.
+the new system where the system changed between rounds of one shoe), the results by seat beside the
+tips followed (results_rows, tip_lines), and a table of every mark.
 matplotlib is imported only when a summary is drawn.
 """
 from __future__ import annotations
@@ -17,12 +18,14 @@ import math
 import time
 from pathlib import Path
 
+from .shoeLog import signed_units, units_text
+
 PANEL, CARD, TEXT, GREY, BAR = "#003F22", "#2A523E", "#f2f2f2", "#d2e4d8", "#ffdc00"  # page.html's colours
 RUNNING = "#9ae6ff"  # the running count line, page.html's seat blue; the true count line is BAR
 KIND_NAMES = {"wrong": "Wrong card", "double": "Double count", "phantom": "Not a card", "missed": "Missed"}
 TABLE_ROWS = 12  # marks listed in the table; more are summed up in a last line
 DOT = " · "
-HEIGHT_INCHES = 10.7  # the figure's height; _band places each panel in inches from the top
+HEIGHT_INCHES = 12.5  # the figure's height; _band places each panel in inches from the top
 ROUND_LABEL_INCHES = 0.35  # least space between the centres of two round labels (R12 at 9 points is about 0.22)
 
 
@@ -58,6 +61,26 @@ def mark_rows(summary: dict) -> list[list[str]]:
     if len(rows) > TABLE_ROWS:
         rows = rows[:TABLE_ROWS - 1] + [["", "", "", "", f"... and {len(rows) - TABLE_ROWS + 1} more"]]
     return rows
+
+
+def results_rows(summary: dict) -> list[list[str]]:
+    """The Results by seat table's rows: seat, hands, wins-pushes-losses, and net units ("\u22121", "+1.5"),
+    from summary["seat_results"]; none for a summary saved before results were kept."""
+    return [[seat["seat"], str(seat["hands"]), f"{seat['wins']}-{seat['pushes']}-{seat['losses']}",
+             signed_units(seat["units"])] for seat in summary.get("seat_results", [])]
+
+
+def tip_lines(summary: dict) -> list[str]:
+    """The Tips followed panel's lines from summary["tips"]: the share of scored hands that followed every
+    tip, then the net units of those hands and of the hands that ignored a tip; one line saying so when
+    no hand was scored (or the summary was saved before tips were kept)."""
+    tips = summary.get("tips", {})
+    if not tips.get("hands"):
+        return ["No hand scored against the tips."]
+    share = round(100 * tips["followed"] / tips["hands"])
+    hands = f"{tips['hands']} hand{'s' if tips['hands'] != 1 else ''}"
+    return [f"Tips followed on {tips['followed']} of {hands} ({share}%)",
+            f"followed {units_text(tips['followed_units'])}", f"ignored {units_text(tips['ignored_units'])}"]
 
 
 def count_by_round_lines(summary: dict) -> list[dict]:
@@ -178,7 +201,23 @@ def render_png(summary: dict, path: Path):
     chart_bottom, chart_height = _band(5.8, 1.6)
     _draw_count_by_round(figure.add_axes((0.07, chart_bottom, 0.89, chart_height), facecolor=PANEL), summary)
 
-    table_bottom, table_height = _band(7.9, 2.7)
+    results_bottom, results_height = _band(7.9, 1.6)
+    results = figure.add_axes((0.04, results_bottom, 0.5, results_height))
+    results.set_axis_off()
+    results.text(0, 1.0, "Results by seat", color=TEXT, fontsize=12, va="bottom", transform=results.transAxes)
+    seat_rows = results_rows(summary)
+    if not seat_rows:
+        results.text(0, 0.85, "No hand recorded.", color=GREY, fontsize=11, transform=results.transAxes)
+    else:
+        _draw_table(results, seat_rows, ["Seat", "Hands", "W-P-L", "Units"], 0.15)
+    tips = figure.add_axes((0.63, results_bottom, 0.33, results_height))
+    tips.set_axis_off()
+    _panel(tips, 0, 0, 1, 1)
+    for i, line in enumerate(tip_lines(summary)):
+        tips.text(0.06, 0.78 - 0.28 * i, line, color=TEXT if i == 0 else GREY, fontsize=12 if i == 0 else 11,
+                  fontweight="bold" if i == 0 else "normal", transform=tips.transAxes)
+
+    table_bottom, table_height = _band(9.7, 2.7)
     table = figure.add_axes((0.04, table_bottom, 0.92, table_height))
     table.set_axis_off()
     rows = mark_rows(summary)
@@ -186,18 +225,24 @@ def render_png(summary: dict, path: Path):
     if not rows:
         table.text(0, 0.85, "None: every counted card was right.", color=GREY, fontsize=11, transform=table.transAxes)
     else:
-        cells = table.table(cellText=rows, colLabels=["Round", "Card", "Read as", "Really", "Mistake"],
-                            loc="upper left", cellLoc="left", colLoc="left", bbox=(0, 1 - 0.075 * (len(rows) + 1),
-                                                                                     1, 0.075 * (len(rows) + 1)))
-        cells.auto_set_font_size(False)
-        cells.set_fontsize(10)
-        for (line, _), cell in cells.get_celld().items():
-            cell.set_edgecolor(PANEL)
-            cell.set_facecolor(CARD if line == 0 else PANEL)
-            cell.get_text().set_color(GREY if line == 0 else TEXT)
+        _draw_table(table, rows, ["Round", "Card", "Read as", "Really", "Mistake"], 0.075)
 
     figure.savefig(path, facecolor=PANEL)
     plt.close(figure)
+
+
+def _draw_table(axes, rows: list[list[str]], labels: list[str], row_height: float):
+    """A table of rows under its column labels from the top of axes, each row row_height of its height,
+    in the page's colours: a CARD header line over PANEL rows."""
+    height = row_height * (len(rows) + 1)
+    cells = axes.table(cellText=rows, colLabels=labels, loc="upper left", cellLoc="left", colLoc="left",
+                       bbox=(0, 1 - height, 1, height))
+    cells.auto_set_font_size(False)
+    cells.set_fontsize(10)
+    for (line, _), cell in cells.get_celld().items():
+        cell.set_edgecolor(PANEL)
+        cell.set_facecolor(CARD if line == 0 else PANEL)
+        cell.get_text().set_color(GREY if line == 0 else TEXT)
 
 
 def _draw_count_by_round(axes, summary: dict):
