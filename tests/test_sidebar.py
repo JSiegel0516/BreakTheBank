@@ -345,6 +345,20 @@ def test_the_server_serves_a_saved_game_summary_and_nothing_outside_its_folder(t
         games.close()
 
 
+def test_the_server_keeps_the_cross_game_trend_chart_off_the_games_route(tmp_path):
+    (tmp_path / "2026-12-03_214012_dim-lamp.png").write_bytes(b"\x89PNG game")
+    (tmp_path / "trend.png").write_bytes(b"\x89PNG the games' labels and scores")   # evaluate.py --games
+    games = SidebarServer("127.0.0.1", 0, tmp_path)
+    try:
+        with urllib.request.urlopen(games.url + "games/2026-12-03_214012_dim-lamp.png", timeout=5) as png:
+            assert png.status == 200 and png.read() == b"\x89PNG game"
+        for path in ("games/trend.png", "games/TREND.png", "games/Trend.PNG"):   # one file where case is ignored
+            with pytest.raises(urllib.error.HTTPError, match="404"):
+                urllib.request.urlopen(games.url + path, timeout=5)
+    finally:
+        games.close()
+
+
 def test_the_page_logs_mistakes_from_the_video_hands_and_tiles_and_shows_the_summary():
     page = server_module.PAGE.read_text()
     assert '<div class="headrow"><h2>GAME</h2><span class="headtools">' in page and '<div id="gameBody"></div>' in page

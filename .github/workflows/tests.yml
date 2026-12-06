@@ -17,3 +17,16 @@ jobs:
       - run: uv sync --locked
       - run: uv run ruff check .
       - run: uv run pytest -q
+
+  # evaluate.py's games scan goes by path on Windows (KEEPS_ACCESS off): these tests check that it holds the
+  # games folder and reads only files that lie in it. The runner's administrator account may make symbolic
+  # links, so none of them skips for want of one.
+  windows-games-scan:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      - run: uv run pytest -q tests/test_evaluate.py -k "scan_by_path or held_for or folding_case or held_folders_path" -rs

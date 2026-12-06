@@ -551,9 +551,247 @@ New round pressed just before End game is closed and saved with the game, even
 on a recording's last frame. End game takes the cards counted and the rounds
 closed as the reader has them then, so an Undo just before it is saved too.
 
-To compare lighting, run one game per setting with its own label, and compare
-the PNGs or the CSVs. For a recorded video, scoring after the fact with
-`evaluate.py` still works (see [Scoring a recorded run](#scoring-a-recorded-run)).
+To compare lighting, run one game per setting with its own label, then compare
+the games with `evaluate.py --games` (see
+[Reader accuracy across games](#reader-accuracy-across-games)). For a recorded
+video, scoring after the fact with `evaluate.py` still works (see
+[Scoring a recorded run](#scoring-a-recorded-run)).
+
+### Reader accuracy across games
+
+`evaluate.py --games` reads every game CSV saved by End game and compares the
+reader's accuracy across them, so the effect of a model, a lighting label, or
+the deck count shows over many games rather than in one summary at a time.
+
+```bash
+python evaluate.py --games                            # every CSV in GAMES_DIR (results/games/)
+python evaluate.py --games --games-dir ~/otherGames   # another folder of game CSVs
+```
+
+It prints one row per game in time order: the game's number, as the chart
+numbers it, the start time, the label, the model, the decks, the real cards, the correct cards, the accuracy to one
+decimal, and the wrong, double, phantom, and missed marks. Then it pools the
+games by model, by label, and by decks: the games and real cards in each
+group, and the group's accuracy, total correct cards over total real cards.
+An empty label or model shows as `(no label)` or `(no model)`. Games are
+grouped by the label and model as saved. A saved name that reads like a name
+the report makes up (`(no label)`, `(no model)`, or `other models`), that
+starts with a quote, that starts or ends with a space, or that holds a line
+break, tab, or other character with no print form, is shown in quotes. Its own
+quotes, backslashes, and such characters are escaped, so every name stays on
+one line. A label typed as `(no label)` shows as `"(no label)"`, one typed as
+`"(no label)"`, quotes included, shows as `"\"(no label)\""`, and a model
+folder named with a line break shows as `"archive\nrun"`. Model folders
+`model` and `model ` show as `model` and `"model "`, so a padded column
+cannot hide the space.
+
+```
+game  started           label     model    decks  cards  correct  accuracy  wrong  double  phantom  missed
+1     2026-12-03 21:40  dim lamp  model_5      1     50       45     90.0%      3       1        1       2
+2     2026-12-04 10:12  daylight  model_5      2    104      103     99.0%      1       0        0       0
+
+by model
+model    games  cards  correct  accuracy
+model_5      2    154      148     96.1%
+```
+
+It also saves `trend.png` in the games folder: the accuracy of each game in
+time order, drawn in the summary's colours, with one line, colour, and marker
+per model. The legend names the models in rows of two, between the title and
+the chart. A model name over 60 characters loses its middle there, shown as
+`..`, so it keeps its start and its run suffix. Where that leaves two names
+alike, each shows the part around where they differ instead. A name too wide
+for its legend column as drawn, such as one of wide letters, is cut shorter
+the same way until it fits. In the rare case two are still alike, they show
+the number of the model's first game shown on the chart, as in
+`..run_a.. (from game 12)`. When the chart leaves out earlier games, that can
+be a later game than the model's first. That game's row in the report shows
+the model's full name. Every model keeps its
+own legend text, and the legend never reaches past the chart's edge. The
+chart is drawn and saved at 150 pixels per inch, at most 1,800 pixels wide,
+whatever your Matplotlib settings (such as `savefig.dpi`) say. The image is
+cropped to what is drawn, so it is often a little narrower, about 1,700
+pixels for one game. Anything drawn past the
+edge is cut off before the image is made, so neither the image nor the memory
+used to draw it grows past the chart's size.
+The games are numbered 1, 2,
+... along the bottom, every few games when the numbers would crowd. A key under
+the chart lists every game's number, start time, and label, in two columns, so
+games with the same accuracy stay told apart. A label of up to 40 characters,
+the page's limit, shows in full in the key. A longer saved label keeps its
+first 38 characters and `..`. Either way, a label is quoted only when the
+report would quote it, or when it holds a character the chart's font lacks.
+The chart's fonts draw Latin, Greek, and Cyrillic text. A character they lack
+shows as an escape, never as an empty box: a label or model name `暖 A` shows
+as `"\u6696 A"`, and a character past `\uffff` shows as `\U0001f600`. So
+two model names in such characters keep different legend texts. A label too wide for
+its column, as drawn, wraps onto the next lines, never inside an escape, and
+the key grows to fit it. The games stay in order, and each entry stays whole
+in one column. The columns split where their drawn lines balance, not their
+number of games, so a few long labels do not crowd out games. The chart never grows past 60 inches tall, 9,000
+pixels, so a large archive can still be drawn. Every point on the chart has
+its game's label in the key. When the key cannot list every game in that
+room, the chart and the key both hold only the latest games that fit beside a
+line saying which earlier games are left out. They are still numbered as in
+the report, for example games 69 to 600. A run that fits only without that
+line, such as 534 games with short labels, is charted whole. The report lists
+every game, with the same numbers. A model keeps its colour and marker,
+whichever games are charted, since they go by the order the models first
+played in the whole archive. If the chart cannot be drawn at all, for example for lack of
+memory, the command stops with `cannot save ...`, and the old chart is kept.
+Labels and model names are drawn as typed, dollar
+signs and leading underscores included. The chart never uses TeX, even when
+your Matplotlib settings turn on `text.usetex`, so a `#`, `$` or `_` in a
+label or model name is drawn as written. A sixth and later model share grey as
+`other models`. A game with no
+real card has no accuracy and draws no point. The accuracy axis reaches down
+to the lowest point, so a game scored below 0% (a card marked wrong twice)
+stays in view. Its labels stay short enough to show in full for any score a
+game may hold: whole percents up to 9999%, then thousands or millions, such
+as `−12.5k%` and `−100M%`. The chart is written in full to a new file, then moved into
+place as `trend.png`. A link already named `trend.png` is replaced, and the
+file it points to is left as it was. A folder, named pipe, socket or device
+named `trend.png` is never replaced: no chart is saved, and it stays as it is.
+Nobody but its owner can open the new
+file from the moment it is made until it is in place and checked. The work
+happens in your own private folder beside the chart, `.trend.png.<uid>.d`,
+where `<uid>` is your user number, as `id -u` prints it. Only you may enter
+it, and each user who saves a chart there has their own. The new file is made there, mode 0600, so no access the games
+folder passes on applies to it. Then it gets the access of the chart it
+replaces: its permission bits and its access control list, such as an entry
+that denies one user, or no list when it had none. These are read from the old
+chart itself, opened inside the locked games folder, so a folder moved
+meanwhile cannot lend it another file's access. With no old chart, it gets
+exactly what an ordinary new file in the folder gets. The command makes an
+empty file there, reads its bits, group, and list, and removes it, so a
+folder's default list that keeps others out applies to the chart too. When
+those bits let a group read the chart, the chart gets that group too, even
+where the folder gives new files another group.
+
+The games folder is opened once, before its games are read. Its games are
+listed and read through that open folder, and the chart goes into it. So a
+path that leads to another folder for a moment cannot mix that folder's games
+into the report or the chart. The path is checked twice more. The first check
+comes once the lock below is held, before anything is made in the folder. The
+second comes once the new chart is written, just before it goes in. That second
+check is where the command commits to the open folder. If the path leads
+elsewhere at either check, because the folder was moved or replaced, no chart
+is saved.
+
+The games folder is locked while the chart is saved, so two runs take turns.
+Another program may ignore the lock, so the chart goes in by a single rename
+that cannot overwrite the wrong file. A first chart goes in only while no
+`trend.png` exists. A new chart swaps places with the old one while it is
+still readable only by you. The old one must still be the file the command
+read. Its size, time, access and contents must also be unchanged, so a program
+that rewrites the chart in place is noticed. Only then does the new chart get
+that access. The old chart is never deleted. A program that still has it open
+might write to it after the check, and nothing can prevent that. So each old
+chart is kept in your private folder under a name of its own, such as
+`trend.png.replaced-20261205-174012`: the date and time of the save, with
+`-2`, `-3`, and so on when one is already kept that second. Any late write
+stays in it. No save removes or replaces a kept chart, so they add up, one per
+save that replaced a chart. Remove them yourself once no program has them
+open, for example with `rm .trend.png.$(id -u).d/trend.png.replaced-*` in the
+games folder. Otherwise the swap is undone, and the other
+program's chart stays in place. The swap and that check are one step. If
+either fails, or you press Ctrl+C during them, the command looks in the private
+folder. If the new chart is no longer there, the swap took place and is undone.
+The interrupt then goes on as usual. An old chart removed
+meanwhile gets no chart in its place. Where the file system cannot rename in
+these ways, no chart is saved. Such renames work on macOS (APFS) and on the
+usual Linux file systems, such as ext4, XFS, Btrfs, and tmpfs.
+
+The command saves a chart in any folder you may write in. That includes a
+folder your group may change, as a umask of 002 makes it, and one another user
+owns. It also includes one whose mode lets others write, or whose macOS list
+lets others add files. Where anyone but you and root may rename files, the
+command never removes or changes anything by a name that could have been
+swapped. It moves the empty file into the private folder before it checks and
+removes it. That move never replaces a file already in the private folder; it
+takes the next free name. A file found there that is not the command's own
+goes back where it was. The move, that check and the move back are one step.
+If you press Ctrl+C during them, the command's own empty file is removed, and
+another's goes back. If it cannot go back, it stays in the private folder, and
+a note on the interrupt says where. Where the file system cannot move a file
+without a chance of replacing another, nothing at the empty file's name is
+moved or removed. Someone may have put another file there, and the command
+cannot check which file it is without that move. No chart is saved, and the
+message names the entry left untouched, which may be someone else's file. The private folder is opened without
+following a link. It must be yours and closed to others by its mode, and on
+macOS its list may allow no one anything. Some macOS folders pass list
+entries, such as allow or deny entries, to new folders. On macOS the command
+makes its private folder with a list that inherits nothing, so no entry ever
+needs removing. The command never changes the list of a folder it finds there.
+So a folder someone puts in its place, before the command opens it, keeps its
+access. A folder that fails these checks, or a link at its name, is left as it
+is, and no chart is saved. The message names the entry the command leaves
+untouched. It may be someone else's, put there on purpose, so check who owns
+it and what it holds before you do anything with it. A private folder this run made is removed
+once it is empty, in a folder only you and root may change. Once a chart has
+been replaced, it holds the old charts, so it stays. One already there is left
+in place. Where others may rename files, the private folder is kept for the
+next run.
+
+If any of this cannot be done, the old chart is kept, and the command stops
+with `cannot save ...` and exit code 1, after the report. If a third chart
+arrives while the swap is undone, the file taken out of `trend.png` stays in
+the private folder, and the message, or a note on the interrupt, says where. The new chart belongs
+to the user who runs the command. Lists are copied on macOS and, as POSIX
+lists, on Linux; another kind of Linux list keeps the old chart. The chart is
+saved only on macOS and Linux. On Windows, where its access cannot be read or
+set here, the report is printed, no chart is saved, an old one is kept, and the
+command exits with 1. The page serves each game's own summary from that folder, but never
+`trend.png`, so sharing the page on a network does not share every game's
+labels and scores.
+
+- It reads each CSV's `figure,value` rows up to the blank row that ends them,
+  or to the end of the file, so the tables saved after them are left alone and
+  the first games saved, which end after the figures, are read too. Bytes that
+  are not text in the computer's usual encoding skip the file only when they
+  come before that blank row; a table after it may hold anything.
+- Every file whose name ends in `.csv` counts, one named just `.csv` too.
+  Folders do not: a folder named like `archive.csv` is no game.
+- A file that cannot be opened, an entry that is no regular file (such as a
+  named pipe, which is never read, so it cannot stall the report), a link
+  (never followed, so a log elsewhere, such as one only you may read, never
+  reaches the report or a chart others may read), a file or folder replaced
+  just as it is opened (on Windows, where files are opened by path, the games
+  folder is held open so nobody can move it during the scan, and the file
+  opened must be the one looked at and must really lie in that folder, every
+  link and junction resolved, even if the path is put back before the check;
+  folder names are compared exactly, so in a case-sensitive folder `Games` is
+  never taken for `games`. On a network share whose folders above refuse to be
+  looked at, the paths are compared as opened, links still resolved, with the
+  same checks), a file
+  without a figure section, with bytes that are not text before the figures
+  end, with a badly quoted row (such as `label,"dim" lamp`), with a figure
+  missing or given twice, or with a bad value, is listed at the end as
+  `skipped <name>: <reason>`, one line each. Line breaks and other characters
+  with no print form in the name or reason show as escapes, such as `\n`.
+  A bad value is one
+  End game cannot save:
+  - a number that is not finite (`nan`, `inf`), or a start time that is no date;
+  - decks other than 1 to 3, rounds below 1, seconds below 0, or a brightness
+    outside 0 to 255 (a blank brightness is fine);
+  - cards counted or a kind of mark outside 0 to 1,000,000, or real or correct
+    cards more than 1,000,000 either side of 0;
+  - real or correct cards that do not follow from the cards counted and the
+    marks: real = counted − double − phantom + missed, and correct = counted −
+    wrong − double − phantom. So correct cards are never more than real cards,
+    and a score above 100% is bad. Below 0 is possible when marks outnumber
+    the cards counted;
+  - an accuracy left blank for a game with real cards, given for one without,
+    or not the correct cards over the real cards.
+
+  The other games are still reported and charted, and the exit code is 1.
+- With no game CSVs in the folder, or no folder yet, it prints
+  `no game CSVs found in ...`, saves no chart, and exits with 0.
+- A `--games-dir` that is a file, or a folder that cannot be listed (it, or a
+  folder it lies in, refuses access), stops it with
+  `cannot read the games folder ...` and exit code 1.
+- `--games` cannot be combined with `--log` or `--expected`, and `--games-dir`
+  needs `--games`.
 
 ### Decks in the shoe
 

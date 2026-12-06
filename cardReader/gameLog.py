@@ -224,14 +224,15 @@ class GameLog:
         return summary
 
 
+FIGURE_COLUMNS = ["figure", "value"]   # the header of the CSV's figures, which evaluate.py --games reads back
 # the CSV's rounds table, one row per closed round. Each round's "system" stays in the summary, for the PNG.
 ROUND_COLUMNS = ["shoe", "round", "running", "true", "hands"]
 
 
 def save_csv(summary: dict, path: Path):
-    """Write the summary as CSV: one row per mark, a blank row, the figures as name, value rows, a blank
-    row, then the rounds table (ROUND_COLUMNS), one row per closed round of the game. A summary saved
-    before rounds were kept has no "shoe_rounds" and gets the table's header alone."""
+    """Write the summary as CSV: one row per mark, a blank row, the figures as name, value rows
+    (FIGURE_COLUMNS), a blank row, then the rounds table (ROUND_COLUMNS), one row per closed round of the
+    game. A summary saved before rounds were kept has no "shoe_rounds" and gets the table's header alone."""
     path.parent.mkdir(parents=True, exist_ok=True)
     columns = ["id", "kind", "read", "true", "order", "seat", "round", "seconds"]
     with open(path, "w", newline="") as file:
@@ -240,7 +241,7 @@ def save_csv(summary: dict, path: Path):
         for mark in summary["marks"]:
             writer.writerow([mark[column] if mark[column] is not None else "" for column in columns])
         writer.writerow([])
-        writer.writerow(["figure", "value"])
+        writer.writerow(FIGURE_COLUMNS)
         for name, value in summary.items():
             if name not in ("marks", "shoe_rounds"):
                 writer.writerow([name, "" if value is None else value])

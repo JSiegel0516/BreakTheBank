@@ -24,6 +24,7 @@ with each seat's hand and the card count (Hi-Lo, Hi-Opt II, or Uston APC).
 python train.py     # teach the detector what cards look like, using everything in data/raw
 python read.py      # read cards off the table, in placement order
 python evaluate.py --log round1.csv --expected round1Expected.csv   # score a logged run against the real cards
+python evaluate.py --games       # the reader's accuracy over every game saved from the page, with a trend chart (macOS, Linux)
 python benchmark.py --limit 20   # does preprocessing help the model in dim or bright light?
 python benchmark.py --confusions # which names does the model get wrong, and on what boxes?
 python benchmark.py --confusions --focus AD,9S   # and what were these cards read as?
@@ -120,7 +121,7 @@ BreakTheBank/                 (the folder git clone creates)
 ├── settings.py               every tunable number and path, with comments
 ├── pyproject.toml            dependencies, pytest and ruff config; uv.lock pins the exact versions
 ├── CONTRIBUTING.md           branch, test, PR: how changes get in
-├── .github/workflows/        CI: ruff and pytest on every push and pull request
+├── .github/workflows/        CI: ruff and pytest on every push and pull request; the games scan tests on Windows too
 ├── docs/                     reading.md, training.md, results.md (see Documentation below)
 ├── cardReader/               the library
 │   ├── camera.py             frames from a camera, capture card, or video file

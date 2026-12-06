@@ -17,7 +17,8 @@ Routes:
     GET /video    the live video as MJPEG (Motion JPEG): one multipart/x-mixed-replace response
                    holding a JPEG part per published frame, which an <img> shows as video
     GET /games/<name>.png
-                   a saved game summary from games_dir (a plain file name only; 404 otherwise)
+                   a saved game summary from games_dir (a plain file name only; 404 otherwise,
+                   and for trend.png, the cross-game accuracy chart that evaluate.py --games saves there)
     POST /action   a JSON object with an "action" name and optional string fields, such as
                    {"action": "new_round"} or {"action": "rename_seat", "seat": "P1", "name": "Ann"},
                    queues it for drain_actions; 204 when queued, 400 for any other body, 503
@@ -57,6 +58,9 @@ MAX_ACTION_BYTES = 1024  # a longer POST /action body is refused
 STREAM_SCALES = {"full": 1.0, "half": 0.5, "quarter": 0.25}  # the page's video sizes, as a share of the frame's
 BOUNDARY = "frame"  # separates the JPEG parts of the /video response
 GAME_PNG = re.compile(r"/games/([A-Za-z0-9_.-]+\.png)")  # a summary's file name, no folders
+# evaluate.py --games saves this cross-game accuracy chart, games' labels and scores, in games_dir; it is no
+# game summary, so the page never serves it, in any case of its name (a folder may ignore case)
+TREND_PNG = "trend.png"
 
 
 class SidebarServer:
@@ -236,9 +240,10 @@ class _Handler(BaseHTTPRequestHandler):
         pass  # the terminal is kept for card events
 
     def _game_png(self, name: str) -> bool:
-        """Serve a saved summary PNG; False (nothing sent) when there is no such file."""
+        """Serve a saved summary PNG; False (nothing sent) when there is no such file, and for TREND_PNG."""
         games_dir = self.server.sidebar.games_dir
-        if games_dir is None or name.startswith(".") or not (games_dir / name).is_file():
+        if (games_dir is None or name.startswith(".") or name.casefold() == TREND_PNG
+                or not (games_dir / name).is_file()):
             return False
         self._file(games_dir / name, "image/png")
         return True
