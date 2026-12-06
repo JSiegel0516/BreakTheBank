@@ -305,6 +305,18 @@ def test_cards_left_lies_across_under_a_landscape_video_and_stands_beside_a_port
     assert "grid-template-rows: var(--row) var(--row) repeat(4, minmax(var(--card), 1fr)) var(--row);" in page
 
 
+def test_suits_are_drawn_as_svg_shapes_in_the_text_colour_rather_than_font_characters():
+    page = server_module.PAGE.read_text()
+    for code in ("2660", "2663", "2665", "2666"):                 # no suit character, in any spelling
+        assert f"0x{code}" not in page and f"\\u{code}" not in page
+    assert not any(symbol in page for symbol in "♠♣♥♦")
+    for suit in "SHDC":
+        assert f"    {suit}: '<" in page                          # one shape per suit in SUIT_SHAPES
+    assert '`<svg class="suit" viewBox="2 0 20 24" role="img" aria-label="${SUIT_NAMES[suit]}">' in page
+    assert "fill: currentColor;" in page and "overflow: visible;" in page
+    assert "SUIT[card.suit]" in page and "SUIT[suit]" in page and "SUIT[label.slice(-1)]" in page   # all three places
+
+
 def test_cards_left_fits_its_columns_height_at_any_turn_on_a_wide_screen():
     page = server_module.PAGE.read_text()
     assert "grid-template-rows: auto auto minmax(var(--deck-min), 1fr);" in page        # landscape: the height left

@@ -296,7 +296,9 @@ The page is set in Inter, a font under the SIL Open Font License. The reader's
 own server serves it (`cardReader/sidebar/Inter-Regular.woff2`, licence in
 `Inter-OFL.txt`), so the page needs no internet connection. Only the regular
 weight is bundled; the browser thickens it for bold text. Until it loads, or if
-it cannot, the system font shows. Section headings (`GAME`, `TRUE COUNT`, `SHOE`,
+it cannot, the system font shows. The suits (♠ ♥ ♦ ♣) are drawn shapes rather
+than font characters, because Inter has no spade, diamond, or club, and a system
+font's suits differ between Windows and Mac. Section headings (`GAME`, `TRUE COUNT`, `SHOE`,
 `HANDS`, `CARDS LEFT`) and tile labels (`BLACKJACK`, `STAND`, `WIN`) are in
 capitals. Every other label and message starts with a capital and continues in
 lower case, such as `Running`, `New round`, and `Split`. The video's overlay
