@@ -551,7 +551,7 @@ def test_the_page_decks_button_cycles_the_shoe_and_presses_no_key(monkeypatch, t
     server, handled, _ = run_with_page(monkeypatch, tmp_path, posts)
 
     assert handled == [ord("q")]
-    shoes = [(snapshot["decks"], snapshot["count"]["deck_size"]) for snapshot in server.published]
+    shoes = [(snapshot["decks"], snapshot["shoe"]["deck_size"]) for snapshot in server.published]
     assert shoes[:4] == [(2, 104), (2, 104), (3, 156), (1, 52)]     # starts on the setting, cycles on each post
     flashes = [snapshot["flash"]["text"] for snapshot in server.published if snapshot["flash"]]
     assert flashes == ["3 decks", "1 deck"]

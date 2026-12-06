@@ -37,6 +37,7 @@ from __future__ import annotations
 from ..blackjack import (
     CARDS_PER_DECK,
     COUNT_SYSTEMS,
+    TEN_RANKS,
     CountSystem,
     count_lean,
     dealer_final_chance,
@@ -51,7 +52,7 @@ from ..blackjack import (
     stood_odds,
 )
 from ..deck import SUITS
-from ..hud import EDIT_HELP, GRID_RANKS, HIGH_RANKS, KEY_LIST, DealtCards, count_cue, seat_title
+from ..hud import EDIT_HELP, GRID_RANKS, KEY_LIST, DealtCards, count_cue, seat_title
 from ..reader import Reader
 from ..seats import DEALER, MAX_PLAYERS
 from ..shoeLog import SeatResults, ShoeLog, TipFigures, signed_units, units_text
@@ -97,13 +98,8 @@ def build_snapshot(reader: Reader, *, fps: float, stage_ms: dict[str, float], no
     """The dashboard's view of reader (its tracker, layout, count, and modes) this frame.
 
     count: the true count as "headline" with its "cue" (hud.count_cue) and "lean" ("dealer",
-    "house", or "player": blackjack.count_lean, which the page colours), the running count,
-    "cards_left" of "deck_size" (52 per deck), and the unseen tens and aces ("high_left" of
-    "high_total") and aces ("aces_left" of "aces_total"), counted in copies, which match
-    the grid's "left" column. cards_left is every unseen copy (DealtCards.unseen), so it is
-    the sum of the grid's "left" column and the odds' card pool; it keeps the face-down cards
-    never revealed ("unrevealed", shown beside it), unlike the cards still in the shoe
-    (ShoeCount.cards_left, a raw count of cards). "divisor" is what the true count divides by
+    "house", or "player": blackjack.count_lean, which the page colours), and the running count.
+    "divisor" is what the true count divides by
     (ShoeCount.units_left): those cards floored at MIN_DECKS_LEFT of a deck and turned into the
     system's units, as text to one decimal, so the quarter-deck floor shows as "0.2" decks ("0.5"
     half-decks). "unit" names the units: "decks", or "half-decks" for Uston APC.
@@ -111,9 +107,14 @@ def build_snapshot(reader: Reader, *, fps: float, stage_ms: dict[str, float], no
     Each grid card gives "seen" of its "copies" (one per deck).
     shoe: the SHOE section (_shoe): the cards "dealt" of the shoe's "size" (the shoe less
     ShoeCount.cards_left), their exact "dealt_share", the "cut_card" share (settings.CUT_CARD, passed
-    in), whether the shoe is "past_cut", how "rich" the cards left are in tens and aces (whole cards
-    above or below an even share, _richness), the open "round" number, the "hands" played in the
-    closed rounds, the count "history" by closed round (ShoeLog.history), and the "tips" lines (_tips).
+    in), whether the shoe is "past_cut", the unseen "cards_left" of "deck_size" (52 per deck), tens
+    (10, J, Q, K: "tens_left" of "tens_total") and aces ("aces_left" of "aces_total"), how "rich" the
+    cards left are in tens and aces together (whole cards above or below an even share, _richness),
+    the open "round" number, the "hands" played in the closed rounds, the count "history" by closed
+    round (ShoeLog.history), and the "tips" lines (_tips), which the page shows under the count.
+    cards_left, tens_left, and aces_left count unseen copies (DealtCards.unseen), matching the grid's
+    "left" column. A face-down card never revealed is unseen, so it is still left; unlike dealt,
+    which goes by the cards still in the shoe (ShoeCount.cards_left, a raw count of cards).
     count_system: the counting-system dropdown, {"current": the COUNT_SYSTEMS id reader counts
     in, "choices": [{"id", "name"}]}. Each grid row's "value" is its rank's value in that system.
 
@@ -139,8 +140,6 @@ def build_snapshot(reader: Reader, *, fps: float, stage_ms: dict[str, float], no
     dealer_labels = next((hand.labels for hand in hands if hand.seat == DEALER), [])
     unseen = dealt.unseen()
     bet = bet_tip(count.true, count.system)
-    deck_size = count.decks * CARDS_PER_DECK
-    high_left, high_total = dealt.left(HIGH_RANKS), len(HIGH_RANKS) * len(SUITS) * dealt.decks
     return {
         "count": {
             "headline": f"{count.true:+.1f}",
@@ -149,21 +148,14 @@ def build_snapshot(reader: Reader, *, fps: float, stage_ms: dict[str, float], no
             "running": f"{count.running:+d}",
             "divisor": f"{count.units_left:.1f}",
             "unit": "decks" if COUNT_SYSTEMS[count.system].unit_cards == CARDS_PER_DECK else "half-decks",
-            "cards_left": len(unseen),
-            "deck_size": deck_size,
-            "high_left": high_left,
-            "high_total": high_total,
-            "aces_left": dealt.left(["A"]),
-            "aces_total": len(SUITS) * dealt.decks,
         },
-        "shoe": _shoe(reader, cut_card, _richness(high_left, high_total, len(unseen), deck_size)),
+        "shoe": _shoe(reader, cut_card, dealt, len(unseen)),
         "decks": reader.decks,
         "count_system": {
             "current": count.system,
             "choices": [{"id": system_id, "name": system.name} for system_id, system in COUNT_SYSTEMS.items()],
         },
         "grid": [_grid_row(rank, dealt, COUNT_SYSTEMS[count.system]) for rank in GRID_RANKS],
-        "unrevealed": dealt.unrevealed,
         "hands": [_hand(hand, dealer_labels, reader.seat_names, unseen, bet, reader.shoe_log) for hand in hands],
         "players": reader.layout.players,
         "portrait": reader.layout.height > reader.layout.width,
@@ -196,21 +188,31 @@ def _richness(high_left: int, high_total: int, cards_left: int, deck_size: int) 
     return round(high_left - expected)
 
 
-def _shoe(reader: Reader, cut_card: float, rich: int) -> dict:
-    """The SHOE section's figures (see build_snapshot). Cards dealt is the shoe less the cards still in
-    it (ShoeCount.cards_left, before the true count's floor), so a face-down card never revealed counts
-    as dealt. The share dealt is exact: it decides past_cut, and only the page rounds it for display."""
+def _shoe(reader: Reader, cut_card: float, cards: DealtCards, unseen: int) -> dict:
+    """The SHOE section's figures (see build_snapshot), with unseen the number of unseen copies. Cards
+    dealt is the shoe less the cards still in it (ShoeCount.cards_left, before the true count's floor),
+    so a face-down card never revealed counts as dealt. The share dealt is exact: it decides past_cut,
+    and only the page rounds it for display."""
     count, log = reader.count, reader.shoe_log
     size = count.decks * CARDS_PER_DECK
     dealt = size - count.cards_left
     dealt_share = dealt / size
+    per_rank = len(SUITS) * cards.decks
+    tens_left, tens_total = cards.left(TEN_RANKS), len(TEN_RANKS) * per_rank
+    aces_left, aces_total = cards.left(["A"]), per_rank
     return {
         "dealt": dealt,
         "size": size,
         "dealt_share": dealt_share,
         "cut_card": cut_card,
         "past_cut": dealt_share >= cut_card,
-        "rich": rich,
+        "cards_left": unseen,
+        "deck_size": size,
+        "tens_left": tens_left,
+        "tens_total": tens_total,
+        "aces_left": aces_left,
+        "aces_total": aces_total,
+        "rich": _richness(tens_left + aces_left, tens_total + aces_total, unseen, size),
         "round": log.round,
         "hands": log.hands_played,
         "history": log.history(),

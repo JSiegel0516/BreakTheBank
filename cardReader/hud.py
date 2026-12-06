@@ -40,7 +40,7 @@ from dataclasses import dataclass, field
 import cv2
 import numpy as np
 
-from .blackjack import DEFAULT_COUNT_SYSTEM, TEN_RANKS, count_lean
+from .blackjack import DEFAULT_COUNT_SYSTEM, count_lean
 from .cards import Card, Detection
 from .deck import BACK, RANKS, RED_SUITS, SUITS, rank_of, suit_of
 from .seats import DEALER, MAX_PLAYERS, SeatLayout, ZoneEditor
@@ -72,7 +72,6 @@ EDIT_HELP = ["drag a corner: reshape", "drag a +: add a corner", "right-click a 
 NO_SIGNAL = "no signal: press C to reconnect"
 CUE_SEPARATOR = " \u00b7 "  # a middle dot between the count cue's halves
 GRID_RANKS = RANKS[1:] + RANKS[:1]  # 2 to 10, J, Q, K, A: the rows of the Cards Left grid
-HIGH_RANKS = [*TEN_RANKS, "A"]  # the high cards a positive count says are left
 # Suit symbols built from filled shapes, since OpenCV text has no suit glyphs. Units are the
 # symbol's half-height, centred on 0: circles are (x, y, radius), polygons lists of (x, y).
 SUIT_SHAPES = {

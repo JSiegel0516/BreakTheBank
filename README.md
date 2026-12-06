@@ -102,10 +102,10 @@ The detector is the only learned part. Everything else is plain rules and is
 covered by `pytest`, including the pipeline that builds the training set.
 
 A dealer's hole card turned face up keeps its number and is renamed from `BACK`
-to its face. Cards left is the unseen copies, the same figure on the page's
-count and in its Cards Left grid, with face-down cards never turned up
-named beside it (`Left 99/104 · 2 face down`). The true count leaves those
-face-down cards out and divides by at least a quarter deck, so it stays
+to its face. Cards left is the unseen copies, the same figure in the page's
+Shoe section (`Left 99 of 104`) and in its Cards Left grid. Face-down cards
+never turned up stay in it, since each could be any unseen card. The true count
+leaves those face-down cards out and divides by at least a quarter deck, so it stays
 sensible near the end of the deck. Details are in
 [docs/reading.md](docs/reading.md#seats-hands-and-the-count).
 
