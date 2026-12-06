@@ -58,6 +58,9 @@ CAMERA = {"current": 1, "label": "cam 1", "choices": [0, 1, 2, 3, 4, 5]}
 STREAM = {"scale": "half", "choices": ["full", "half", "quarter"], "size": [960, 540]}
 
 
+NO_TIPS = {"hands": 0, "followed": 0, "share": None, "followed_units": "0 units", "ignored_units": "0 units"}
+
+
 def snapshot_of(reader, flash=None, cut_card=0.75):
     return build_snapshot(reader, fps=12.345, stage_ms={"detect": 31.26, "preprocess": 0.44, "stream": 4.26},
                           no_signal=False, capture_mode=False, showing_raw=True, flash=flash, model=MODEL,
@@ -75,7 +78,8 @@ def test_snapshot_holds_the_count_grid_hands_and_status(reader):
     assert snapshot["shoe"] == {"dealt": 4, "size": 52, "dealt_share": 4 / 52, "cut_card": 0.75, "past_cut": False,
                                 "rich": 1, "round": 2, "hands": 0,
                                 "history": [{"round": 0, "running": 0, "true": 0.0, "system": "Hi-Lo"},
-                                            {"round": 1, "running": 1, "true": 1.02, "system": "Hi-Lo"}]}
+                                            {"round": 1, "running": 1, "true": 1.02, "system": "Hi-Lo"}],
+                                "tips": NO_TIPS}
     rows = {row["rank"]: row for row in snapshot["grid"]}
     assert [row["rank"] for row in snapshot["grid"]] == ["2", "3", "4", "5", "6", "7", "8", "9", "10",
                                                          "J", "Q", "K", "A"]
@@ -104,7 +108,7 @@ def test_snapshot_holds_the_count_grid_hands_and_status(reader):
                            "tip": {"text": "Bet more", "tone": "normal", "gap": None,
                                    "title": "true count +2.2 (Hi-Lo): bet more at +2 or above, less at -1 or below"},
                            "odds": {"blackjack": 5}, "stand": None, "insurance": None,  # 2 * 4/48 aces * 15/47 tens
-                           "was": None}
+                           "was": None, "can_double": False, "doubled": False, "results": None}
     # 48 unseen: 16 needs a 5, 4, 3, or 2 (three 2s left) for 21 to 18; a 6 (two left), 7, 8, 9, or ten busts
     assert hands["P1"]["odds"] == {"21": 8, "20": 8, "19": 8, "18": 6, "bust": 60}
     assert hands["P2"]["odds"] == {"blackjack": 0}                           # a 2 cannot make a blackjack
@@ -279,6 +283,82 @@ def test_snapshot_offers_a_split_only_on_a_players_pair_and_shows_split_hands_by
     assert hand_rows(snapshot_of(reader))[1:3] == [
         ("P1", "Ann", 1, ["8S", "8D"], "stand", False),                # 8,8 again: hard 16, no resplit
         ("P1", "Ann", 2, ["8H", "3C"], "double", False)]
+
+
+def test_snapshot_offers_a_double_toggle_on_two_and_three_card_player_hands_and_lights_it(reader):
+    def doubles(reader):
+        return [(hand["seat"], hand["can_double"], hand["doubled"]) for hand in snapshot_of(reader)["hands"]]
+
+    assert doubles(reader) == [("dealer", False, False), ("P1", True, False), ("P2", False, False),
+                               ("P3", False, False)]                   # the dealer's 6C and P2's 2S are one card
+    assert reader.double_hand("P1", "") is True
+    assert doubles(reader)[1] == ("P1", True, True)
+    table = [("6C", 0, 0), ("KS", 1, -30), ("6H", 1, 30), ("2S", 2, 0)]
+    place(reader, *table, ("4D", 1, 0))                                # three cards: still offered, still lit
+    assert doubles(reader)[1] == ("P1", True, True)
+    place(reader, *table, ("4D", 1, 0), ("AC", 1, 60))                 # four: no toggle, the mark kept for the record
+    assert doubles(reader)[1] == ("P1", False, True)
+    reader.new_round()
+    assert doubles(reader)[1] == ("P1", False, False)
+
+
+def test_the_snapshot_gives_each_seat_its_results_chip_once_with_the_breakdown_in_its_hover_text(tmp_path):
+    tracker = CardTracker(confirm_seconds=2 * FRAME, drop_seconds=2 * FRAME, match_dist=20, hidden_seconds=3 * FRAME)
+    reader = Reader(tracker, SeatLayout(3, W, H), Hud(), tmp_path / "seats.json", tmp_path / "frames")
+
+    def sweep():
+        for _ in range(5):
+            reader.process(np.zeros((H, W, 3), np.uint8), [])             # every card is collected
+        reader.new_round()
+
+    dealer = [("9C", 0, -30), ("8D", 0, 30)]                                 # 17
+    place(reader, *dealer, ("AS", 1, -30), ("KD", 1, 30), ("KS", 2, -30), ("8H", 2, 30))   # a blackjack; 18 wins
+    reader.double_hand("P2", "")
+    sweep()
+    place(reader, *dealer, ("KH", 1, -30), ("6D", 1, 30), ("KS", 2, -30), ("9H", 2, 30))   # 16 loses; 19 wins
+    sweep()
+    place(reader, *dealer, ("7H", 1, -60), ("8C", 1, 0), ("9S", 1, 60), ("KS", 2, -30), ("7S", 2, 30))  # a bust; a push
+    sweep()
+    place(reader, ("9C", 0, 0), ("KH", 1, -30), ("6D", 1, 30))               # the dealer never finishes: unsettled
+    sweep()
+    assert [record.units for closed in reader.shoe_log.rounds for record in closed.records] == [1.5, 2, -1, 1, -1, 0, 0]
+
+    place(reader, ("8S", 1, -30), ("8H", 1, 30))
+    reader.split_seat("P1")
+    results = [(hand["seat"], hand["part"], hand["results"]) for hand in snapshot_of(reader)["hands"]]
+    assert results == [
+        ("dealer", None, None),
+        ("P1", 1, {"text": "1-0-2 \u22120.5",                                   # 1.5 - 1 - 1 = -0.5 over 4 hands
+                   "title": "1 win (1 blackjack), 0 pushes, 2 losses (1 bust), 1 unsettled, net \u22120.5 units"}),
+        ("P1", 2, None),                                                       # a split seat shows its chip once
+        ("P2", None, {"text": "2-1-0 +3", "title": "2 wins, 1 push, 0 losses, net +3 units"}),
+        ("P3", None, None)]                                                    # no hand recorded yet
+
+
+@pytest.mark.parametrize(("units", "text"), [(0, "0"), (1, "+1"), (-1, "\u22121"), (1.5, "+1.5"), (-2.5, "\u22122.5")])
+def test_the_chips_units_carry_a_sign_with_a_true_minus_and_a_singular_unit_at_one(units, text):
+    from cardReader.shoeLog import SeatResults
+    from cardReader.sidebar.snapshot import _results
+
+    chip = _results(SeatResults(units=units))
+    assert chip["text"].endswith(" " + text)
+    assert chip["title"].endswith(f"net {text} unit" if abs(units) == 1 else f"net {text} units")
+
+
+def test_the_page_shows_each_seats_results_chip_and_a_double_toggle_beside_split():
+    page = server_module.PAGE.read_text()
+    assert ".results { margin-left: .4em; font-size: .7em;" in page
+    assert "grid-template-columns: 9rem minmax(0, 1fr) auto auto;" in page    # a name and its chip side by side
+    assert ": `${esc(title)}${resultsChip(hand)}`;" in page and '<div class="seat"${renamable}>${name}</div>' in page
+    assert '`<span class="results" title="${esc(results.title)}">${esc(results.text)}</span>`' in page
+    assert 'if (event.target.closest(".results")) return;' in page            # a click on the chip is no rename
+    assert ".play button.on { background: var(--badge); border-color: var(--badge); color: #000;" in page
+    assert '<button data-action="double_hand" data-seat="${seat}"${part}${hand.doubled ? \' class="on"\' : ""}`' in page
+    assert 'const part = hand.part ? ` data-part="${hand.part}"` : "";' in page
+    assert "postAction({ action: button.dataset.action, seat: button.dataset.seat, part: button.dataset.part });" \
+        in page
+    assert "#seats { grid-area: seats; container-type: inline-size; }" in page
+    assert '.hand.player { grid-template-areas: "seat total" "cards cards" "hint hint"; }' in page   # narrow Hands
 
 
 @pytest.fixture
@@ -584,7 +664,7 @@ def test_the_page_styles_tips_by_tone_and_play_and_shows_their_lead_and_hover():
         assert f".hint.{play} {{ --tip: var(--{colour}); }}" in page
     assert 'class="hint ${esc(hand.hint)} ${esc(tip.tone)}" title="${esc(tip.title)}">${esc(tip.text)}</div>' in page
     assert '${tip.gap >= 0 ? "+" : ""}${tip.gap}</span>' in page
-    assert "${splitButton(hand)}${renderTip(hand)}" in page
+    assert "${handButtons(hand)}${renderTip(hand)}" in page
 
 
 def test_the_page_stacks_cards_left_and_names_the_face_down_cards_beside_it():
@@ -774,7 +854,7 @@ def test_the_shoe_figures_follow_two_decks_and_the_cut_card(tmp_path):
     # The round is still open, so no hand is played yet.
     assert snapshot["shoe"] == {"dealt": 4, "size": 104, "dealt_share": 4 / 104, "cut_card": 0.75, "past_cut": False,
                                 "rich": -2, "round": 1, "hands": 0,
-                                "history": [{"round": 0, "running": 0, "true": 0.0, "system": None}]}
+                                "history": [{"round": 0, "running": 0, "true": 0.0, "system": None}], "tips": NO_TIPS}
     past = snapshot_of(reader, cut_card=0.03)["shoe"]
     assert (past["cut_card"], past["past_cut"]) == (0.03, True)
 
@@ -808,7 +888,7 @@ def test_an_untouched_shoe_is_even_with_nothing_dealt(tmp_path):
     snapshot = snapshot_of(new_reader(tmp_path, 3))
     assert snapshot["shoe"] == {"dealt": 0, "size": 52, "dealt_share": 0.0, "cut_card": 0.75, "past_cut": False,
                                 "rich": 0, "round": 1, "hands": 0,
-                                "history": [{"round": 0, "running": 0, "true": 0.0, "system": None}]}
+                                "history": [{"round": 0, "running": 0, "true": 0.0, "system": None}], "tips": NO_TIPS}
     assert (snapshot["count"]["divisor"], snapshot["count"]["unit"]) == ("1.0", "decks")
 
 
@@ -853,6 +933,194 @@ def test_the_page_shows_the_shoe_between_the_count_and_hands_and_the_divisor_und
     for state, colour in [("rich", "green"), ("poor", "red"), ("even", "grey")]:
         assert f".richness.{state} {{ color: var(--{colour}); }}" in page
     assert 'Round ${shoe.round} \\u00b7 ${shoe.hands} hand${shoe.hands === 1 ? "" : "s"}</span>' in page
+
+
+def test_the_shoe_section_shows_the_tips_followed_from_the_closed_rounds_and_a_note_before_any(tmp_path):
+    from cardReader.shoeLog import HandRecord, ShoeRound
+
+    reader = new_reader(tmp_path, 3)
+    assert snapshot_of(reader)["shoe"]["tips"] == NO_TIPS
+    reader.shoe_log.rounds.append(ShoeRound(1, 0, 0.0, 4, records=[
+        HandRecord("P1", None, "win", followed=True), HandRecord("P2", None, "lose", followed=False),
+        HandRecord("P3", None, "blackjack"), HandRecord("P1", None, None, followed=True)]))
+    assert snapshot_of(reader)["shoe"]["tips"] == {"hands": 3, "followed": 2, "share": 67,
+                                                   "followed_units": "+1 unit", "ignored_units": "\u22121 unit"}
+
+
+# Browser stand-ins for running the whole page script in node: any element is a stub that takes every call and
+# property, except Hands' rename field. `mounted` is that field as a browser draws it each time Hands is written:
+# a new {session, value, selectionStart, selectionEnd} from the HTML's input, or null without one; a scenario types
+# by changing it. querySelector finds it, unless the selector names another session. fetch records each posted body
+# in `posted`.
+PAGE_STUBS = """
+const stub = new Proxy(function () {}, {
+  get: (target, key) => key === Symbol.toPrimitive ? () => "" : key === "then" ? undefined : stub,
+  set: () => true, apply: () => stub, construct: () => stub,
+});
+let mounted = null;
+const posted = [];
+function mount(html) {
+  const input = html.match(/<input class="rename"[^>]*>/);
+  const attribute = (name) => input[0].match(new RegExp(`${name}="([^"]*)"`))[1];
+  mounted = input && { session: attribute("data-session"), value: attribute("value"), selectionStart: 0,
+    selectionEnd: 0, focus() {},
+    setSelectionRange(start, end) { Object.assign(this, { selectionStart: start, selectionEnd: end }); } };
+}
+const seatsBody = new Proxy(function () {}, {
+  get: (target, key) => stub[key],
+  set: (target, key, value) => { if (key === "innerHTML") mount(value); return true; },
+});
+const renameSelector = (selector) => {
+  const sessions = selector.match(/data-session="([^"]*)"/);
+  return mounted && (!sessions || sessions[1] === mounted.session) ? mounted : null;
+};
+globalThis.document = new Proxy({}, {
+  get: (target, key) => {
+    if (key === "getElementById") return (id) => id === "seatsBody" ? seatsBody : stub;
+    if (key === "querySelector") {
+      return (selector) => selector.includes("input.rename") ? renameSelector(selector) : stub;
+    }
+    return stub;
+  },
+});
+for (const name of ["EventSource", "matchMedia", "addEventListener", "requestAnimationFrame", "cancelAnimationFrame",
+                    "getComputedStyle", "localStorage", "navigator", "location", "Image", "ResizeObserver"]) {
+  globalThis[name] = stub;
+}
+globalThis.confirm = () => true;
+globalThis.fetch = (url, options) => { posted.push(JSON.parse(options.body)); return Promise.resolve({ ok: true }); };
+"""
+
+
+def run_page(tmp_path, scenario: str) -> dict:
+    """Run the page's whole script with PAGE_STUBS, then scenario; its printed result."""
+    page = server_module.PAGE.read_text()
+    code = page[page.index("<script>") + len("<script>"):page.index("</script>")]
+    script = tmp_path / "page.js"
+    script.write_text(PAGE_STUBS + code + scenario)
+    result = subprocess.run([shutil.which("node"), str(script)], capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
+def test_a_hand_dealt_while_another_seat_is_renamed_shows_its_tip_and_keeps_the_name_being_typed(reader, tmp_path):
+    before = snapshot_of(reader)                                     # P2 holds a 2S: no tip yet
+    place(reader, ("6C", 0, 0), ("KS", 1, -30), ("6H", 1, 30), ("2S", 2, 0), ("9D", 2, 40))
+    after = snapshot_of(reader)                                      # P2 is dealt a 9D: 11 against a 6
+    p2 = next(hand for hand in after["hands"] if hand["seat"] == "P2")
+    assert p2["hint"] == "double"
+    result = run_page(tmp_path, f"""
+latest = {json.dumps(before)};
+render();
+startRename({{ dataset: {{ seat: "P1", part: "", name: "P1" }} }});   // a click on P1's name
+Object.assign(mounted, {{ value: "Ann", selectionStart: 3, selectionEnd: 3 }});   // a name half typed
+latest = {json.dumps(after)};
+render();
+setTimeout(() => console.log(JSON.stringify({{ hands: written.get("seatsBody"), renaming, mounted, posted }})), 50);
+""")
+    hands = result["hands"]
+    assert '<input class="rename" data-session="1" maxlength="16" value="P1"' in hands   # still open, redrawn
+    assert 'class="hint double' in hands                              # the new hand's tip is drawn at once
+    field = result["mounted"]                                         # the redrawn field keeps what was typed
+    assert (field["session"], field["value"], field["selectionStart"], field["selectionEnd"]) == ("1", "Ann", 3, 3)
+    assert result["renaming"]["value"] == "Ann"
+    reports = [json.loads(body["tips"]) for body in result["posted"] if body["action"] == "tips_shown"]
+    assert reports == [[["P1", None, "stand", [2, 3]], ["P2", None, None, [4]]],
+                       [["P1", None, "stand", [2, 3]], ["P2", None, "double", [4, 5]]]]
+    assert not any(body["action"] == "rename_seat" for body in result["posted"])
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
+def test_the_page_reports_the_tips_it_drew_once_per_change_and_again_after_reconnecting(reader, tmp_path):
+    snapshot = json.dumps(snapshot_of(reader))
+    result = run_page(tmp_path, f"""
+render();                                                         // no snapshot yet: nothing drawn, nothing sent
+latest = {snapshot};
+render();
+render();                                                         // a heartbeat with the same tips sends nothing
+reportedTips = null;                                              // what the stream's reconnection does
+render();
+setTimeout(() => console.log(JSON.stringify({{ posted }})), 50);
+""")
+    # P1's 16 against a 6 shows Stand; P2's one card shows no tip
+    report = {"action": "tips_shown", "tips": '[["P1",null,"stand",[2,3]],["P2",null,null,[4]]]'}
+    assert result["posted"] == [report, report]
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
+def test_hands_holds_still_through_a_press_so_its_button_is_there_for_the_click(reader, tmp_path):
+    # pressing Double with a seat's name field open closes the field, posting the rename, and the reader's answer
+    # renders the page; until the press ends, Hands keeps the button the pointer is on
+    before = snapshot_of(reader)
+    place(reader, ("6C", 0, 0), ("KS", 1, -30), ("6H", 1, 30), ("2S", 2, 0), ("9D", 2, 40))
+    result = run_page(tmp_path, f"""
+latest = {json.dumps(before)};
+render();
+const drawn = written.get("seatsBody");
+pressingHands = true;                                             // what a pointerdown on Hands does
+latest = {json.dumps(snapshot_of(reader))};
+render();
+const held = written.get("seatsBody");
+releaseHands();                                                   // what the pointerup does; its click runs first
+const releasing = pressingHands;
+setTimeout(() => console.log(JSON.stringify({{
+  heldStill: held === drawn, releasing, pressing: pressingHands, redrawn: written.get("seatsBody") !== drawn,
+  reports: posted.filter((body) => body.action === "tips_shown").length,
+}})), 20);
+""")
+    # the press kept Hands (and its tips report) as drawn; after the click it redraws with P2's card and reports it
+    assert result == {"heldStill": True, "releasing": True, "pressing": False, "redrawn": True, "reports": 2}
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
+def test_renaming_one_seat_then_clicking_another_opens_it_with_its_own_name_and_leaving_it_renames_nothing(reader,
+                                                                                                         tmp_path):
+    result = run_page(tmp_path, f"""
+latest = {json.dumps(snapshot_of(reader))};
+render();
+startRename({{ dataset: {{ seat: "P1", part: "", name: "P1" }} }});   // P1's name clicked
+Object.assign(mounted, {{ value: "Ann", selectionStart: 3, selectionEnd: 3 }});   // Ann typed
+pressingHands = true;                                             // P2's name pressed: P1's field loses the focus ...
+closeRename(true);                                                // ... and saves, while Hands holds P1's field
+startRename({{ dataset: {{ seat: "P2", part: "", name: "P2" }} }});   // the click opens P2's
+releaseHands();
+setTimeout(() => {{
+  const opened = {{ ...mounted }};
+  closeRename(true);                                              // a click away, P2's name left as it was
+  setTimeout(() => console.log(JSON.stringify({{ opened, renaming,
+    renames: posted.filter((body) => body.action === "rename_seat") }})), 20);
+}}, 10);
+""")
+    opened = result["opened"]
+    assert (opened["session"], opened["value"], opened["selectionStart"], opened["selectionEnd"]) == ("2", "P2", 0, 2)
+    assert result["renames"] == [{"action": "rename_seat", "seat": "P1", "name": "Ann"}]   # only P1's
+    assert result["renaming"] is None
+
+
+def test_the_page_draws_the_rename_field_in_hands_and_saves_it_on_leaving_but_not_on_a_rewrite():
+    page = server_module.PAGE.read_text()
+    assert "    renderHands();\n" in page and "if (!renaming) setHtml" not in page
+    # a browser can report the field's focus leaving as Hands is rewritten, or once the old field is gone
+    assert "const removed = rewritingHands || !event.target.isConnected;" in page
+    assert "if (event.target === renameField() && !removed) closeRename(true);" in page
+    assert "rewritingHands = true;\n    try {\n      setHtml(\"seatsBody\", renderSeats(latest));" in page
+    assert "events.onopen = () => { connected = true; reportedTips = null;" in page
+    assert '|| body.action === "tips_shown") return;' in page          # a refused report is not flashed
+    assert 'getElementById("seatsBody").addEventListener("pointerdown", () => { pressingHands = true; });' in page
+    assert 'addEventListener("pointerup", releaseHands);' in page
+    assert 'addEventListener("pointercancel", releaseHands);' in page
+    assert "  function renderHands() {\n    if (pressingHands) return;" in page
+
+
+def test_the_page_renders_the_tips_lines_under_the_shoe_facts():
+    page = server_module.PAGE.read_text()
+    assert "${renderTips(shoe.tips)}" in page
+    assert '`<div class="tips none">Tips are scored as hands close</div>`' in page
+    assert 'Tips followed on ${tips.followed} of ${tips.hands} hand${tips.hands === 1 ? "" : "s"} (${tips.share}%)' \
+        in page
+    assert 'followed: ${esc(tips.followed_units)} \\u00b7 ignored: ${esc(tips.ignored_units)}</span>' in page
+    assert ".tips.none { color: var(--grey); font-size: .9rem; }" in page
 
 
 def test_the_page_draws_the_count_by_round_as_an_inline_svg_with_a_legend_zero_line_labels_and_hover_values():

@@ -62,7 +62,15 @@ Shift+1-5 for P1-P5. The seat then shows two hands, its name followed
 by 1 and 2, each with its own total and tip; a later card joins the hand whose
 first card lies nearest. The join button, or the same key again, makes one hand.
 r, x, Shift+R, a player count change, and the end of a round clear every split.
-The terminal and --log keep the seat id.
+The terminal and --log keep the seat id. A Double toggle on a hand of two or three
+cards marks it doubled for the shoe log's results (Reader.double_hand); it has no
+key. Each seat's name carries a chip with its results this shoe (wins-pushes-losses
+and net units on a flat bet), from Reader.shoe_log, and the SHOE section says how often
+the tips were followed and what following or ignoring them earned. A page reports
+each tip once it has drawn it (the tips_shown action, note_shown_tips), and the hands'
+next moves are scored against those (Reader.note_tips). Headless, no tip is shown and
+no move is scored, nor is a hand whose cards never had a tip drawn; a tip drawn before
+the page closed still scores the hand holding its cards.
 
 Card tags on the video show only the card's name. Press n to add each card's
 placement number in a yellow badge, and n again to hide it; the hands on the page
@@ -121,6 +129,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import json
 import re
 import time
 import webbrowser
@@ -411,6 +420,28 @@ def zone_mouse(reader: Reader, action: dict[str, str]) -> bool:
     return True
 
 
+def note_shown_tips(reader: Reader, text: str) -> bool:
+    """Pass the tips a page drew to Reader.note_tips. text: the tips_shown action's "tips", a JSON list
+    of [seat, part (1, 2, or null), play (a tips.Tip.play, or null for no tip), [card numbers]] per player
+    hand with cards. Returns False, after printing it, for anything else, noting nothing."""
+    try:
+        entries = json.loads(text)
+        if not isinstance(entries, list):
+            raise TypeError
+        shown = [(seat, part, play, [int(order) for order in orders]) for seat, part, play, orders in entries]
+    except (ValueError, TypeError):
+        shown = None
+    if shown is None or not all(_is_shown_tip(seat, part, play) for seat, part, play, _ in shown):
+        print(f"ignored tips {text!r}")
+        return False
+    reader.note_tips(shown)
+    return True
+
+
+def _is_shown_tip(seat, part, play) -> bool:
+    return isinstance(seat, str) and part in (None, 1, 2) and (play is None or isinstance(play, str))
+
+
 def _project_path(path: Path) -> str:
     """path relative to the project folder, with forward slashes, or in full if it lies outside it."""
     path = Path(path).resolve()
@@ -594,6 +625,7 @@ def page_action(action: dict[str, str], reader: Reader, models: LiveDetector, ca
                 game: GameLog):
     """Do one page action that presses no key: zone_mouse (see zone_mouse), merge (with "from" and "to",
     card numbers), rename_seat (with "seat" and "name"), split_seat and join_seat (with "seat"),
+    double_hand (with "seat" and, on a split seat's line, "part"), tips_shown (with "tips", see note_shown_tips),
     switch_model (with "path"), switch_count (with "system", a COUNT_SYSTEMS id), switch_camera (with
     "index", a camera number), stream_scale (with "scale", a STREAM_SCALES name), cycle_decks, set_decks
     (with "decks", 1 to MAX_DECKS), and the Game bar's GAME_ACTIONS (game_action). An unknown action
@@ -607,6 +639,10 @@ def page_action(action: dict[str, str], reader: Reader, models: LiveDetector, ca
         reader.split_seat(action.get("seat", ""))
     elif name == "join_seat":
         reader.join_seat(action.get("seat", ""))
+    elif name == "double_hand":
+        reader.double_hand(action.get("seat", ""), action.get("part", ""))
+    elif name == "tips_shown":
+        note_shown_tips(reader, action.get("tips", ""))
     elif name == "switch_model":
         models.switch(action.get("path", ""), reader.hud)
     elif name == "switch_count":

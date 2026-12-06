@@ -242,6 +242,10 @@
   .richness.poor { color: var(--red); }
   .richness.even { color: var(--grey); }
   .shoefacts .rounds { color: var(--text); font-variant-numeric: tabular-nums; }
+  /* the tips lines: how many scored hands followed every tip, then the net units of each side */
+  .tips { display: flex; flex-wrap: wrap; gap: .2rem 1.2rem; margin-top: .5rem; font-variant-numeric: tabular-nums; }
+  .tips.none { color: var(--grey); font-size: .9rem; }
+  .tips .tipunits { color: var(--grey); }
   /* the count by round: a legend, then the inline SVG chart the width of the section (see renderChart) */
   .chartlegend { display: flex; gap: 1.2rem; margin-top: .7rem; font-size: .85rem; color: var(--grey); }
   .chartlegend .key::before {
@@ -368,10 +372,11 @@
   .unrevealed { margin-top: .4em; text-align: center; color: var(--grey); }
   .unrevealed.some { color: var(--amber); }
 
-  #seats { grid-area: seats; }
+  #seats { grid-area: seats; container-type: inline-size; }
   .hand {
     display: grid;
-    grid-template-columns: 5.5rem minmax(0, 1fr) auto auto;
+    /* the seat column fits a short name and its results chip side by side (P5 12-3-10 -12.5); a longer name wraps */
+    grid-template-columns: 9rem minmax(0, 1fr) auto auto;
     grid-template-areas: "seat cards total hint";
     align-items: center;
     gap: .6rem;
@@ -477,12 +482,21 @@
   }
   .play button:hover { border-color: var(--badge); }
   .play button:active { background: var(--panel); }
-  @media (max-width: 599px) {
-    /* the seat, total and hint share the first line and the cards go below it; the seat
-       keeps its full name while it fits (a long one wraps), the total wraps in the space
-       left, and a seat with no hint gives its space to the total */
-    .hand { grid-template-columns: auto minmax(2.5em, 1fr) auto; grid-template-areas: "seat total hint" "cards cards cards"; }
+  .play button.on { background: var(--badge); border-color: var(--badge); color: #000; font-weight: 700; }
+  /* a seat's results this shoe: wins-pushes-losses and the net units, small and grey after the name */
+  .results { margin-left: .4em; font-size: .7em; font-weight: 400; color: var(--grey); white-space: nowrap;
+    font-variant-numeric: tabular-nums; }
+  @container (max-width: 40rem) {
+    /* Hands narrower than its four columns need (a phone, or the side panel of a desktop under
+       about 1,400 pixels): the seat and total share the first line and the cards go below it; the
+       seat keeps its full name while it fits (a long one wraps), and the total wraps in the space
+       left. A player's buttons and tip get a line of their own under the cards, wrapping when they
+       do not fit; the dealer and loose cards have neither */
+    .hand { grid-template-columns: auto minmax(2.5em, 1fr); grid-template-areas: "seat total" "cards cards"; }
+    .hand.player { grid-template-areas: "seat total" "cards cards" "hint hint"; }
     .hand .total { white-space: normal; overflow-wrap: anywhere; }
+    .hand .play { flex-wrap: wrap; }
+    .hand:not(.player) .play { display: none; }
     .hand .hint.none { display: none; }
   }
 
@@ -631,7 +645,15 @@
   let flash = null;          // the message currently shown in the status line
   let flashTimer = null;
   let connected = false;
-  let renaming = false;      // a seat name's text field is open; Hands waits until it closes
+  // the seat name being edited, else null: {seat, part, original, value, start, end}. Hands keeps updating
+  // around it, drawing the field in that seat's line (renderSeats) with its text and selection kept
+  let renaming = null;
+  // each rename is a session, numbered on its field (data-session): a field of an earlier session can stay
+  // in Hands while a press holds it still (pressingHands), and its text must not pass to the next rename
+  let renameSessions = 0;
+  function renameField() {
+    return renaming && document.querySelector(`#seatsBody input.rename[data-session="${renaming.session}"]`);
+  }
   let merging = false;       // the merge fields are open; the round's buttons wait until they close
 
   function esc(text) {
@@ -679,8 +701,8 @@
 
   // The SHOE section: the penetration bar, filled by the share of the shoe dealt, with a marker at the
   // cut card (CUT_CARD in settings.py); past it the bar turns amber and says a reshuffle is due. Below,
-  // how rich the cards left are in tens and aces, the round and the hands played this shoe, and the
-  // count by round (renderChart, drawn chartWidth pixels wide).
+  // how rich the cards left are in tens and aces, the round and the hands played this shoe, the tips
+  // followed (renderTips), and the count by round (renderChart, drawn chartWidth pixels wide).
   function renderShoe(shoe, chartWidth) {
     const dealt = 100 * shoe.dealt_share, cut = 100 * shoe.cut_card;
     const note = shoe.past_cut ? `<span class="cutnote">Past the cut card: reshuffle due</span>` : "";
@@ -689,7 +711,17 @@
       + `<div class="cut" style="left: ${cut.toFixed(1)}%"></div></div>`
       + `<div class="barlabels"><span>${Math.round(dealt)}% dealt</span>${note}<span>Cut ${Math.round(cut)}%</span></div></div>`;
     const rounds = `<span class="rounds">Round ${shoe.round} \u00b7 ${shoe.hands} hand${shoe.hands === 1 ? "" : "s"}</span>`;
-    return `${bar}<div class="shoefacts">${renderRichness(shoe.rich)}${rounds}</div>${renderChart(shoe.history, chartWidth)}`;
+    return `${bar}<div class="shoefacts">${renderRichness(shoe.rich)}${rounds}</div>`
+      + `${renderTips(shoe.tips)}${renderChart(shoe.history, chartWidth)}`;
+  }
+
+  // The tips followed this shoe (shoe.tips): the share of the hands scored against the tips that followed
+  // every one, then the net units of those hands against the hands that ignored a tip. A grey note before
+  // any hand is scored.
+  function renderTips(tips) {
+    if (!tips.hands) return `<div class="tips none">Tips are scored as hands close</div>`;
+    return `<div class="tips"><span>Tips followed on ${tips.followed} of ${tips.hands} hand${tips.hands === 1 ? "" : "s"} (${tips.share}%)</span>`
+      + `<span class="tipunits">followed: ${esc(tips.followed_units)} \u00b7 ignored: ${esc(tips.ignored_units)}</span></div>`;
   }
 
   // The count by round: the true count and the running count as each round closed, from a round-0 point
@@ -848,26 +880,82 @@
       + `<span class="name ${nameClass}">${cardName(card.label)}</span></span>`;
   }
 
-  function renderSeats(snapshot) {
+  // Every hand's line. editing: the seat name being edited (renaming), whose text field takes the place of
+  // the name in its line: the line of the same part, else the seat's first line.
+  function renderSeats(snapshot, editing = renaming) {
     let html = "";
     const playerLost = snapshot.hands.some((hand) => hand.kind === "player" && hand.outcome === "lose");
     const marked = markedOrders(snapshot.game);
-    for (const hand of snapshot.hands) {
+    const fieldLine = renameLine(snapshot.hands, editing);
+    snapshot.hands.forEach((hand, line) => {
       const empty = !hand.cards.length;
       // a dealer or player seat can be renamed by clicking its name; OTHER cannot. Both hands
       // of a split seat rename the seat, so the field starts from its name without the part.
       const renamable = hand.kind === "other" ? ""
-        : ` data-seat="${esc(hand.seat)}" data-name="${esc(hand.name)}" title="Click to rename"`;
+        : ` data-seat="${esc(hand.seat)}" data-part="${hand.part ?? ""}" data-name="${esc(hand.name)}" title="Click to rename"`;
       const title = hand.part ? `${hand.name} ${hand.part}` : hand.name;
+      const name = line === fieldLine
+        ? `<input class="rename" data-session="${editing.session}" maxlength="16" value="${esc(editing.original)}"`
+          + ` aria-label="New name for ${esc(editing.original)}">`
+        : `${esc(title)}${resultsChip(hand)}`;
       html += `<div class="${handClasses(hand, playerLost)}">
-        <div class="seat"${renamable}>${esc(title)}</div>
+        <div class="seat"${renamable}>${name}</div>
         <div class="cards">${hand.cards.map((card) => renderChip(card, hand.seat, marked.has(card.order))).join("")}</div>
         <div class="total${empty ? " empty" : ""}">${esc(sentence(hand.total))}${outcomeTag(hand)}</div>
-        <div class="play">${splitButton(hand)}${renderTip(hand)}</div>
+        <div class="play">${handButtons(hand)}${renderTip(hand)}</div>
         ${renderOdds(hand)}
       </div>`;
-    }
+    });
     return html;
+  }
+
+  // the line of hands holding the name field: the edited seat's line of the same part, else its first; -1 for none
+  function renameLine(hands, editing) {
+    if (!editing) return -1;
+    const same = hands.findIndex((hand) => hand.seat === editing.seat && hand.part === editing.part);
+    return same >= 0 ? same : hands.findIndex((hand) => hand.seat === editing.seat);
+  }
+
+  // Hands, rewritten whenever the hands change, a seat name being edited included. The field is drawn
+  // with the seat's name, so typing alone rewrites nothing; on a rewrite its typed text and selection are
+  // read first and put back, with the focus, in the field drawn anew. A field whose seat left the table
+  // closes unsaved. Then the tips drawn are reported to the reader (reportTips). Nothing is rewritten
+  // while a press on Hands is under way (pressingHands), so the button pressed is still there for its click.
+  let rewritingHands = false;   // Hands is being rewritten: a browser may report the field's focus leaving
+  function renderHands() {
+    if (pressingHands) return;
+    const field = renameField();
+    if (field) Object.assign(renaming, { value: field.value, start: field.selectionStart, end: field.selectionEnd });
+    rewritingHands = true;
+    try {
+      setHtml("seatsBody", renderSeats(latest));
+    } finally {
+      rewritingHands = false;
+    }
+    const drawn = renameField();
+    if (renaming && !drawn) renaming = null;
+    if (drawn && drawn !== field) {
+      drawn.value = renaming.value;
+      drawn.focus();
+      drawn.setSelectionRange(renaming.start, renaming.end);
+    }
+    reportTips(latest.hands);
+  }
+
+  // The tips Hands shows, posted to the reader as "tips_shown" whenever they change: "tips" is the JSON
+  // list of [seat, part, play (snapshot._hand's "hint"), [card numbers]] for each player hand with cards.
+  // A hand's next play is scored against the tip shown for its cards (Reader.note_tips), so a tip counts
+  // only once a page has drawn it. Reported again after the stream reconnects, for a restarted reader.
+  let reportedTips = null;
+  function shownTips(hands) {
+    return hands.filter((hand) => hand.kind === "player" && hand.cards.length)
+      .map((hand) => [hand.seat, hand.part, hand.hint, hand.cards.map((card) => card.order)]);
+  }
+  function reportTips(hands) {
+    const tips = JSON.stringify(shownTips(hands));
+    if (tips === reportedTips) return;
+    reportedTips = tips;
+    if (tips !== "[]") postAction({ action: "tips_shown", tips });
   }
 
   // A hand's odds as rows of tiles across it. A player: the next card's totals for a live hand
@@ -938,12 +1026,28 @@
     return text ? `<span class="tag ${hand.outcome}">${text}</span>` : "";
   }
 
-  // A split button on a player's pair, a join button on each hand of a split seat, else nothing.
-  function splitButton(hand) {
+  // The seat's results this shoe after its name (hand.results, on a seat's first line): wins-pushes-losses
+  // and the net units on a flat bet, with the full breakdown in the hover text. Nothing before a hand is recorded.
+  function resultsChip(hand) {
+    const results = hand.results;
+    if (!results) return "";
+    return `<span class="results" title="${esc(results.title)}">${esc(results.text)}</span>`;
+  }
+
+  // A split button on a player's pair, a join button on each hand of a split seat, else nothing; then a
+  // Double toggle on a player hand of two or three cards, lit while the hand is marked doubled. On a line
+  // of a split seat the toggle carries its part, so the reader marks that hand.
+  function handButtons(hand) {
     const seat = esc(hand.seat);
-    if (hand.can_split) return `<button data-action="split_seat" data-seat="${seat}" title="Split into two hands">Split</button>`;
-    if (hand.part) return `<button data-action="join_seat" data-seat="${seat}" title="Make one hand again">Join</button>`;
-    return "";
+    let html = "";
+    if (hand.can_split) html += `<button data-action="split_seat" data-seat="${seat}" title="Split into two hands">Split</button>`;
+    else if (hand.part) html += `<button data-action="join_seat" data-seat="${seat}" title="Make one hand again">Join</button>`;
+    if (hand.can_double) {
+      const part = hand.part ? ` data-part="${hand.part}"` : "";
+      html += `<button data-action="double_hand" data-seat="${seat}"${part}${hand.doubled ? ' class="on"' : ""}`
+        + ` aria-pressed="${hand.doubled}" title="Mark this hand doubled">Double</button>`;
+    }
+    return html;
   }
 
   // The tip pill in its play's colour (hand.hint) and tone, with its hover sentence, then the
@@ -1109,7 +1213,8 @@
     const zone = body.action === "zone_mouse";
     fetch("/action", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
       .then((response) => {
-        if (response.ok || (zone && body.event === "move")) return;   // a refused move is dropped silently
+        // a refused move, or tips report, is dropped silently
+        if (response.ok || (zone && body.event === "move") || body.action === "tips_shown") return;
         showFlash({ text: zone ? "The reader did not take that drag" : "The reader did not take that button", seconds: 2 });
       })
       .catch(() => { connected = false; })
@@ -1169,7 +1274,7 @@
     setHtml("deckBody", across ? renderDeckAcross(latest.grid, latest.unrevealed, marked)
       : renderDeck(latest.grid, latest.unrevealed, marked));
     document.getElementById("seatsTitle").textContent = `HANDS (${latest.players} player${latest.players > 1 ? "s" : ""})`;
-    if (!renaming) setHtml("seatsBody", renderSeats(latest));  // rewriting would drop the name being typed
+    renderHands();
     setHtml("tableBody", renderPlayersDecks(latest));
     if (!merging) setHtml("roundBody", renderRound());  // rewriting would drop the numbers being typed
     // the open Settings follow the reader, but not while the model list is open
@@ -1832,7 +1937,7 @@
   addEventListener("resize", render);   // the chart is drawn at the section's width
 
   const events = new EventSource("/events");
-  events.onopen = () => { connected = true; startVideo(); render(); };
+  events.onopen = () => { connected = true; reportedTips = null; startVideo(); render(); };
   events.onerror = () => { connected = false; render(); };
   events.onmessage = (event) => {
     latest = JSON.parse(event.data);
@@ -1963,34 +2068,48 @@
     else postAction({ action: "key", key });
   });
 
-  // Clicking a seat's name opens a text field in its place. Enter saves (an empty name
-  // restores the default); Escape cancels, and so does leaving the field unchanged.
+  // Clicking a seat's name opens a text field in its place (renaming, drawn by renderSeats), its text
+  // selected. Enter saves (an empty name restores the default); Escape cancels, and so does leaving the
+  // field unchanged. The cards and tips around it keep updating.
   function startRename(cell) {
     const original = cell.dataset.name;
-    const input = document.createElement("input");
-    input.maxLength = 16;
-    input.value = original;
-    input.setAttribute("aria-label", `New name for ${original}`);
-    let closed = false;
-    const close = (save) => {
-      if (closed) return;
-      closed = true;
-      const name = input.value.trim();
-      if (save && name !== original) postAction({ action: "rename_seat", seat: cell.dataset.seat, name });
-      renaming = false;
-      written.delete("seatsBody");  // put the plain name back, or the new one once the reader has it
-      render();
-    };
-    input.addEventListener("keydown", (event) => {
-      if (event.key === "Enter") close(true);
-      if (event.key === "Escape") close(false);
-    });
-    input.addEventListener("blur", () => close(true));
-    renaming = true;
-    cell.replaceChildren(input);
-    input.focus();
-    input.select();
+    renaming = { session: ++renameSessions, seat: cell.dataset.seat,
+      part: cell.dataset.part ? Number(cell.dataset.part) : null, original, value: original, start: 0, end: original.length };
+    renderHands();
   }
+  function closeRename(save) {
+    if (!renaming) return;
+    const field = renameField();
+    const name = (field ? field.value : renaming.value).trim();
+    const { seat, original } = renaming;
+    renaming = null;
+    if (save && name !== original) postAction({ action: "rename_seat", seat, name });
+    render();   // put the plain name back, or the new one once the reader has it
+  }
+  document.getElementById("seatsBody").addEventListener("keydown", (event) => {
+    if (event.target !== renameField()) return;
+    if (event.key === "Enter") closeRename(true);
+    if (event.key === "Escape") closeRename(false);
+  });
+  // A press on Hands holds it still until its click is handled: pressing a button there moves the focus
+  // out of a seat's name field first, and the rename that closes, and the reader's answer to it, would
+  // otherwise redraw Hands under the pointer and lose the click. A release, or a cancelled press, lets
+  // Hands redraw once the click it makes (if any) has run.
+  let pressingHands = false;
+  function releaseHands() {
+    if (!pressingHands) return;
+    setTimeout(() => { pressingHands = false; render(); });
+  }
+  document.getElementById("seatsBody").addEventListener("pointerdown", () => { pressingHands = true; });
+  addEventListener("pointerup", releaseHands);
+  addEventListener("pointercancel", releaseHands);
+  // leaving the field saves it; a field removed by a rewrite of Hands is not left, so it stays open (the
+  // browser may report the focus leaving during the rewrite, or once the field is gone). Only the field of
+  // the rename open now counts: an earlier one still drawn while a press holds Hands closes nothing.
+  document.getElementById("seatsBody").addEventListener("focusout", (event) => {
+    const removed = rewritingHands || !event.target.isConnected;
+    if (event.target === renameField() && !removed) closeRename(true);
+  });
   document.getElementById("seatsBody").addEventListener("click", (event) => {
     const chip = event.target.closest(".chip[data-order]");
     if (chip && gameRunning()) {
@@ -2000,9 +2119,10 @@
     }
     const button = event.target.closest("button[data-action]");
     if (button) {
-      postAction({ action: button.dataset.action, seat: button.dataset.seat });
+      postAction({ action: button.dataset.action, seat: button.dataset.seat, part: button.dataset.part });
       return;
     }
+    if (event.target.closest(".results")) return;   // the chip sits in the seat's name but is not a rename
     const cell = event.target.closest(".seat[data-seat]");
     if (cell && !renaming) startRename(cell);
   });

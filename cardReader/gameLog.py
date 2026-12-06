@@ -21,7 +21,9 @@ A game is one or more shoes: archive() keeps the cards counted, and the rounds t
 game by shoe, each with the counting system its count was made in, since the page can switch systems
 mid-game; the summary carries them as "shoe_rounds" (the PNG marks each switch), and save_csv writes
 them as a table after the figures, without the system (ROUND_COLUMNS). The figures' count_system is
-the system the game started in.
+the system the game started in. The rounds' hand records (shoeLog.HandRecord) are summed over every
+shoe into the summary's results by seat ("seat_results") and tip figures ("tips"), which save_csv
+writes as two more tables after the rounds.
 """
 from __future__ import annotations
 
@@ -35,7 +37,7 @@ import numpy as np
 
 from .blackjack import COUNT_SYSTEMS
 from .deck import CLASSES
-from .shoeLog import ShoeRound
+from .shoeLog import HandRecord, ShoeRound, sum_results, sum_tips
 
 KINDS = ("wrong", "double", "phantom", "missed")
 BRIGHTNESS_EVERY = 1.0  # seconds between samples of the frame's mean grey level
@@ -78,6 +80,7 @@ class GameLog:
     _archived: list[str] = field(default_factory=list)   # cards counted in earlier shoes of this game
     _counted: list[str] = field(default_factory=list)    # cards counted in the current shoe
     _archived_rounds: list[dict] = field(default_factory=list)  # closed rounds of earlier shoes (see shoe_rounds)
+    _archived_records: list[HandRecord] = field(default_factory=list)  # their hand records
     _rounds: list[ShoeRound] = field(default_factory=list)      # closed rounds of the current shoe
     _shoe: int = 1                                        # the game's current shoe, counting from 1
     _round_list: object = None                            # the tracker's round list, to notice a new round
@@ -93,7 +96,7 @@ class GameLog:
         self.started, self.started_wall = now, wall
         self.marks, self.round, self._next_id = [], 0, 1
         self._archived, self._counted, self._round_list = [], [], None
-        self._archived_rounds, self._rounds, self._shoe = [], [], 1
+        self._archived_rounds, self._archived_records, self._rounds, self._shoe = [], [], [], 1
         self._brightness, self._sampled_at = [], float("-inf")
 
     def observe(self, counted: list[str], round_list: object, frame: np.ndarray | None, now: float,
@@ -119,8 +122,10 @@ class GameLog:
         rounds: the shoe's closed rounds as they stand now (Reader.shoe_log.rounds), as for end. None
         keeps the rounds last observed; an empty list says the shoe closed none."""
         if self.running:
+            closed = self._rounds if rounds is None else rounds
             self._archived += counted
-            self._archived_rounds += self._round_entries(self._rounds if rounds is None else rounds)
+            self._archived_rounds += self._round_entries(closed)
+            self._archived_records += _records_of(closed)
             self._counted, self._rounds, self._shoe = [], [], self._shoe + 1
 
     def _round_entries(self, rounds: list[ShoeRound]) -> list[dict]:
@@ -132,6 +137,20 @@ class GameLog:
         number in that shoe, "running", "true": the count as it closed, "hands": player hands it held,
         "system": the name of the counting system that count was made in, which can change mid-game}."""
         return self._archived_rounds + self._round_entries(self._rounds)
+
+    def records(self) -> list[HandRecord]:
+        """Every hand recorded in the game's closed rounds, earlier shoes first."""
+        return self._archived_records + _records_of(self._rounds)
+
+    def seat_results(self) -> list[dict]:
+        """The results by seat over the game, in seat order: each the seat, its "hands", and the fields of
+        shoeLog.SeatResults (wins, blackjacks, pushes, losses, busts, unsettled, units)."""
+        records = self.records()
+        rows = []
+        for seat in sorted({record.seat for record in records}):
+            of_seat = [record for record in records if record.seat == seat]
+            rows.append({"seat": seat, "hands": len(of_seat), **asdict(sum_results(of_seat))})
+        return rows
 
     def add(self, kind: str, read: str | None = None, true: str | None = None, order: int | None = None,
             seat: str | None = None, now: float = 0.0) -> Mark:
@@ -200,8 +219,9 @@ class GameLog:
         }
 
     def end(self, now: float, rounds: list[ShoeRound] | None = None, counted: list[str] | None = None) -> dict:
-        """Close the game and return its summary: figures() plus every mark as a dict ("marks") and
-        every closed round by shoe ("shoe_rounds", see shoe_rounds).
+        """Close the game and return its summary: figures() plus every mark as a dict ("marks"), every
+        closed round by shoe ("shoe_rounds", see shoe_rounds), the results by seat ("seat_results", see
+        seat_results), and the tip figures ("tips": the fields of shoeLog.TipFigures over every hand).
 
         rounds and counted: the current shoe's closed rounds (Reader.shoe_log.rounds) and counted cards
         (Reader.counted_cards()) as they stand now, which replace those last observed, since keys can
@@ -218,22 +238,33 @@ class GameLog:
         if counted is not None:
             self._counted = list(counted)
         summary = {**self.figures(now), "marks": [asdict(mark) for mark in self.marks],
-                   "shoe_rounds": self.shoe_rounds()}
+                   "shoe_rounds": self.shoe_rounds(), "seat_results": self.seat_results(),
+                   "tips": asdict(sum_tips(self.records()))}
         self.running = False
         self.last_summary = summary
         return summary
 
 
-# the CSV's rounds table, one row per closed round. Each round's "system" stays in the summary, for the PNG.
+def _records_of(rounds: list[ShoeRound]) -> list[HandRecord]:
+    return [record for closed in rounds for record in closed.records]
+
+
+# the CSV's tables after the figures: one row per closed round (each round's "system" stays in the summary,
+# for the PNG), then one per seat with a recorded hand, then the tip figures as name, value rows
 ROUND_COLUMNS = ["shoe", "round", "running", "true", "hands"]
+SEAT_COLUMNS = ["seat", "hands", "wins", "blackjacks", "pushes", "losses", "busts", "unsettled", "units"]
+TIP_FIGURES = ["hands", "followed", "followed_units", "ignored_units"]
+TABLES = ("marks", "shoe_rounds", "seat_results", "tips")  # summary entries written as tables, not figures
 
 
 def save_csv(summary: dict, path: Path):
-    """Write the summary as CSV: one row per mark, a blank row, the figures as name, value rows, a blank
-    row, then the rounds table (ROUND_COLUMNS), one row per closed round of the game. A summary saved
-    before rounds were kept has no "shoe_rounds" and gets the table's header alone."""
+    """Write the summary as CSV: one row per mark, a blank row, the figures as name, value rows, then
+    after a blank row each the rounds table (ROUND_COLUMNS), the results by seat (SEAT_COLUMNS), and
+    the tip figures (TIP_FIGURES as name, value rows under a "tips" header). A summary saved before a
+    table was kept gets its header alone, with zero tip figures."""
     path.parent.mkdir(parents=True, exist_ok=True)
     columns = ["id", "kind", "read", "true", "order", "seat", "round", "seconds"]
+    tips = summary.get("tips", {})
     with open(path, "w", newline="") as file:
         writer = csv.writer(file)
         writer.writerow(columns)
@@ -242,9 +273,17 @@ def save_csv(summary: dict, path: Path):
         writer.writerow([])
         writer.writerow(["figure", "value"])
         for name, value in summary.items():
-            if name not in ("marks", "shoe_rounds"):
+            if name not in TABLES:
                 writer.writerow([name, "" if value is None else value])
         writer.writerow([])
         writer.writerow(ROUND_COLUMNS)
         for closed in summary.get("shoe_rounds", []):
             writer.writerow([closed[column] for column in ROUND_COLUMNS])
+        writer.writerow([])
+        writer.writerow(SEAT_COLUMNS)
+        for seat in summary.get("seat_results", []):
+            writer.writerow([seat[column] for column in SEAT_COLUMNS])
+        writer.writerow([])
+        writer.writerow(["tips", "value"])
+        for name in TIP_FIGURES:
+            writer.writerow([name, tips.get(name, 0.0 if name.endswith("units") else 0)])

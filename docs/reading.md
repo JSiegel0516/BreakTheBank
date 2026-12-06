@@ -310,9 +310,9 @@ grey-green at 0, and brown below, deeper for bigger values:
 | On the page | Meaning |
 |---|---|
 | True count | the title names the counting system (`TRUE COUNT · Hi-Lo`); below it the true count in large type with what it means and whom it favours (`High cards left · favours player`, `High cards left · house still ahead`, `Even deck · house still ahead`, or `Low cards left · favours dealer`; see [What the count's words mean](#what-the-counts-words-mean)), then a grey line showing how it is worked out: the running count over what the true count divides by, to one decimal (`Running +5 ÷ 1.4 decks left`, or `half-decks` in Uston APC). That divisor is the cards still in the shoe, never fewer than a quarter deck, turned into decks or half-decks (see [Seats, hands, and the count](#seats-hands-and-the-count)); at the floor the line reads `0.2 decks` or `0.5 half-decks`. Then the running count, cards left (`Left 39/52`, or `90/104` with two decks), tens and aces left (`Tens & aces 17/20`, out of 40 with two decks), and aces left (`Aces 3/4`, out of 8 with two decks). Labels are grey; values are bold, and the three fractions stack the count over a thin line over the total. Cards left is the sum of the Cards Left grid's right-hand column, and while face-down cards are still unrevealed a light grey note follows it (`Left 99/104 · 2 face down`). Tens and aces are 10, J, Q, K, and A; both figures match the Cards Left grid |
-| Shoe | between True Count and Hands: a penetration bar filled by the share of the shoe dealt, with a yellow marker at the cut card and `31% dealt` and `Cut 75%` under it. Cards dealt are the shoe (52 per deck) minus the cards still in the shoe, before the true count's quarter-deck floor, so a face-down card never revealed counts as dealt. The shoe is past the cut card once the exact share dealt reaches it; the percentages under the bar are rounded only for display. Once the shoe is past the marker the bar turns amber and reads `Past the cut card: reshuffle due`. The cut card sits at `CUT_CARD` in `settings.py`, a share of the shoe between 0 and 1 (0.75: three quarters through). Below the bar: how rich the cards left are in tens and aces against an even share of them, in whole cards (`Rich +4 tens & aces` in green, `Poor −3 tens & aces` in red, `Even` in grey), and `Round 6 · 14 hands`, the round now open in this shoe and the player hands played in the rounds already closed. A round closes when the table has been clear for `ROUND_END_SECONDS` or on `R` (New round), and only if a card was placed in it; `Rescan`, `Undo`, and `Merge` change the open round and close nothing. A hand is a player seat, or one part of a split seat, that held two or more cards at some point in the round. A split seat counts each part that reached two cards; if neither did, the seat counts as one hand for the pair it held before the split. The dealer and loose cards are not hands. Under these, a chart of the count by round: a solid yellow true count line with round markers and a dashed blue running count line with smaller square markers drawn over it (so both show when the counts are equal), from a round-0 point at 0 through each closed round, with a legend above, a zero line, `R1`, `R2`, ... under the points (every few rounds, such as `R3`, `R6`, when the labels would crowd; every point stays), and each round's counting system and values in the hover text of its column, with the true count to two decimals (`Round 4 (Hi-Lo): true +1.25, running +5`). Changing the Count setting recounts the shoe in the new system, so where the system changed between rounds both lines break at a dotted line naming the new system. It fills the section's width at about 80 pixels tall and is drawn as inline SVG, with no chart library. Before the first round closes a grey note says the chart starts after the first round. `Shift+R` (New shoe) and Start game clear all of it |
+| Shoe | between True Count and Hands: a penetration bar filled by the share of the shoe dealt, with a yellow marker at the cut card and `31% dealt` and `Cut 75%` under it. Cards dealt are the shoe (52 per deck) minus the cards still in the shoe, before the true count's quarter-deck floor, so a face-down card never revealed counts as dealt. The shoe is past the cut card once the exact share dealt reaches it; the percentages under the bar are rounded only for display. Once the shoe is past the marker the bar turns amber and reads `Past the cut card: reshuffle due`. The cut card sits at `CUT_CARD` in `settings.py`, a share of the shoe between 0 and 1 (0.75: three quarters through). Below the bar: how rich the cards left are in tens and aces against an even share of them, in whole cards (`Rich +4 tens & aces` in green, `Poor −3 tens & aces` in red, `Even` in grey), and `Round 6 · 14 hands`, the round now open in this shoe and the player hands played in the rounds already closed. A round closes when the table has been clear for `ROUND_END_SECONDS` or on `R` (New round), and only if a card was placed in it; `Rescan`, `Undo`, and `Merge` change the open round and close nothing. A hand is a player seat, or one part of a split seat, that held two or more cards at some point in the round. A split seat counts each part that reached two cards; if neither did, the seat counts as one hand for the pair it held before the split. The dealer and loose cards are not hands. Then the tips lines: `Tips followed on 11 of 14 hands (79%)` and, in grey, `followed: +2 units · ignored: −2 units`, the hands scored against the page's tips this shoe, how many followed every tip they were shown, and the net units on a flat bet of the hands that followed against those that ignored one (see [Tips followed](#seats-hands-and-the-count)); before any hand is scored a grey note says `Tips are scored as hands close`. Under these, a chart of the count by round: a solid yellow true count line with round markers and a dashed blue running count line with smaller square markers drawn over it (so both show when the counts are equal), from a round-0 point at 0 through each closed round, with a legend above, a zero line, `R1`, `R2`, ... under the points (every few rounds, such as `R3`, `R6`, when the labels would crowd; every point stays), and each round's counting system and values in the hover text of its column, with the true count to two decimals (`Round 4 (Hi-Lo): true +1.25, running +5`). Changing the Count setting recounts the shoe in the new system, so where the system changed between rounds both lines break at a dotted line naming the new system. It fills the section's width at about 80 pixels tall and is drawn as inline SVG, with no chart library. Before the first round closes a grey note says the chart starts after the first round. `Shift+R` (New shoe) and Start game clear all of it |
 | Cards Left | under the video, turned across, or beside a portrait video (see above): one row per rank (a column when across) with its value in the counting system, a mini card per suit, and how many of that rank are left. Unseen cards are white. A card counted this round has a yellow slash and border. A card counted in an earlier round has a red cross on a darkened tile. A duplicate is ringed in magenta. With two or three decks a card with copies left is dimmed from the left by the share seen, and its hover text says so (`KH: 1 of 2 seen, locked`); the column on the right counts copies. Below it: the face-down cards never revealed |
-| Hands | one line per seat: its name (click it to rename the seat, see below), its cards in placement order (a numbered badge, then the rank and suit), its total, and for a player seat a [tip](#tips): the play the unseen cards favour, how strongly, and its lead in hundredths of a bet, or a bet tip on an empty seat. A covered card is greyed out. A player holding a pair has a `Split` button; a split seat has two lines, `<name> 1` and `<name> 2`, each with a `Join` button. Lines glow and gain tags as hands finish (see Outcome cues below). A row of tiles under a hand gives its odds from the unseen cards (see Odds row below) |
+| Hands | one line per seat: its name (click it to rename the seat, see below) with a small grey chip of the seat's results this shoe (`4-1-3 +1.5`: wins-pushes-losses and the net units on a flat bet; see [Hand results](#seats-hands-and-the-count)), its cards in placement order (a numbered badge, then the rank and suit), its total, and for a player seat a [tip](#tips): the play the unseen cards favour, how strongly, and its lead in hundredths of a bet, or a bet tip on an empty seat. A covered card is greyed out. A player holding a pair has a `Split` button; a split seat has two lines, `<name> 1` and `<name> 2`, each with a `Join` button. A player hand of two or three cards has a `Double` toggle, lit yellow while the hand is marked doubled. Lines glow and gain tags as hands finish (see Outcome cues below). A row of tiles under a hand gives its odds from the unseen cards (see Odds row below). When Hands is narrower than about 640 pixels the cards drop under the seat and total, and a player's buttons and tip take a line of their own |
 | Edit zones | while `E` is on, a yellow-bordered strip under the video lists the mouse controls for the zones (see [Adjusting the zones](#seats-hands-and-the-count)) |
 | Hands toolbar | the heading reads `HANDS (2 players)`. Beside it, `Players` buttons `1` to `5` and `Decks` buttons `1` to `3` (see [Decks in the shoe](#decks-in-the-shoe)), the current ones lit yellow. The row below holds `New round`, `Rescan`, `Undo`, `Merge`, and `New shoe` |
 | View row | under the Stream bar, toggles lit yellow when on: `Grey boxes` (`G`), `Numbers` (`N`, the placement numbers), `Prep: <mode>` (`P`; a click moves to the next preprocess mode), and `Raw` (`Shift+V`, the raw camera frame). `Save frame` (`S`) sits at its right |
@@ -404,7 +404,8 @@ J, Q, and K. The odds are on the page only.
 
 **Renaming players.** Click a seat's name under Hands (`P1`, `DEALER`) to type
 the player's name, up to 16 characters. Enter saves it; Escape, or clicking away
-without a change, cancels. The new name shows on the page and in the video's
+without a change, cancels. The other lines' cards and tips keep updating while you
+type, and the field keeps what you typed. The new name shows on the page and in the video's
 zone label within a frame, with a message such as `P1 is now Ann`. Clear the
 field and press Enter to go back to `P1`. A name longer than 16 characters, or a
 seat not at the table, is refused with a message. Names are saved in
@@ -421,6 +422,14 @@ exactly two face-up cards of equal value (a jack and a queen are a pair of tens)
 Clicking it does what `Shift+1` to `Shift+5` do, with the same
 message; a split line's `Join` button undoes it. The dealer and OTHER lines never
 have either button.
+
+**Marking a double.** The camera cannot tell a double from a hit followed by a
+stand, so you mark doubles. A `Double` toggle sits beside `Split` on a player
+hand holding two or three cards. Click it when the player doubles: it lights
+yellow, the message says `P1 doubled` (`P1 2 doubled` on a split line), and the
+hand counts twice in the seat's results (see [Hand results](#seats-hands-and-the-count)).
+Click again to unmark it. The mark clears when the round closes, on `Rescan`, and
+on `Join`. There is no key for it: `D` belongs to the mistake popup.
 
 **Switching models.** The `Model` dropdown in Settings lists every trained run in `models/`
 that has `weights/best.pt`, by folder name, with the live model first as
@@ -541,12 +550,20 @@ system in one of two ways. A change between two rounds of the same shoe breaks
 the lines at a dotted line naming the new system. A change at a new shoe, where
 the new shoe is counted in a different system from the end of the shoe before,
 names the new system on that shoe's dashed line (`new shoe · Uston APC`); a new
-shoe in the same system says only `new shoe`. The CSV holds one row per mark, a blank row, the figures as
+shoe in the same system says only `new shoe`. A **Results by seat** table
+gives each seat's hands, wins-pushes-losses, and net units over the whole game
+(see [Hand results](#seats-hands-and-the-count)), and beside it the tips
+followed, as the Shoe section shows them (see [Tips followed](#seats-hands-and-the-count)).
+The CSV holds one row per mark, a blank row, the figures as
 `figure,value` rows, a blank row, then a rounds table with the columns
 `shoe,round,running,true,hands`: the shoe's number in the game, the round's
 number in that shoe, the counts as it closed, and the player hands it held. The
 figures' `count_system` is the system the game started in; the table does not
-name each round's system, so a switch mid-game shows only on the PNG.
+name each round's system, so a switch mid-game shows only on the PNG. After
+another blank row comes the results by seat, with the columns
+`seat,hands,wins,blackjacks,pushes,losses,busts,unsettled,units`, then a blank
+row and the tip figures as `tips,value` rows: `hands`, `followed`,
+`followed_units`, and `ignored_units`.
 
 End game keeps page order (see [Browser dashboard](#browser-dashboard)), so a
 New round pressed just before End game is closed and saved with the game, even
@@ -828,6 +845,94 @@ hand has its own total and [tip](#tips).
   `--- P1 split: 8S | 8H ---`. The `--log` CSV is unchanged: every card keeps
   the seat id (`P1`), so `evaluate.py` scores the seat as one hand.
 - A split hand that receives another pair cannot split again.
+
+**Hand results.** Each player hand that held two or more cards in a round is
+recorded when the round closes, with the last settled result the Hands section
+showed for it: `WIN`, `PUSH`, `LOSE`, a blackjack, or a bust. A hand on 21 before
+the dealer finishes has not settled yet. The chip after each seat's name under
+Hands sums the shoe's closed rounds: `4-1-3 +1.5` is 4 wins, 1 push, 3 losses, and
+a net of +1.5 units on a flat bet of one unit per hand (a win +1, a blackjack
++1.5, a push 0, a loss or bust −1, each doubled for a hand marked with the
+`Double` toggle). A blackjack counts as a win and a bust as a loss. Hover over the
+chip for the breakdown, such as `4 wins (1 blackjack), 1 push, 3 losses (1 bust),
+1 unsettled, net +1.5 units`. A hand that never settled is counted as unsettled
+and adds nothing. A seat with no recorded hand shows no chip. A split seat shows
+its chip once, on line 1, and each of its parts counts as a hand of its own.
+
+- A hand's result freezes the moment the reader removes one of its cards, or any
+  dealer card, from the table (a card hidden for `HIDDEN_SECONDS`): the dealer is
+  collecting it, and whatever the hand had settled stands. So a dealer who sweeps
+  the cards one at a time leaves every result as it was. `Undo` and `Merge`
+  remove nothing, so a hand they change settles again.
+- Once a seat is split, only its two parts record. If one part's first card is
+  taken away the seat shows one line again, and that line records nothing more:
+  no result and no play. If neither part drew a card, the seat records one
+  unsettled hand for its pair, scored on the split alone.
+  `Join` drops the parts, and the seat records as one hand again.
+- `Rescan` reads the round again from scratch, so it drops the open round's
+  results and `Double` marks. Its hands still count, a hand already collected
+  included, and settle again from the cards read anew; a collected hand stays
+  unsettled. A seat read again records what was read, so a split marked on a
+  misread pair gives way to the one hand the rescan finds; a split part already
+  collected, or being collected with all its cards hidden, still counts, unsettled,
+  beside the hand read again. A part that lost only a drawn card is the hand read
+  again, and counts once. Rescan clears every split, so a split seat's cards
+  come back as one line. If a hand of the split had drawn, then once that line
+  has held both cards the split started from and a card drawn besides (even a
+  draw the rescan reads differently), it is neither settled nor scored, not even
+  for what it showed while some cards were still being read again or as the
+  dealer collects them, and both parts count, unsettled. A card collected from
+  that line collects the hand it came from, and so does picking up a hand whose
+  cards are all still hidden; that hand still counts if a later Rescan reads the
+  other hand alone. `Undo` or `Merge` taking back one of its cards, or the reader
+  correcting one of the two starting cards to another rank, has the line read
+  again; a starting card corrected only in suit (still a pair), or a drawn card
+  corrected, changes nothing. Once the starting card of a split hand was
+  collected before a Rescan, the other hand is read as itself, even if it drew a
+  card of the collected hand's starting rank; a drawn card collected first
+  leaves both starting cards, so the line is still the split. Each Rescan decides this afresh, so a later one that
+  corrects a first card records the one hand it reads. A line holding only the
+  pair, or a pair whose split had not drawn, plays as the pair: its tip shows, it
+  may double, and splitting it again is scored against that tip. But if the
+  split's drawn cards were collected before the Rescan, removed or picked up and
+  still hidden, the two starting cards left behind are still the split: both
+  hands count, unsettled, and the pair is not a new hand. `New round` and the
+  end of a round record them, and `New shoe` and Start game clear the shoe's record.
+- A hand collected before the dealer finishes keeps whatever it had settled when
+  it froze. A bust or a blackjack is settled at once, so a busted hand taken away
+  early still records its bust and counts −1 unit. Only a hand with no settled
+  result when it froze, such as a standing 17 collected before the dealer's
+  final card, is recorded as unsettled.
+- Known limits: a card picked up and put back after `HIDDEN_SECONDS` is a new
+  card to the reader, so a hand it rejoins has no past; the results assume the
+  `settings.py` timings and a camera that stays put through the round.
+
+**Tips followed.** Each hand's plays are scored against the [tip](#tips) the
+page last showed for its cards, so the Shoe section can say whether following
+the tips paid: `Tips followed on 11 of 14 hands (79%)`, then `followed: +2 units
+· ignored: −2 units`. A hand is scored once it makes a decision while a tip is
+showing; it followed the tips when every scored decision matched them. The
+decisions are:
+
+- another card landing on the hand is a hit, or a double when the hand held two
+  cards and its `Double` toggle is on (marking or unmarking a three-card hand
+  rescores that card as a double or a hit);
+- splitting the seat is a split, which both parts inherit before their own plays;
+- keeping the same cards until the round closes, or until the hand is
+  collected, is a stand.
+
+A hand that is bust, blackjack, or 21 decides nothing more, and a decision made
+while no tip was showing is not scored (a hand of one card, a face-down card, or
+no dealer card up). A tip covers only the cards it was shown for: when a hand's
+line goes (a split part whose first card is collected) or drops to one card
+(`Undo`), its tip goes too, so no stand is scored against it. The hand keeps its
+result and the decisions already scored. Unsettled hands count toward the share but add no units. The
+tips are those a page has drawn: the page tells the reader each tip it shows. A
+headless run with `--no-display` shows none and scores no play, and neither is a
+hand scored whose cards never had a tip drawn. Closing the page does not forget a
+tip already drawn: a hand still holding the cards it was drawn for is scored
+against it, so a stand when the table is swept, or the next card, still counts.
+`New shoe` and Start game clear the figures; `Rescan` drops the open round's.
 
 **Counting systems.** Every face card adds its value to the running count once
 per shoe. The reader starts on `COUNT_SYSTEM` in `settings.py` (`"hi_lo"`,
@@ -1325,6 +1430,12 @@ however fast the camera.
 - **Splits** must be marked by hand (`Shift+1` to `Shift+5` or the page), at most
   two hands per seat. The `--log` CSV records the seat, not the hand, so
   `evaluate.py` scores a split seat as one hand.
+- **Doubles** must be marked by hand too (the `Double` toggle on the page), and
+  the results chips assume a flat bet: the camera sees neither a double nor a
+  bet. A busted split part the dealer collects before the dealer finishes keeps
+  its bust, but it collapses the seat to one line, which records nothing more,
+  so the other part stays unsettled unless it had settled first (see
+  [Hand results](#seats-hands-and-the-count)).
 - **Face-down cards.** All `BACK` training examples are synthetic, drawn with a
   placeholder design. Photograph your deck's back (see
   [Using your own deck](training.md#using-your-own-deck-for-synthetic-images)) before relying on it.
