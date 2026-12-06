@@ -34,9 +34,9 @@
     --green: #b0ffb0;
     --seat: #9ae6ff;
     --duplicate: #ff3cff;
-    /* one row of the Cards Left grid by height: 15 rows (suits, 13 ranks, face down) fill the screen
-       after 8.5rem for the page and section padding, the section title, and the status line */
-    --screen-row: clamp(2rem, calc((100vh - 8.5rem) / 15), 5rem);
+    /* one row of the Cards Left grid by height: 14 rows (suits, 13 ranks) fill the screen after
+       8.5rem for the page and section padding, the section title, and the status line */
+    --screen-row: clamp(2rem, calc((100vh - 8.5rem) / 14), 5rem);
   }
   * { box-sizing: border-box; }
   html, body { margin: 0; background: var(--panel); color: var(--text); }
@@ -199,33 +199,21 @@
   #summaryPanel img { display: block; max-width: 100%; height: auto; }
 
   #count { grid-area: count; }
-  .headline { display: flex; align-items: baseline; gap: .8rem; flex-wrap: wrap; }
+  /* the true count leads; the running count sits beside it at two thirds the size, then the cue */
+  .counts { display: flex; align-items: baseline; gap: 1.4rem; flex-wrap: wrap; }
   .true { font-size: 3.6rem; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
-  .cue { font-size: 1.3rem; }
+  .running { font-size: 2.4rem; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
+  .running .label { font-size: 1.3rem; font-weight: 400; color: var(--grey); }
+  .cue { margin-top: .35rem; font-size: 1.3rem; }
   /* the count's lean (blackjack.count_lean): the player has the edge, the house is still ahead, or
      low cards favour the dealer */
   .lean-player { color: var(--green); }
   .lean-house { color: var(--amber); }
   .lean-dealer { color: var(--red); }
-  /* each figure: a grey label beside a bold value; a fraction stacks its count over a thin
-     line over its total, and Left may end in a grey face-down note */
-  .figures { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1.8rem; margin-top: .6rem; font-size: 1.3rem; }
-  .figure { display: flex; align-items: center; gap: .45rem; }
-  .figure .label { color: var(--grey); font-weight: 400; }
-  .figure .value { font-size: 1.2em; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
-  .fraction { position: relative; display: inline-flex; flex-direction: column; align-items: center; }
-  .fraction .whole {
-    margin-top: .12em; padding-top: .12em; border-top: 1px solid var(--grey);
-    font-size: .55em; font-weight: 400; color: var(--grey);
-  }
-  /* the slash is for copied text and screen readers ("99/104"); the line stands in for it on screen */
-  .fraction .slash { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-  .facedown { color: var(--grey); font-size: .75em; white-space: nowrap; }
-  /* how the true count is worked out: the running count over the units left, under the headline */
-  .divisor { margin-top: .3rem; color: var(--grey); font-variant-numeric: tabular-nums; }
 
   /* The SHOE section: the penetration bar, filled by the share of the shoe dealt with a marker at the
-     cut card, amber once past it; then the rich/poor figure and the round and hands played */
+     cut card, amber once past it; then the cards, tens, and aces left; then the rich/poor figure and
+     the round and hands played */
   #shoe { grid-area: shoe; }
   .penetration .track { position: relative; height: .8rem; border-radius: .4rem; background: var(--well); overflow: visible; }
   .penetration .fill { height: 100%; border-radius: .4rem; background: var(--grey); }
@@ -236,6 +224,10 @@
     color: var(--grey); font-variant-numeric: tabular-nums;
   }
   .barlabels .cutnote { color: var(--amber); font-weight: 700; }
+  /* each figure: a grey label and a bold "39 of 52", all one size */
+  .figures { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .4rem 1.2rem; margin-top: .6rem; font-size: 1.25rem; }
+  .figure .label { color: var(--grey); }
+  .figure .value { font-weight: 700; font-variant-numeric: tabular-nums; }
   .shoefacts { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .4rem 1.2rem; margin-top: .6rem; font-size: 1.25rem; }
   .richness { font-weight: 700; }
   .richness.rich { color: var(--green); }
@@ -342,18 +334,18 @@
      panel. --card, about a tile row's height, sets the text size. */
   #deck.across #deckBody { --card: 3.4rem; --row: calc(var(--card) * .6); }
   /* On a wide screen Cards Left fills its column's height, under a landscape video or beside a portrait
-     one, at any turn: a row is the smaller of what fits the height (the grid's rows plus the face-down
-     line, after the title and padding) and what fits the width, and at least --deck-row-min, below which
+     one, at any turn: a row is the smaller of what fits the height (the grid's rows, after the title
+     and padding) and what fits the width, and at least --deck-row-min, below which
      the column scrolls. */
   @media (min-width: 1100px) {
     :root {
       --deck-row-min: 1.1rem; --deck-card-min: 1.6rem; --deck-chrome: 3.6rem;
-      --deck-min: calc(6.4 * var(--deck-card-min) + var(--deck-chrome));
+      --deck-min: calc(5.9 * var(--deck-card-min) + var(--deck-chrome));
     }
     #deck { container-type: size; display: flex; flex-direction: column; }
-    #deckBody { --row: max(var(--deck-row-min), min(13cqw, (100cqh - var(--deck-chrome)) / 15.2)); }
+    #deckBody { --row: max(var(--deck-row-min), min(13cqw, (100cqh - var(--deck-chrome)) / 14.2)); }
     #deck.across #deckBody {
-      --card: max(var(--deck-card-min), min(17cqw, (100cqh - var(--deck-chrome)) / 6.4));
+      --card: max(var(--deck-card-min), min(17cqw, (100cqh - var(--deck-chrome)) / 5.9));
       flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column;
     }
     #deck.across .grid.across { flex: 1 1 auto; min-height: 0; }
@@ -369,8 +361,6 @@
   .grid.across .tile .face { font-size: 1.15em; flex-direction: row; align-items: center; gap: .15em; }   /* a wide tile: rank beside suit */
   .grid.across .rank { justify-content: center; }
   .grid.across .rowlabel { color: var(--grey); font-size: .7em; }
-  .unrevealed { margin-top: .4em; text-align: center; color: var(--grey); }
-  .unrevealed.some { color: var(--amber); }
 
   #seats { grid-area: seats; container-type: inline-size; }
   .hand {
@@ -675,34 +665,28 @@
     return esc(label.slice(0, -1)) + SUIT[label.slice(-1)];
   }
 
-  // a stacked fraction: the bold count over a thin line over the small total
-  function fraction(part, whole) {
-    return `<span class="value fraction"><span class="part">${part}</span><span class="slash">/</span>`
-      + `<span class="whole">${whole}</span></span>`;
+  // The TRUE COUNT section: the true count in its lean's colour with the running count beside it, the
+  // cue, then the tips followed this shoe (renderTips). Hovering the true count shows how it is worked
+  // out: the running count over the decks (half-decks for Uston APC) left, the true count's divisor.
+  function renderCount(count, tips) {
+    const tone = `lean-${count.lean}`;
+    const worked = `Running ${count.running} \u00f7 ${count.divisor} ${count.unit} left`;
+    return `
+      <div class="counts"><span class="true ${tone}" title="${esc(worked)}">${esc(count.headline)}</span>
+        <span class="running"><span class="label">Running</span> ${esc(count.running)}</span></div>
+      <div class="cue ${tone}">${esc(sentence(count.cue))}</div>
+      ${renderTips(tips)}`;
   }
 
-  // unrevealed: face-down cards never turned over, which cards_left keeps; named after it when any.
-  // Under the headline, how it is worked out: the running count over the decks (half-decks for
-  // Uston APC) left, the true count's actual divisor.
-  function renderCount(count, unrevealed) {
-    const tone = `lean-${count.lean}`;
-    const faceDown = unrevealed ? `<span class="facedown">\u00b7 ${unrevealed} face down</span>` : "";
-    return `
-      <div class="headline ${tone}"><span class="true">${esc(count.headline)}</span>
-        <span class="cue">${esc(sentence(count.cue))}</span></div>
-      <div class="divisor">Running ${esc(count.running)} \u00f7 ${esc(count.divisor)} ${esc(count.unit)} left</div>
-      <div class="figures">
-        <div class="figure"><span class="label">Running</span><span class="value">${esc(count.running)}</span></div>
-        <div class="figure"><span class="label">Left</span>${fraction(count.cards_left, count.deck_size)}${faceDown}</div>
-        <div class="figure"><span class="label">Tens &amp; aces</span>${fraction(count.high_left, count.high_total)}</div>
-        <div class="figure"><span class="label">Aces</span>${fraction(count.aces_left, count.aces_total)}</div>
-      </div>`;
+  // one Shoe figure: a grey label and "left of total"
+  function figure(label, left, total) {
+    return `<span class="figure"><span class="label">${label}</span> <span class="value">${left} of ${total}</span></span>`;
   }
 
   // The SHOE section: the penetration bar, filled by the share of the shoe dealt, with a marker at the
   // cut card (CUT_CARD in settings.py); past it the bar turns amber and says a reshuffle is due. Below,
-  // how rich the cards left are in tens and aces, the round and the hands played this shoe, the tips
-  // followed (renderTips), and the count by round (renderChart, drawn chartWidth pixels wide).
+  // the cards, tens, and aces left, how rich the cards left are in tens and aces, the round and the
+  // hands played this shoe, and the count by round (renderChart, drawn chartWidth pixels wide).
   function renderShoe(shoe, chartWidth) {
     const dealt = 100 * shoe.dealt_share, cut = 100 * shoe.cut_card;
     const note = shoe.past_cut ? `<span class="cutnote">Past the cut card: reshuffle due</span>` : "";
@@ -711,8 +695,10 @@
       + `<div class="cut" style="left: ${cut.toFixed(1)}%"></div></div>`
       + `<div class="barlabels"><span>${Math.round(dealt)}% dealt</span>${note}<span>Cut ${Math.round(cut)}%</span></div></div>`;
     const rounds = `<span class="rounds">Round ${shoe.round} \u00b7 ${shoe.hands} hand${shoe.hands === 1 ? "" : "s"}</span>`;
-    return `${bar}<div class="shoefacts">${renderRichness(shoe.rich)}${rounds}</div>`
-      + `${renderTips(shoe.tips)}${renderChart(shoe.history, chartWidth)}`;
+    const figures = `<div class="figures">${figure("Left", shoe.cards_left, shoe.deck_size)}`
+      + `${figure("Tens", shoe.tens_left, shoe.tens_total)}${figure("Aces", shoe.aces_left, shoe.aces_total)}</div>`;
+    return `${bar}${figures}<div class="shoefacts">${renderRichness(shoe.rich)}${rounds}</div>`
+      + renderChart(shoe.history, chartWidth);
   }
 
   // The tips followed this shoe (shoe.tips): the share of the hands scored against the tips that followed
@@ -828,12 +814,8 @@
     return `${value > 0 ? "+" : ""}${value}`;
   }
 
-  function unrevealedNote(unrevealed) {
-    return `<div class="unrevealed${unrevealed ? " some" : ""}">Face down, never revealed: ${unrevealed}</div>`;
-  }
-
   // Cards Left down the page: a row per rank, its value, a tile per suit, and the copies left.
-  function renderDeck(grid, unrevealed, marked = new Set()) {
+  function renderDeck(grid, marked = new Set()) {
     const header = ["", ""].concat(SUIT_ORDER.map(suitHeading), [LEFT_HEADING]);
     let cells = header.map((html) => `<div>${html}</div>`).join("");
     // Every cell below the header is placed explicitly, so the shading strip can sit under its row.
@@ -845,12 +827,12 @@
       row.cards.forEach((card, column) => { cells += deckTile(card, `${line} / ${column + 3}`, marked.has(card.name)); });
       cells += `<div class="left${row.left ? "" : " none"}" style="grid-area: ${line} / 7">${row.left}</div>`;
     });
-    return `<div class="grid">${cells}</div>${unrevealedNote(unrevealed)}`;
+    return `<div class="grid">${cells}</div>`;
   }
 
   // Cards Left across the page, under a landscape video: a column per rank with its value on top,
   // a tile per suit below it, and the copies left at the bottom. Rows: 1 rank, 2 value, 3-6 suits, 7 left.
-  function renderDeckAcross(grid, unrevealed, marked = new Set()) {
+  function renderDeckAcross(grid, marked = new Set()) {
     let cells = SUIT_ORDER.map((suit, i) => `<div style="grid-area: ${i + 3} / 1">${suitHeading(suit)}</div>`).join("");
     cells += `<div style="grid-area: 7 / 1">${LEFT_HEADING}</div>`;
     grid.forEach((row, i) => {
@@ -861,7 +843,7 @@
       row.cards.forEach((card, suit) => { cells += deckTile(card, `${suit + 3} / ${column}`, marked.has(card.name)); });
       cells += `<div class="left${row.left ? "" : " none"}" style="grid-area: 7 / ${column}">${row.left}</div>`;
     });
-    return `<div class="grid across">${cells}</div>${unrevealedNote(unrevealed)}`;
+    return `<div class="grid across">${cells}</div>`;
   }
 
   // A tile's hover text: its state, and with more than one deck its copies seen ("1 of 2 seen, pending").
@@ -1264,15 +1246,14 @@
     if (!startingGame) setHtml("gameBody", renderGame(latest.game));
     showSummary(latest.game);
     document.getElementById("countTitle").textContent = `TRUE COUNT \u00b7 ${systemName(latest.count_system)}`;
-    setHtml("countBody", renderCount(latest.count, latest.unrevealed));
+    setHtml("countBody", renderCount(latest.count, latest.shoe.tips));
     setHtml("shoeBody", renderShoe(latest.shoe, chartWidth()));
     // Cards Left lies across under a landscape video on a wide screen, else it stands as a column
     const across = wideScreen.matches && !latest.portrait;
     document.querySelector(".app").classList.toggle("portrait", latest.portrait);
     document.getElementById("deck").classList.toggle("across", across);
     const marked = markedNames(latest.game);
-    setHtml("deckBody", across ? renderDeckAcross(latest.grid, latest.unrevealed, marked)
-      : renderDeck(latest.grid, latest.unrevealed, marked));
+    setHtml("deckBody", across ? renderDeckAcross(latest.grid, marked) : renderDeck(latest.grid, marked));
     document.getElementById("seatsTitle").textContent = `HANDS (${latest.players} player${latest.players > 1 ? "s" : ""})`;
     renderHands();
     setHtml("tableBody", renderPlayersDecks(latest));

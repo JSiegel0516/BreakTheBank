@@ -70,13 +70,12 @@ def snapshot_of(reader, flash=None, cut_card=0.75):
 def test_snapshot_holds_the_count_grid_hands_and_status(reader):
     snapshot = snapshot_of(reader, flash=("new round: numbering restarts at 1", 1.5))
     assert snapshot["count"] == {"headline": "+2.2", "cue": "high cards left \u00b7 favours player", "lean": "player",
-                                 "running": "+2", "divisor": "0.9", "unit": "decks",  # +2 over 48/52 decks left
-                                 "cards_left": 48, "deck_size": 52, "high_left": 19, "high_total": 20,
-                                 "aces_left": 4, "aces_total": 4}
-    # round 1 (the 2S, +1 over 51/52 decks) closed on R; 4 of the 52 cards are dealt, 19 tens and aces of the
-    # 48 cards left against an even share of 20 * 48 / 52 = 18.5, so one card rich
+                                 "running": "+2", "divisor": "0.9", "unit": "decks"}  # +2 over 48/52 decks left
+    # round 1 (the 2S, +1 over 51/52 decks) closed on R; 4 of the 52 cards are dealt. 15 tens (the KS is seen)
+    # and 4 aces, 19 of the 48 cards left against an even share of 20 * 48 / 52 = 18.5, so one card rich
     assert snapshot["shoe"] == {"dealt": 4, "size": 52, "dealt_share": 4 / 52, "cut_card": 0.75, "past_cut": False,
-                                "rich": 1, "round": 2, "hands": 0,
+                                "cards_left": 48, "deck_size": 52, "tens_left": 15, "tens_total": 16,
+                                "aces_left": 4, "aces_total": 4, "rich": 1, "round": 2, "hands": 0,
                                 "history": [{"round": 0, "running": 0, "true": 0.0, "system": "Hi-Lo"},
                                             {"round": 1, "running": 1, "true": 1.02, "system": "Hi-Lo"}],
                                 "tips": NO_TIPS}
@@ -92,7 +91,7 @@ def test_snapshot_holds_the_count_grid_hands_and_status(reader):
     assert snapshot["count_system"] == {"current": "hi_lo", "choices": [
         {"id": "hi_lo", "name": "Hi-Lo"}, {"id": "hi_opt_ii", "name": "Hi-Opt II"},
         {"id": "uston_apc", "name": "Uston APC"}]}
-    assert snapshot["unrevealed"] == 0
+    assert "unrevealed" not in snapshot                              # face-down counts are not shown
 
     hands = {hand["seat"]: hand for hand in snapshot["hands"]}
     assert list(hands) == ["dealer", "P1", "P2", "P3"]
@@ -379,7 +378,8 @@ def test_cards_left_lies_across_under_a_landscape_video_and_stands_beside_a_port
     assert 'grid-template-areas: "video" "stream" "deck";' in page
     assert 'grid-template-areas: "video deck" "stream stream";' in page   # portrait: the Stream bar under both
     assert "const across = wideScreen.matches && !latest.portrait;" in page
-    assert "setHtml(\"deckBody\", across ? renderDeckAcross(latest.grid, latest.unrevealed, marked)" in page
+    assert 'setHtml("deckBody", across ? renderDeckAcross(latest.grid, marked) : renderDeck(latest.grid, marked));' \
+        in page
     assert "grid-template-columns: 2.2em repeat(13, minmax(0, 1fr));" in page            # tiles fill the width
     assert ".tile .face .pip { font-size: 2em;" in page and ".suitlabel { font-size: 2em;" in page   # big suits
     assert "grid-template-rows: var(--row) var(--row) repeat(4, minmax(var(--card), 1fr)) var(--row);" in page
@@ -401,7 +401,7 @@ def test_cards_left_fits_its_columns_height_at_any_turn_on_a_wide_screen():
     page = server_module.PAGE.read_text()
     assert "grid-template-rows: auto auto minmax(var(--deck-min), 1fr);" in page        # landscape: the height left
     assert "#deck { container-type: size; display: flex; flex-direction: column; }" in page   # sized by its height
-    assert "(100cqh - var(--deck-chrome)) / 15.2" in page and "(100cqh - var(--deck-chrome)) / 6.4" in page
+    assert "(100cqh - var(--deck-chrome)) / 14.2" in page and "(100cqh - var(--deck-chrome)) / 5.9" in page  # rows only
     assert "--card-w: calc(var(--card-h) / 1.17);" in page                              # tiles keep a card-like shape
     assert "#zonePreview { position: absolute; left: 0; top: 0; width: 0; height: 0;" in page  # adds no height
 
@@ -651,8 +651,6 @@ def test_the_page_colours_every_count_cue_and_stacks_hands_above_cards_left_when
         assert f".lean-{lean} {{ color: var(--{colour}); }}" in page
     assert 'grid-template-areas: "video" "stream" "game" "count" "shoe" "seats" "deck" "status";' in page  # narrow
     assert 'grid-template-areas: "game" "count" "shoe" "seats" "status";' in page                          # wide, right
-    assert "fraction(count.high_left, count.high_total)" in page
-    assert "fraction(count.aces_left, count.aces_total)" in page
 
 
 def test_the_page_styles_tips_by_tone_and_play_and_shows_their_lead_and_hover():
@@ -667,12 +665,15 @@ def test_the_page_styles_tips_by_tone_and_play_and_shows_their_lead_and_hover():
     assert "${handButtons(hand)}${renderTip(hand)}" in page
 
 
-def test_the_page_stacks_cards_left_and_names_the_face_down_cards_beside_it():
+def test_the_shoe_writes_left_tens_and_aces_as_one_size_count_of_total_and_no_face_down_count_is_shown():
     page = server_module.PAGE.read_text()
-    assert "fraction(count.cards_left, count.deck_size)}${faceDown}" in page
-    assert "const faceDown = unrevealed ? `<span class=\"facedown\">\\u00b7 ${unrevealed} face down</span>` : \"\";" \
-        in page                                                       # no suffix with none face down
-    assert "renderCount(latest.count, latest.unrevealed)" in page
+    assert "<span class=\"value\">${left} of ${total}</span>" in page            # "39 of 52", one size
+    for label, left, total in [("Left", "cards_left", "deck_size"), ("Tens", "tens_left", "tens_total"),
+                               ("Aces", "aces_left", "aces_total")]:
+        assert f'figure("{label}", shoe.{left}, shoe.{total})' in page
+    assert "return `${bar}${figures}<div class=\"shoefacts\">" in page           # under the bar, above Rich
+    for gone in ["fraction(", ".fraction", "face down", "Face down", "unrevealed"]:
+        assert gone not in page
 
 
 def test_the_count_facts_match_the_grid_after_a_shoe_of_high_cards(tmp_path):
@@ -681,8 +682,9 @@ def test_the_count_facts_match_the_grid_after_a_shoe_of_high_cards(tmp_path):
     snapshot = snapshot_of(reader)
     rows = {row["rank"]: row for row in snapshot["grid"]}
     high_in_grid = sum(rows[rank]["left"] for rank in ["10", "J", "Q", "K", "A"])
-    assert (snapshot["count"]["high_left"], snapshot["count"]["aces_left"]) == (16, 2)
-    assert (high_in_grid, rows["A"]["left"]) == (16, 2)
+    tens_in_grid = sum(rows[rank]["left"] for rank in ["10", "J", "Q", "K"])
+    assert (snapshot["shoe"]["tens_left"], snapshot["shoe"]["aces_left"]) == (14, 2)   # tens apart from aces
+    assert (tens_in_grid, rows["A"]["left"], high_in_grid) == (14, 2, 16)
     assert snapshot["count"]["cue"] == "low cards left \u00b7 favours dealer"
 
 
@@ -691,10 +693,10 @@ def test_with_two_decks_the_count_grid_and_odds_use_every_copy(tmp_path):
     reader = Reader(tracker, SeatLayout(3, W, H), Hud(), tmp_path / "seats.json", tmp_path / "frames")
     place(reader, ("AS", 1, -30), ("KH", 1, 30), ("10D", 2, 0))
     snapshot = snapshot_of(reader)
-    count = snapshot["count"]
+    shoe = snapshot["shoe"]
     assert snapshot["decks"] == 2
-    assert (count["cards_left"], count["deck_size"]) == (101, 104)
-    assert (count["high_left"], count["high_total"], count["aces_left"], count["aces_total"]) == (37, 40, 7, 8)
+    assert (shoe["cards_left"], shoe["deck_size"]) == (101, 104)
+    assert (shoe["tens_left"], shoe["tens_total"], shoe["aces_left"], shoe["aces_total"]) == (30, 32, 7, 8)
     rows = {row["rank"]: row for row in snapshot["grid"]}
     ace_of_spades = rows["A"]["cards"][0]
     assert (ace_of_spades["state"], ace_of_spades["seen"], ace_of_spades["copies"]) == ("pending", 1, 2)
@@ -716,12 +718,12 @@ def test_cards_left_is_one_figure_with_face_down_cards_a_duplicate_and_fewer_dec
     assert reader.cycle_decks() == 2                             # lowered mid-shoe: two KH still count
     place(reader, ("5C", 0, -30), ("BACK", 0, 30), ("KH", 1, -30), ("9D", 1, 30), ("2S", 2, -30), ("BACK", 2, 30))
     snapshot = snapshot_of(reader)
-    count = snapshot["count"]
+    shoe = snapshot["shoe"]
     grid_left = sum(row["left"] for row in snapshot["grid"])
     unseen = DealtCards.from_tracker(reader.tracker).unseen()
     assert "KH" in DealtCards.from_tracker(reader.tracker).duplicates   # the third KH this round
-    assert count["cards_left"] == grid_left == len(unseen) == 99     # KH twice, 5C, 9D, 2S seen
-    assert (count["deck_size"], snapshot["unrevealed"]) == (104, 2)
+    assert shoe["cards_left"] == grid_left == len(unseen) == 99      # KH twice, 5C, 9D, 2S seen; both BACKs left
+    assert shoe["deck_size"] == 104
     assert reader.count.cards_left == 97                             # the true count's divisor leaves out both
 
 
@@ -852,8 +854,10 @@ def test_the_shoe_figures_follow_two_decks_and_the_cut_card(tmp_path):
     assert (count["headline"], count["divisor"], count["unit"]) == ("-2.1", "1.9", "decks")   # -4 over 100/52
     # 36 of 40 tens and aces are left of 100 cards: an even share is 40 * 100 / 104 = 38.5, so two cards poor.
     # The round is still open, so no hand is played yet.
+    # Of 100 cards left, 30 of 32 tens and 6 of 8 aces.
     assert snapshot["shoe"] == {"dealt": 4, "size": 104, "dealt_share": 4 / 104, "cut_card": 0.75, "past_cut": False,
-                                "rich": -2, "round": 1, "hands": 0,
+                                "cards_left": 100, "deck_size": 104, "tens_left": 30, "tens_total": 32,
+                                "aces_left": 6, "aces_total": 8, "rich": -2, "round": 1, "hands": 0,
                                 "history": [{"round": 0, "running": 0, "true": 0.0, "system": None}], "tips": NO_TIPS}
     past = snapshot_of(reader, cut_card=0.03)["shoe"]
     assert (past["cut_card"], past["past_cut"]) == (0.03, True)
@@ -887,7 +891,8 @@ def test_seven_of_fifty_two_dealt_is_an_unrounded_share(tmp_path):
 def test_an_untouched_shoe_is_even_with_nothing_dealt(tmp_path):
     snapshot = snapshot_of(new_reader(tmp_path, 3))
     assert snapshot["shoe"] == {"dealt": 0, "size": 52, "dealt_share": 0.0, "cut_card": 0.75, "past_cut": False,
-                                "rich": 0, "round": 1, "hands": 0,
+                                "cards_left": 52, "deck_size": 52, "tens_left": 16, "tens_total": 16,
+                                "aces_left": 4, "aces_total": 4, "rich": 0, "round": 1, "hands": 0,
                                 "history": [{"round": 0, "running": 0, "true": 0.0, "system": None}], "tips": NO_TIPS}
     assert (snapshot["count"]["divisor"], snapshot["count"]["unit"]) == ("1.0", "decks")
 
@@ -913,13 +918,20 @@ def test_the_shoe_history_names_the_system_each_round_was_counted_in(tmp_path):
                                                                           (0, "Uston APC")]
 
 
-def test_the_page_shows_the_shoe_between_the_count_and_hands_and_the_divisor_under_the_true_count():
+def test_the_page_shows_the_shoe_between_the_count_and_hands_and_the_divisor_in_the_true_counts_hover():
     page = server_module.PAGE.read_text()
     assert '<section id="shoe"><h2>SHOE</h2><div id="shoeBody"></div></section>' in page
     assert page.index('id="count"') < page.index('id="shoe"') < page.index('id="seats"')
     assert 'setHtml("shoeBody", renderShoe(latest.shoe, chartWidth()));' in page
-    divisor = "Running ${esc(count.running)} \\u00f7 ${esc(count.divisor)} ${esc(count.unit)} left"
-    assert f'<div class="divisor">{divisor}</div>' in page
+    assert "const worked = `Running ${count.running} \\u00f7 ${count.divisor} ${count.unit} left`;" in page
+    assert '<span class="true ${tone}" title="${esc(worked)}">${esc(count.headline)}</span>' in page
+    assert 'class="divisor"' not in page                                  # no line of its own
+    # the running count beside the true count at two thirds its size, then the cue, then the tips lines
+    assert '<span class="running"><span class="label">Running</span> ${esc(count.running)}</span></div>' in page
+    assert ".true { font-size: 3.6rem;" in page and ".running { font-size: 2.4rem;" in page
+    count_html = page[page.index("function renderCount("):page.index("function figure(")]
+    assert count_html.index('class="counts"') < count_html.index('class="cue ${tone}"') \
+        < count_html.index("${renderTips(tips)}")
     # the penetration bar: filled by the share dealt, a marker at the cut card, amber with a warning once past it
     assert '<div class="fill" style="width: ${dealt.toFixed(1)}%"></div>' in page
     assert '<div class="cut" style="left: ${cut.toFixed(1)}%"></div>' in page
@@ -1113,9 +1125,10 @@ def test_the_page_draws_the_rename_field_in_hands_and_saves_it_on_leaving_but_no
     assert "  function renderHands() {\n    if (pressingHands) return;" in page
 
 
-def test_the_page_renders_the_tips_lines_under_the_shoe_facts():
+def test_the_page_renders_the_tips_lines_under_the_counts_cue():
     page = server_module.PAGE.read_text()
-    assert "${renderTips(shoe.tips)}" in page
+    assert 'setHtml("countBody", renderCount(latest.count, latest.shoe.tips));' in page
+    assert "renderTips(shoe.tips)" not in page                               # no longer in the Shoe section
     assert '`<div class="tips none">Tips are scored as hands close</div>`' in page
     assert 'Tips followed on ${tips.followed} of ${tips.hands} hand${tips.hands === 1 ? "" : "s"} (${tips.share}%)' \
         in page
@@ -1125,7 +1138,7 @@ def test_the_page_renders_the_tips_lines_under_the_shoe_facts():
 
 def test_the_page_draws_the_count_by_round_as_an_inline_svg_with_a_legend_zero_line_labels_and_hover_values():
     page = server_module.PAGE.read_text()
-    assert "${renderChart(shoe.history, chartWidth)}" in page and "renderShoe(latest.shoe, chartWidth())" in page
+    assert "+ renderChart(shoe.history, chartWidth);" in page and "renderShoe(latest.shoe, chartWidth())" in page
     assert '`<div class="chartnote">The chart starts after the first round</div>`' in page
     assert '<span class="key key-true">True count</span><span class="key key-running">Running count</span>' in page
     assert '<line class="zero" x1="${CHART_PAD.left}" y1="${y(0)}"' in page
@@ -1268,10 +1281,9 @@ def test_the_page_marks_hand_outcomes_and_holds_a_confetti_canvas():
 
 def test_the_page_writes_labels_in_sentence_case_and_keeps_headings_and_tile_labels_uppercase():
     page = server_module.PAGE.read_text()
-    for label in ['<span class="label">Running</span>', '<span class="label">Left</span>',
-                  '<span class="label">Tens &amp; aces</span>', '<span class="label">Aces</span>',
+    for label in ['<span class="label">Running</span>', 'figure("Left", ', 'figure("Tens", ', 'figure("Aces", ',
                   'title="Split into two hands">Split</button>', 'title="Make one hand again">Join</button>',
-                  "Face down, never revealed: ${unrevealed}", '<div id="countBody">Waiting for read.py ...</div>',
+                  '<div id="countBody">Waiting for read.py ...</div>',
                   "Not connected: is read.py running?", "No signal: press C to reconnect",
                   "<span>Model ${esc(modelName(snapshot.model))}</span>",
                   "<span>Detect ${t.detect_ms.toFixed(1)} ms</span>",
@@ -1282,7 +1294,7 @@ def test_the_page_writes_labels_in_sentence_case_and_keeps_headings_and_tile_lab
         assert label in page
     # labels the snapshot sends in lower case, and that the window shares, get a capital on the page
     assert "groups.get(entry.group).push([entry.key, sentence(entry.label)]);" in page   # the key sheet
-    assert '<span class="cue">${esc(sentence(count.cue))}</span>' in page
+    assert '<div class="cue ${tone}">${esc(sentence(count.cue))}</div>' in page
     assert "flash = sentence(message.text);" in page
     assert "${esc(sentence(hand.total))}" in page                                       # "Soft 18"
     assert "snapshot.edit_help.map((line) => esc(sentence(line)))" in page
