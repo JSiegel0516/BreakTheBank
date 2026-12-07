@@ -1154,6 +1154,20 @@ def test_new_round_then_end_game_in_one_batch_saves_the_round_new_round_closes(m
         i for i, text in enumerate(flashes) if text.startswith("game saved"))
 
 
+@pytest.mark.parametrize(("decks", "taken"), [(1, False), (2, True)])
+def test_a_one_deck_game_takes_no_double_count(decks, taken, tmp_path):
+    frame_seconds = 1 / TrackerConfig.nominal_fps
+    tracker = read.CardTracker(confirm_seconds=2 * frame_seconds, drop_seconds=5 * frame_seconds, match_dist=20)
+    reader = read.Reader(tracker, read.SeatLayout(3, 640, 360), Hud(), tmp_path / "seats.json", tmp_path / "frames")
+    game = read.GameLog()
+    game.start(decks=decks, label="", model="m", preprocess="off", count_system="hi_lo", now=0.0)
+    game.observe(["KH"], object(), None, 1.0)
+    assert read.mark_card(game, reader, {"kind": "double", "card": "KH"}, 2.0) is taken
+    assert [mark.kind for mark in game.marks] == (["double"] if taken else [])
+    if not taken:
+        assert reader.hud.pop_flash()[0] == "1 deck: no card is counted twice. Use N for an extra card."
+
+
 def test_end_game_turns_off_the_double_mark_and_saves_only_the_closed_rounds(monkeypatch, tmp_path):
     monkeypatch.setattr(read.settings, "GAMES_DIR", str(tmp_path / "games"))
     frame_seconds = 1 / TrackerConfig.nominal_fps

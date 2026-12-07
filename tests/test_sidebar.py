@@ -1370,3 +1370,13 @@ def test_a_page_that_falls_behind_skips_events_instead_of_growing_its_queue(serv
     for count in range(5):
         server.publish({"count": count})
     assert received(client) == [{"count": 0}, {"count": 1}]
+
+
+def test_a_one_deck_game_offers_no_double_count_in_the_mistake_popup():
+    page = server_module.PAGE.read_text()
+    assert 'const ONE_DECK_HINT = "1 deck: no card is counted twice. Use N for an extra card.";' in page
+    assert '.filter(([, kind]) => !(oneDeck && kind === "double"))' in page          # D left out of the popup
+    assert '(oneDeck ? `<div class="note">${ONE_DECK_HINT}</div>` : "")' in page
+    assert 'class="hint"' not in page.split("function openCardPopup")[1].split("function choose")[0]   # not a tip pill
+    assert 'if (kind === "double" && oneDeckGame()) showFlash({ text: ONE_DECK_HINT, seconds: 2.5 });' in page
+    assert 'const double = game.decks === 1 ? "\\u2013" : t.double;' in page          # the Game bar's tally

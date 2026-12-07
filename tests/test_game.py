@@ -8,6 +8,7 @@ from cardReader.gameSummary import (
     ROUND_LABEL_INCHES,
     count_by_round_lines,
     header_lines,
+    kind_value,
     mark_rows,
     render_png,
     results_rows,
@@ -367,3 +368,14 @@ def test_the_summary_text_names_the_game_and_lists_each_mark():
     assert "model_5" in details and "2 min 05 s" in details
     assert tiles(summary)[:3] == [("0.0%", "accuracy"), ("1", "counted"), ("0", "correct")]
     assert mark_rows(summary) == [["round 1", "#1 (P1)", "6H", "9H", "Wrong card"]]
+
+
+@pytest.mark.parametrize(("decks", "shown"), [(1, "\u2013"), (2, "0")])
+def test_a_one_deck_summary_shows_a_dash_for_double_counts_which_cannot_happen(decks, shown, tmp_path):
+    game = started(decks)
+    game.observe(["KH"], object(), None, 1.0)
+    summary = game.end(now=5.0)
+    assert kind_value(summary, "double") == shown and kind_value(summary, "wrong") == "0"
+    assert ("\u2013" if decks == 1 else "0", "double count") in tiles(summary)
+    render_png(summary, tmp_path / "game.png")                       # the bar chart labels the slot the same way
+    assert (tmp_path / "game.png").read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"

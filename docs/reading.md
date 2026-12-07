@@ -510,9 +510,16 @@ counts is taken as correct.
    | Key | Mistake |
    |---|---|
    | `W` | Wrong card: it was read under the wrong name. Type its real name, in any case (`ah`, `10d` or `td`, `Qs`, `back`), then `Enter` |
-   | `D` | Double count: one physical card was counted twice. Mark the extra copy |
+   | `D` | Double count: one physical card was counted twice. Mark the extra copy. Two-deck games only |
    | `N` | Not a card: something was counted that is no card (a chip, a glare) |
    | `Esc` | Close the popup |
+
+   A 1-deck game offers no `D`. With one deck the reader never counts a card's
+   name twice: a second copy is flagged as a duplicate and left out of the count.
+   So the popup shows only `W` and `N`, with the line `1 deck: no card is counted
+   twice. Use N for an extra card.`, and `D` flashes that line. One card counted
+   again under another name is an extra card: mark it `N`, which scores the same
+   way. The Game bar's tally and the summary show `–` for double counts.
 
    A card the reader never counted is a missed card. Click the empty felt where
    it lies, or the `Missed card` button, and type its name. A name that is no

@@ -42,11 +42,17 @@ def header_lines(summary: dict) -> tuple[str, str]:
     return title, DOT.join(details)
 
 
+def kind_value(summary: dict, kind: str) -> str:
+    """A mistake kind's count as shown, or "–" for a double count in a 1-deck game, where the reader never
+    counts a card twice and the mark is not offered."""
+    return "–" if kind == "double" and summary["decks"] == 1 else str(summary[kind])
+
+
 def tiles(summary: dict) -> list[tuple[str, str]]:
     """(value, label) for each tile, accuracy first."""
     accuracy = "-" if summary["accuracy"] is None else f"{100 * summary['accuracy']:.1f}%"
     return [(accuracy, "accuracy"), (str(summary["counted"]), "counted"), (str(summary["correct"]), "correct"),
-            *[(str(summary[kind]), KIND_NAMES[kind].lower()) for kind in KIND_NAMES]]
+            *[(kind_value(summary, kind), KIND_NAMES[kind].lower()) for kind in KIND_NAMES]]
 
 
 def mark_rows(summary: dict) -> list[list[str]]:
@@ -177,7 +183,7 @@ def render_png(summary: dict, path: Path):
     names = list(KIND_NAMES.values())
     counts = [summary[kind] for kind in KIND_NAMES]
     drawn = bars.bar(names, counts, color=BAR, width=0.55)
-    bars.bar_label(drawn, labels=[str(count) for count in counts], color=TEXT, fontsize=11, padding=3)
+    bars.bar_label(drawn, labels=[kind_value(summary, kind) for kind in KIND_NAMES], color=TEXT, fontsize=11, padding=3)
     bars.set_title("Mistakes by kind", color=TEXT, fontsize=12, loc="left", pad=10)
     bars.set_ylim(0, max([*counts, 1]) * 1.25)
     bars.tick_params(colors=GREY, labelsize=10, length=0)

@@ -514,11 +514,14 @@ def mark_card(game: GameLog, reader: Reader, action: dict[str, str], now: float)
     """Log a mistake on a counted card: "kind" (a MARK_KINDS key), the card by "order" in this round
     (from the video or Hands; "card" then names it, to catch a card renamed since) or by "card" alone
     (a Cards Left tile: this round's latest card of that name, else one from an earlier round), and for
-    a wrong card its real name in "name". The card must have been counted this game. Flashes what was
-    logged, or why nothing was."""
+    a wrong card its real name in "name". The card must have been counted this game, and a 1-deck game
+    takes no double count. Flashes what was logged, or why nothing was."""
     hud, kind = reader.hud, action.get("kind", "")
     if kind not in MARK_KINDS:
         hud.flash(f"no such mistake {kind!r}")
+        return False
+    if kind == "double" and game.decks == 1:   # one deck: the reader never counts a card name twice
+        hud.flash("1 deck: no card is counted twice. Use N for an extra card.", 2.5)
         return False
     label, order, seat = action.get("card", ""), None, None
     cards = round_cards(reader)

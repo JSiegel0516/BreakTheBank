@@ -185,7 +185,7 @@
   #markPopup .title { margin-bottom: .5rem; font-weight: 700; }
   #markPopup .options { display: flex; flex-wrap: wrap; gap: .4rem; }
   #markPopup .marked-note { margin-bottom: .5rem; color: var(--amber); }
-  #markPopup .hint { margin-top: .4rem; font-size: .85rem; color: var(--grey); }
+  #markPopup .note { margin-top: .4rem; font-size: .85rem; color: var(--grey); }   /* not .hint, the tip pill */
   #markPopup .error { margin-top: .4rem; color: var(--red); }
   #summaryPanel {
     position: fixed; inset: 0; z-index: 30; display: flex; align-items: center; justify-content: center;
@@ -1583,6 +1583,10 @@
   // reader never counted. End game saves the summary, which then opens over the page.
   const KIND_NAME = { wrong: "Wrong card", double: "Double count", phantom: "Not a card", missed: "Missed" };
   const POPUP_KEYS = { w: "wrong", d: "double", n: "phantom" };
+  // With one deck the reader never counts a card twice (read.py refuses the mark too), so a 1-deck game
+  // offers no double count: an extra card under another name is "not a card".
+  const ONE_DECK_HINT = "1 deck: no card is counted twice. Use N for an extra card.";
+  const oneDeckGame = () => Boolean(latest && latest.game && latest.game.decks === 1);
   const popup = document.getElementById("markPopup");
   const summaryPanel = document.getElementById("summaryPanel");
   let startingGame = false;   // the Start game form is open; the Game bar waits until it closes
@@ -1637,7 +1641,8 @@
     }
     const facts = [`${game.decks} deck${game.decks > 1 ? "s" : ""}`, game.label, clock(game.started)].filter(Boolean);
     const t = game.tally;
-    const tally = [["Counted", t.counted], ["Wrong", t.wrong], ["Double", t.double], ["Not a card", t.phantom],
+    const double = game.decks === 1 ? "\u2013" : t.double;   // not possible with one deck
+    const tally = [["Counted", t.counted], ["Wrong", t.wrong], ["Double", double], ["Not a card", t.phantom],
       ["Missed", t.missed]].map(([label, value]) => `<span>${label} <b>${value}</b></span>`).join("");
     const recent = game.marks.slice(-3).reverse().map((mark) => `<li>${esc(markText(mark))}`
       + `<button data-game="clear" data-id="${mark.id}" title="Remove this mark">Clear</button></li>`).join("");
@@ -1726,18 +1731,20 @@
   function openCardPopup(target, x, y) {
     popupTarget = target;
     const mark = existingMark(target);
-    const options = Object.entries(POPUP_KEYS).map(([key, kind]) =>
+    const oneDeck = oneDeckGame();
+    const options = Object.entries(POPUP_KEYS).filter(([, kind]) => !(oneDeck && kind === "double")).map(([key, kind]) =>
       `<button data-kind="${kind}"><kbd>${key.toUpperCase()}</kbd> ${KIND_NAME[kind]}</button>`).join("");
     popup.innerHTML = `<div class="title">${esc(targetTitle(target))}</div>`
       + (mark ? `<div class="marked-note">Marked: ${esc(markText(mark))} <button data-clear="${mark.id}">Clear mark</button></div>` : "")
-      + `<div class="options">${options}<button data-close="1"><kbd>Esc</kbd> Close</button></div>`;
+      + `<div class="options">${options}<button data-close="1"><kbd>Esc</kbd> Close</button></div>`
+      + (oneDeck ? `<div class="note">${ONE_DECK_HINT}</div>` : "");
     placePopup(x, y);
   }
 
   // A name field in the popup: Enter saves a valid card name (any case), Esc goes back.
   function askName(prompt, onSave, onBack) {
     popup.innerHTML = `<div class="title">${esc(prompt)}</div><input aria-label="${esc(prompt)}" placeholder="e.g. AH, 10d, qs">`
-      + `<div class="error" hidden></div><div class="hint">Enter saves, Esc goes back</div>`;
+      + `<div class="error" hidden></div><div class="note">Enter saves, Esc goes back</div>`;
     const input = popup.querySelector("input");
     const error = popup.querySelector(".error");
     input.addEventListener("keydown", (event) => {
@@ -1805,7 +1812,8 @@
       else if (!settingsPanel.hidden) closeSettings();
       else closePopup();
     } else if (kind && !popup.hidden && popupTarget && !popupTarget.missed) {
-      choose(kind);
+      if (kind === "double" && oneDeckGame()) showFlash({ text: ONE_DECK_HINT, seconds: 2.5 });
+      else choose(kind);
     }
     event.preventDefault();
     event.stopImmediatePropagation();
