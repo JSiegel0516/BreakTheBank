@@ -606,6 +606,35 @@ To compare lighting, run one game per setting with its own label, and compare
 the PNGs or the CSVs. For a recorded video, scoring after the fact with
 `evaluate.py` still works (see [Scoring a recorded run](#scoring-a-recorded-run)).
 
+### Deck profiles
+
+`cardProfiles.yaml`, beside `settings.py`, describes each deck the reader may
+see, in units of the seed diagonal: the distance between the centres of a
+card's two corner indices. `CARD_PROFILE` in `settings.py` names the one in
+play. Two ship:
+
+| Profile | What it holds |
+|---|---|
+| `standard_345` | the default 3:4:5 corner rectangle (0.6 by 0.8 of the diagonal), locked |
+| `team_deck` | your deck's shape, measured from its card art (0.632 by 0.775) |
+
+`span_per_index` is the seed diagonal in corner-box lengths, as the detector
+boxes this deck. It is `null` until calibrated: the reader then measures the
+span on the table in the first second instead. Calibrate it from a recording
+of a few cards lying still with both corners in view:
+
+```bash
+python calibrate.py --list
+python read.py --source deck.mp4 --record deck.jsonl --no-display
+python calibrate.py --from-recording deck.jsonl --name team_deck
+python calibrate.py --from-art data/raw/cardArt --name team_deck   # the shape, from train.py --extract-art
+```
+
+A locked profile changes only with `--unlock`. Only two-index decks (rank and
+suit in two opposite corners) are supported. A deck printed in all four
+corners shows four corner boxes per card, so with two or three decks each card
+would be read as two.
+
 ### Decks in the shoe
 
 The reader starts with `DECKS` decks in the shoe, from `settings.py`: 1, 2, or
@@ -1189,17 +1218,21 @@ doubles in single deck.
   | On the card | a card of its rank showing both corners, when it lies on the card's body: between a quarter and three quarters of the way along the line between the corners and within 15% of that length to either side | a box on a card's pips (a 2's two large pips read as an index) becoming a copy |
   | Stale tracks | a card whose corner was lost: a sighting that missed this frame no longer counts toward the two | a corner picked up again after a nudge becoming a copy |
   | Out of sight | a card of its name that is covered, or missed on every corner this frame, at any distance, if it was last seen before the new sighting first appeared | a card slid or moved across the table becoming a copy |
-  | Corner span | a card of its name showing one corner only if it lies at least two thirds of a card's corner span from it; nearer, it is placed as a second copy | a second copy fanned over a card whose far corner is covered being folded into it |
+  | Corner span | a card of its name showing one corner only if it lies about a corner span from it (within a third either way) and, when the boxes carry a glyph angle, where that corner's glyph points; otherwise it is placed as a second copy | a second copy fanned over, or lying beside, a card whose far corner is covered being folded into it |
   | Other suit | a card of its rank reading another suit, showing one corner, about a corner span away; the card keeps its name | one corner read as the wrong suit for good being counted as a card of its own |
   | Read twice | on a rename: the card of its new name it would have joined under that name; the card placed later is folded into the first and prints as `merged` | a corner misread for a moment, then corrected, staying a second card |
 
-  The corner span is the distance between a card's two corner indices,
-  measured from the cards the reader has seen with both corners in view (the
-  median, after about a second of one card). Until then the reader takes it
-  as 7.2 times the length of the corner-index boxes, the ratio measured on
-  real photos, so it knows how big the cards are from the first frames at any
-  camera height. The corner span rule allows a third either way for a tilted
-  camera. The other-suit rule waits for the measured span. A revealed hole card is
+  The corner span is the distance between a card's two corner indices. The
+  reader measures it from cards seen with both corners in view, and from any
+  name that shows exactly two boxes on a frame, which is nearly always one
+  card's two corners. That takes under a second of play at any deck count. A
+  deck profile calibrated for your deck (see [Deck profiles](#deck-profiles))
+  knows it from the first boxes; spans measured on the table overrule a profile
+  that does not fit. The corner span rule allows a third either way for a
+  tilted camera. The other-suit rule waits for the measured span. A card's two
+  corners come into view together when it is dealt, so two new corners of one
+  name pair with each other before either joins an older card showing one
+  corner. A revealed hole card is
   never folded into a neighbour. The on-the-card rule also works the other
   way round: a card whose every corner lies on the body of a card of its rank
   showing both corners was a box on that card's pips, confirmed before the

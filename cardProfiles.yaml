@@ -1,0 +1,19 @@
+standard_345:
+  seed_width: 0.6
+  seed_height: 0.8
+  card_width: 0.7592
+  card_height: 1.1318
+  span_per_index: null
+  tolerance: 0.35
+  locked: true
+  note: the plan's default 3:4:5 seed rectangle; card edge assumed from the team deck's
+    index insets
+team_deck:
+  seed_width: 0.6317
+  seed_height: 0.7752
+  card_width: 0.7908
+  card_height: 1.1071
+  span_per_index: null
+  tolerance: 0.35
+  locked: false
+  note: seed and card shape from data/raw/cardArt (500x700 art)

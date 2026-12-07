@@ -30,8 +30,9 @@ import math
 import random
 from collections import Counter, defaultdict
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
+from .cardGeometry import STANDARD_345, CardProfile
 from .cards import Detection
 from .deck import BACK
 from .detectionLog import RecordedFrame, Recording, TracedFrame, make_header
@@ -39,8 +40,7 @@ from .seats import SeatLayout
 
 WIDTH, HEIGHT, FPS, PLAYERS = 1920, 1080, 15, 5
 SEED_HALF = (0.3, 0.4)        # a seed's offset from the card centre, as shares of the seed diagonal (3:4:5)
-INDEX_HALF = (0.0507, 0.0694)  # half width and height of an upright corner-index box, as shares of the seed
-                               # diagonal: real spans are 7.2 index heights, and indices 0.73 as wide as tall
+INDEX_ASPECT = 0.73          # an upright corner-index box's width over its height, as on real detections
 BOX_CONFIDENCE = 0.9          # every scripted box's score
 MIN_FRAMES = 3                # boxes a tracker card needs from a physical card before it stands for it
 
@@ -70,6 +70,13 @@ class Scenario:
     miss_rate: float = 0.0      # chance each box is missed on a frame, drawn from seed
     seed: int = 0
     camera: Callable[[float, float, float], tuple[float, float]] | None = None  # (t, x, y) -> image (x, y)
+    index_ratio: float = 7.2    # the deck's seed diagonal in index-box lengths: 7.2 as measured on the live model
+    calibrated: bool = True     # whether the tracker's profile knows index_ratio (else span_per_index is None)
+    angles: bool = False        # boxes carry their glyph's true angle, directed, as an orientation estimator would
+
+    def profile(self) -> CardProfile:
+        """The profile the tracker replays this scene with: 3:4:5 seeds, calibrated or not."""
+        return replace(STANDARD_345, span_per_index=self.index_ratio if self.calibrated else None)
 
     def layout(self) -> SeatLayout:
         return SeatLayout(PLAYERS, WIDTH, HEIGHT)
@@ -117,10 +124,13 @@ class Scenario:
             ox, oy = sign * SEED_HALF[0] * card.diag, sign * SEED_HALF[1] * card.diag
             x = cx + ox * math.cos(turn) - oy * math.sin(turn)
             y = cy + ox * math.sin(turn) + oy * math.cos(turn)
-            half_w, half_h = INDEX_HALF[0] * card.diag, INDEX_HALF[1] * card.diag
+            half_h = card.diag / self.index_ratio / 2
+            half_w = INDEX_ASPECT * half_h
             hw = abs(half_w * math.cos(turn)) + abs(half_h * math.sin(turn))  # the turned index's upright box
             hh = abs(half_w * math.sin(turn)) + abs(half_h * math.cos(turn))
-            boxes.append(Detection(card.label, BOX_CONFIDENCE, x, y, (x - hw, y - hh, x + hw, y + hh)))
+            glyph = turn + math.pi * seed if self.angles else None  # the bottom-right index is printed upside down
+            boxes.append(Detection(card.label, BOX_CONFIDENCE, x, y, (x - hw, y - hh, x + hw, y + hh), glyph,
+                                   self.angles))
         return boxes
 
 
@@ -148,6 +158,14 @@ def _fanned(first: str, second: str) -> list[PhysicalCard]:
     bottom-right seed."""
     return [PhysicalCard(1, first, "P2", offset=(-30, 0), covered=(1,)),
             PhysicalCard(2, second, "P2", offset=(30, 0), appear=2.0)]
+
+
+def _turned(first: int) -> list[PhysicalCard]:
+    """Six different cards, one per zone, turned first, first + 30, ... degrees."""
+    seats = ["dealer", "P1", "P2", "P3", "P4", "P5"]
+    labels = ["QS", "7H", "AD", "4C", "JH", "9S"]
+    return [PhysicalCard(i + 1, label, seat, angle=first + 30 * i, appear=0.2 * i)
+            for i, (seat, label) in enumerate(zip(seats, labels, strict=True))]
 
 
 def _confirm_frame(appear: float) -> int:
@@ -184,6 +202,15 @@ SCENARIOS = [
               PhysicalCard(2, "KH", "P4", appear=2.0)], min_decks=2),
     Scenario("straddling_edge", "a card in P3 whose top-left seed lies outside every zone",
              [PhysicalCard(1, "9C", "P3", offset=(0, -90))]),
+    Scenario("uncalibrated_ratio4", "three cards of a deck whose span is 4 index lengths, not calibrated",
+             _three_cards(), min_decks=2, index_ratio=4.0, calibrated=False),
+    Scenario("rotations_a", "six cards turned 0 to 150 degrees", _turned(0)),
+    Scenario("rotations_b", "six cards turned 15 to 165 degrees", _turned(15)),
+    Scenario("cross_card_pairing", "a KH showing one seed, then a KH whose far seed lies a span from it",
+             [PhysicalCard(1, "KH", "P3", offset=(90, 0), diag=150, covered=(1,)),
+              PhysicalCard(2, "KH", "P3", offset=(-90, 0), diag=150, appear=2.0)], seconds=6.0, min_decks=2),
+    Scenario("one_seed_angled", "one card in P3, its seed outside every zone and the other covered; angles known",
+             [PhysicalCard(1, "9C", "P3", offset=(0, -90), covered=(1,))], angles=True),
     Scenario("zone_change", "6D slid from P2 to P3", [PhysicalCard(1, "6D", "P3", offset=(-463, -133),
                                                                    slides=((2.0, 3.0, 463, 133),))]),
     Scenario("camera_shift", "three cards, the camera shifts 30 px", _three_cards(), camera=_shift(2.0, 30, 20)),

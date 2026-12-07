@@ -27,6 +27,7 @@ python read.py      # read cards off the table, in placement order
 python evaluate.py --log round1.csv --expected round1Expected.csv   # score a logged run against the real cards
 python replay.py round1.jsonl --frames 120-180   # rerun a read.py --record run without the model, frame by frame
 python replay.py --scenarios     # score the tracker on scripted scenes with known cards
+python calibrate.py --list       # deck profiles (cardProfiles.yaml); --from-recording calibrates one
 python benchmark.py --limit 20   # does preprocessing help the model in dim or bright light?
 python benchmark.py --confusions # which names does the model get wrong, and on what boxes?
 python benchmark.py --confusions --focus AD,9S   # and what were these cards read as?
@@ -120,6 +121,8 @@ BreakTheBank/                 (the folder git clone creates)
 ├── read.py                   the live reader: camera -> detector -> tracker -> ordered cards
 ├── evaluate.py               scores a read.py --log against the cards really dealt
 ├── replay.py                 reruns the reader on a read.py --record file, or on scripted scenes: trace, perturb, score
+├── calibrate.py              measures a deck profile from card art or a recording into cardProfiles.yaml
+├── cardProfiles.yaml         deck profiles: corner-index geometry per deck (CARD_PROFILE in settings.py picks one)
 ├── benchmark.py              accuracy and speed of each preprocess mode on darkened, brightened, overexposed and hazy photos; --confusions lists wrong names and what each focus card was read as
 ├── settings.py               every tunable number and path, with comments
 ├── pyproject.toml            dependencies, pytest and ruff config; uv.lock pins the exact versions
@@ -140,6 +143,7 @@ BreakTheBank/                 (the folder git clone creates)
 │   ├── tracker.py            detections -> cards in placement order (thresholds: TrackerConfig)
 │   ├── detectionLog.py       the read.py --record format, and replay.py's trace types
 │   ├── scenarios.py          scripted scenes with known physical cards, and their scoring
+│   ├── cardGeometry.py       deck profiles, coordinate transforms, and cards rebuilt from their corner indices
 │   ├── table.py              cards -> the hand at every seat
 │   ├── reader.py             per frame and per key: what read.py does between camera and page
 │   ├── gameLog.py            the Game bar's marks and score: accuracy, each mistake, the corrected count
@@ -160,6 +164,7 @@ BreakTheBank/                 (the folder git clone creates)
 │   ├── test_preprocess.py    the preprocess modes: shape, auto's branches, colour kept
 │   ├── test_evaluate.py      scoring a log: missed, extra, wrong names, the count
 │   ├── test_replay.py        recordings, replay, perturbations, and every scripted scene scored as one card per physical card
+│   ├── test_geometry.py      deck profiles, reconstruction from one or two corners, and calibrate.py
 │   ├── test_benchmark.py     benchmark scoring, the level x mode loop, and the confusion listing with a faked detector
 │   ├── test_hud.py           the overlay draws
 │   ├── test_game.py          game logging: card names, the score and corrected count, the PNG and CSV

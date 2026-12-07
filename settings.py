@@ -5,6 +5,7 @@ them. Paths are relative to the project folder. Both call validate() at start-up
 so an out-of-range value stops them straight away with a message naming every
 bad setting and its allowed range.
 """
+import sys
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent
@@ -89,6 +90,8 @@ PLAYERS = 5                # player seats when nothing is saved yet; change live
 SEATS_FILE = "data/seats.json"  # zones edited with the mouse (key E in read.py), one layout per player count
 COUNT_SYSTEM = "hi_lo"     # card count read.py starts with: "hi_lo", "hi_opt_ii", or "uston_apc" (Uston APC).
                            # The browser page's dropdown switches it live.
+CARD_PROFILES_FILE = "cardProfiles.yaml"  # deck profiles: each deck's corner-index geometry (calibrate.py)
+CARD_PROFILE = "team_deck" # the profile in CARD_PROFILES_FILE for the deck in play
 DECKS = 1                  # decks in the shoe, 1 to 3. Each card may be seen once per deck before a duplicate.
 CUT_CARD = 0.75            # where the cut card sits, as the share of the shoe dealt before it (0.75 = three quarters
                            # through). The page's SHOE bar marks it and says when the shoe is past it.
@@ -170,5 +173,27 @@ def validate(config) -> None:
     dark, bright = config.PREPROCESS_DARK_BELOW, config.PREPROCESS_BRIGHT_ABOVE
     if _is_number(dark) and _is_number(bright) and dark >= bright:
         problems.append(f"PREPROCESS_DARK_BELOW = {dark} must be below PREPROCESS_BRIGHT_ABOVE = {bright}")
+    problems += _profile_problems(config)
     if problems:
         raise ValueError("invalid values in settings.py:\n" + "\n".join(f"  {p}" for p in problems))
+
+
+def card_profile(config=None):
+    """The deck profile CARD_PROFILE names, from CARD_PROFILES_FILE beside this file (cardGeometry.CardProfile).
+    config: a settings object (default: this module). Raises ValueError for a missing or bad profile."""
+    from cardReader.cardGeometry import load_profile
+
+    config = config or sys.modules[__name__]
+    path = Path(__file__).resolve().parent / config.CARD_PROFILES_FILE
+    if not path.exists():
+        raise ValueError(f"{config.CARD_PROFILES_FILE}: no such file")
+    return load_profile(path, config.CARD_PROFILE)
+
+
+def _profile_problems(config) -> list[str]:
+    """CARD_PROFILE must name a valid profile in CARD_PROFILES_FILE."""
+    try:
+        card_profile(config)
+    except ValueError as error:
+        return [f"CARD_PROFILE = {config.CARD_PROFILE!r}: " + " ".join(str(error).split())]
+    return []

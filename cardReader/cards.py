@@ -25,6 +25,8 @@ class Detection:
     cx: float
     cy: float
     box: tuple[float, float, float, float] = (0, 0, 0, 0)  # x1, y1, x2, y2
+    angle: float | None = None  # radians: which way the index glyph's x axis points (see cardGeometry), if known
+    directed: bool = False      # the angle tells which way the glyph faces, not only its axis
 
 
 @dataclass
