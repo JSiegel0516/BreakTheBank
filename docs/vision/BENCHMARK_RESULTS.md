@@ -557,3 +557,40 @@ Deploy:
 - Slides and crossings are fixed.
 - `RECORD`'s events are unchanged.
 - No perturbed scene fails here that passes on main.
+
+## B-008: Phase 04 gaps, temporal metrics and optimal assignment (2026-12-07)
+
+### Algorithm and configuration
+
+TASK-054:
+
+- HOTA, DetA and AssA, occlusion recovery and binding latencies in `score_run`.
+- Optimal box-to-track assignment (networkx maximum-weight matching on contested frames), measured and not
+  deployed.
+
+The scenes, `RECORD` and the environment are as in B-007.
+
+### Measurements: temporal metrics (B-007 tracker)
+
+| Scenes | HOTA | Bind latency | Occlusions recovered | Rebind latency |
+|---|---|---|---|---|
+| Still scenes, perfect identity | 0.82–0.96 | 0.48–0.58 s | – | – |
+| `occlusion`, `occluded_twins` | 0.75, 0.74 | 0.50–0.53 s | 2 of 2 each | 0.47 s |
+| `fast_slide` | 0.76 | 0.50 s | – | – |
+| `stacked_twins` | 0.70 (AssA 0.55) | 0.27 s | – | – |
+
+### Measurements: optimal assignment against greedy
+
+| | Greedy (deployed) | Optimal |
+|---|---|---|
+| `RECORD` events, 1 and 2 decks | as B-007 | identical |
+| `RECORD` mean ms per frame | 0.21 | 0.22 (0.45 without the no-contest shortcut) |
+| Failing perturbed runs, of 540 | 10 | 11 |
+| `hand_slide`, heaviest noise, seed 1 | 2 merges, 7 switches, 48 tags | 3 merges, 9 switches, 86 tags |
+| `hand_slide`, heaviest noise, seed 2 | 2 merges, 9 switches, 48 tags | 0 merges, 9 switches, 6 tags |
+| `three_copies_fanned`, heaviest noise, seed 2 | pass | 2 merges, 6 switches |
+
+### Deployment recommendation
+
+- Keep greedy assignment.
+- Keep the new metrics.

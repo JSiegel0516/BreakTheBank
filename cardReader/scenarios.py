@@ -31,6 +31,14 @@ score_run compares a replay's trace (detectionLog.TracedFrame per frame) with th
     false_retirements  tracker cards removed (picked up) while their physical card was still in view
     ownership_errors   frames on which a tracker card moved into a seat its physical card was not in then
     unobserved      physical cards no box ever showed (stacked under a twin): left out of recall and counts
+    hota, det_a, ass_a  HOTA at one localisation threshold (the boxes are scripted, so a box either is its
+                    card's or is not): DetA = TP / (TP + FN + FP) over boxes (TP bound to a card, FN unbound, from
+                    the card's first box on, so the confirmation wait counts); AssA = the mean over TP boxes of
+                    TPA / (TPA + FNA + FPA) for the box's (physical card, tracker card) pair; HOTA = sqrt(DetA AssA)
+    occlusions, recovered  times a physical card went OCCLUSION_SECONDS or more without a box and came back,
+                    and how many of those came back bound to the tracker card it had before
+    bind_latency    mean seconds from a physical card's first box to its first box bound to a card
+    rebind_latency  mean seconds from a physical card's return after an occlusion to its first bound box
 """
 from __future__ import annotations
 
@@ -51,6 +59,7 @@ SEED_HALF = (0.3, 0.4)        # a seed's offset from the card centre, as shares 
 INDEX_ASPECT = 0.73          # an upright corner-index box's width over its height, as on real detections
 BOX_CONFIDENCE = 0.9          # every scripted box's score
 MIN_FRAMES = 3                # boxes a tracker card needs from a physical card before it stands for it
+OCCLUSION_SECONDS = 0.4       # a physical card this long without a box was occluded (score_run)
 
 
 @dataclass
@@ -330,6 +339,13 @@ class Score:
     false_retirements: int = 0
     ownership_errors: int = 0
     unobserved: int = 0
+    hota: float = 0.0
+    det_a: float = 0.0
+    ass_a: float = 0.0
+    occlusions: int = 0
+    recovered: int = 0
+    bind_latency: float = 0.0
+    rebind_latency: float = 0.0
     process_ms: float = 0.0
     notes: list[str] = field(default_factory=list)
 
@@ -393,8 +409,60 @@ def score_run(scenario: Scenario, decks: int, traces: list[TracedFrame], counted
     score.wrong_seats = sum(1 for physical in seen_cards
                             if physical.id in main_card and last_seat.get(main_card[physical.id]) != physical.seat)
     _identity_scores(score, scenario, traces, main_card)
+    _temporal_scores(score, traces)
     score.process_ms = sum(frame.process_ms for frame in traces) / max(len(traces), 1)
     return score
+
+
+def _temporal_scores(score: Score, traces: list[TracedFrame]):
+    """HOTA with DetA and AssA, occlusions and recoveries, and binding latencies (see the module docstring)."""
+    pair_boxes: Counter = Counter()    # (physical id, tracker card) -> TP boxes
+    truth_boxes: Counter = Counter()   # physical id -> its boxes
+    card_boxes: Counter = Counter()    # tracker card -> its bound boxes
+    tp = fn = fp = 0
+    first_box: dict[int, float] = {}
+    first_bound: dict[int, float] = {}
+    last_box: dict[int, float] = {}
+    last_card: dict[int, int] = {}     # physical id -> the tracker card its boxes were last bound to
+    pending: dict[int, tuple[float, int | None]] = {}  # physical id -> (return time, card before) after an occlusion
+    rebinds: list[float] = []
+    for frame in traces:
+        bound_now: dict[int, int] = {}
+        for box in frame.boxes:
+            if box.truth is None:
+                if box.instance is not None:
+                    fp += 1
+                    card_boxes[box.instance] += 1
+                continue
+            truth_boxes[box.truth] += 1
+            if box.instance is None:
+                fn += 1
+                continue
+            tp += 1
+            pair_boxes[box.truth, box.instance] += 1
+            card_boxes[box.instance] += 1
+            bound_now.setdefault(box.truth, box.instance)
+        seen = {box.truth for box in frame.boxes if box.truth is not None}
+        for truth in seen:
+            first_box.setdefault(truth, frame.time)
+            if truth in last_box and frame.time - last_box[truth] >= OCCLUSION_SECONDS:
+                score.occlusions += 1
+                pending[truth] = (frame.time, last_card.get(truth))
+            last_box[truth] = frame.time
+        for truth, card in bound_now.items():
+            first_bound.setdefault(truth, frame.time)
+            if truth in pending:
+                returned_at, before = pending.pop(truth)
+                rebinds.append(frame.time - returned_at)
+                score.recovered += card == before
+            last_card[truth] = card
+    score.det_a = tp / max(tp + fn + fp, 1)
+    association = sum(n * n / (truth_boxes[p] + card_boxes[c] - n) for (p, c), n in pair_boxes.items())
+    score.ass_a = association / max(tp, 1)
+    score.hota = math.sqrt(score.det_a * score.ass_a)
+    latencies = [first_bound[p] - first_box[p] for p in first_bound]
+    score.bind_latency = sum(latencies) / len(latencies) if latencies else 0.0
+    score.rebind_latency = sum(rebinds) / len(rebinds) if rebinds else 0.0
 
 
 def _identity_scores(score: Score, scenario: Scenario, traces: list[TracedFrame], main_card: dict[int, int]):

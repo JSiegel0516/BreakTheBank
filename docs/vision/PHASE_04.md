@@ -1,6 +1,6 @@
 # Phase 04: temporal tracking and multi-deck support
 
-Status: done (2026-12-07, TASK-053). Results: [BENCHMARK_RESULTS.md](BENCHMARK_RESULTS.md) B-007.
+Status: done (2026-12-07): TASK-053, and TASK-054 for the gaps. Results: [BENCHMARK_RESULTS.md](BENCHMARK_RESULTS.md) B-007 and B-008.
 
 ## Plan
 
@@ -128,6 +128,49 @@ Covered by tests:
 - occlusion and return;
 - seat changes (`zone_change`, the slide scenes);
 - split hands and round transitions (the existing reader tests).
+
+## Gaps closed (TASK-054)
+
+### Metrics added to `score_run`
+
+| Plan metric | Score fields |
+|---|---|
+| HOTA | `hota`, `det_a`, `ass_a`, at one localisation threshold: the scripted boxes are exact, so a box either is its card's or is not |
+| Occlusion recovery rate | `occlusions` (0.4 s or more without a box, then back) and `recovered` (back on the tracker card it had before) |
+| Tracking latency | `bind_latency` (a card's first box to its first bound box) and `rebind_latency` (return after an occlusion to the first bound box) |
+
+HOTA counts the boxes seen before a card is confirmed as misses, so a perfect scene scores about 0.86–0.91.
+IDF1, counted from each card's first binding, scores those scenes 1.0.
+
+On the scenes:
+
+- first binding takes 0.48–0.58 s (`CONFIRM_SECONDS` 0.5);
+- both occlusion scenes recover 2 of 2 occlusions;
+- rebinding takes 0.47 s (TD-28).
+
+### Optimal box-to-track assignment
+
+A maximum-weight matching (networkx) replaced the greedy cheapest-first matching, with the same costs and
+gate. It ran only on frames where boxes and tracks compete, since without a contest every pair stands. Two
+variants were tried: most matches first, and least total cost alone. Both gave the same results:
+
+- `RECORD`: event counts unchanged at 1 and 2 decks; mean time 0.22 ms per frame (0.45 before the
+  no-contest shortcut).
+- Clean scenes: unchanged.
+- Under the heaviest noise:
+  - `hand_slide`, seed 1, got worse: 3 merges, 9 switches and 86 tag errors, against 2, 7 and 48;
+  - `hand_slide`, seed 2, got better: 0 merges and 6 tag errors, against 2 and 48;
+  - `three_copies_fanned`, seed 2, newly failed: 2 merges and 6 switches.
+
+The deploy rule (no worse anywhere) fails, so greedy stays. TD-27 needs better evidence per box, such as
+glyph orientation, not a better solver over the same costs.
+
+### Still not done, by evidence
+
+- **Orientation and angular velocity in the Kalman state:** no reliable orientation source (Phase 02, image
+  orientation failed its gates on real photos).
+- **Scale in the state:** the span model (Phase 03) already tracks card size, per table region.
+- **Mahalanobis gating:** rejected in TASK-053 on `RECORD`.
 
 ## Recommendations for Phase 05
 

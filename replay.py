@@ -67,7 +67,8 @@ MAX_DECKS_SCORED = 2
 SCORE_COLUMNS = ["scenario", "decks", "frames", "cards", "physical", "recall", "precision", "false_merges",
                  "false_splits", "id_switches", "duplicate_counts", "missed_counts", "wrong_seats",
                  "seat_changes", "tag_errors", "idf1", "fragments", "false_creations", "false_retirements",
-                 "ownership_errors", "unobserved", "process_ms"]
+                 "ownership_errors", "unobserved", "hota", "det_a", "ass_a", "occlusions", "recovered",
+                 "bind_latency", "rebind_latency", "process_ms"]
 
 
 @dataclass

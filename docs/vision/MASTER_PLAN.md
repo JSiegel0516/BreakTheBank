@@ -8,7 +8,7 @@ Status, kept current by each phase:
 | [01](PHASE_01.md) | Physical identity and bug resolution | Done: D1–D4 fixed, seats by centre, order-independent |
 | [02](PHASE_02.md) | Geometric reconstruction | Done: profiles, calibration, pair validation; image orientation measured, not deployed |
 | [03](PHASE_03.md) | Statistical inference and spatial association | Done: robust spans, class evidence and NMS measured, global corner matching |
-| [04](PHASE_04.md) | Temporal tracking and multi-deck support | Done: motion filter, lifecycle states, inventory, identity metrics |
+| [04](PHASE_04.md) | Temporal tracking and multi-deck support | Done: motion filter, lifecycle states, inventory, identity and temporal metrics |
 | 05 | Hybrid calibration and camera support | Next |
 | 06 | Advanced machine learning | Conditional on simpler methods falling short |
 | 07 | Optimization and final validation | Not started |

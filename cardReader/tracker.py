@@ -1550,8 +1550,9 @@ class CardTracker:
 
     def _nearest_pairs(self, detections: list[Detection], det_indices: list[int],
                        taken: set[int]) -> list[tuple[int, int]]:
-        """Greedy nearest-neighbour pairs (detection index, track id) of the detections at det_indices
-        and the tracks not in taken, closest first, one to one. A box is measured from where its track is
+        """Greedy pairs (detection index, track id) of the detections at det_indices and the tracks not in
+        taken, cheapest first, one to one. An optimal (Hungarian-style) assignment was measured in TASK-054
+        and was no better (PHASE_04.md). A box is measured from where its track is
         predicted to be this frame (motion.py) or from where it is, whichever is nearer, within match_dist.
         Pairs are taken by cost: the distance, plus match_dist for a box of another rank, so a track keeps a
         box of its own name over a nearer box of another (a misread box alone still matches)."""
