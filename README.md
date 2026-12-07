@@ -31,6 +31,7 @@ python calibrate.py --list       # deck profiles (cardProfiles.yaml); --from-rec
 python benchmark.py --limit 20   # does preprocessing help the model in dim or bright light?
 python benchmark.py --confusions # which names does the model get wrong, and on what boxes?
 python benchmark.py --confusions --focus AD,9S   # and what were these cards read as?
+python benchmark.py --orientation   # how well can each method tell which way a corner index faces?
 python train.py --class-counts   # which cards have the fewest training examples?
 ```
 
@@ -144,6 +145,7 @@ BreakTheBank/                 (the folder git clone creates)
 │   ├── detectionLog.py       the read.py --record format, and replay.py's trace types
 │   ├── scenarios.py          scripted scenes with known physical cards, and their scoring
 │   ├── cardGeometry.py       deck profiles, coordinate transforms, and cards rebuilt from their corner indices
+│   ├── seedOrientation.py    which way a corner index faces, from the image (measured by benchmark.py --orientation)
 │   ├── table.py              cards -> the hand at every seat
 │   ├── reader.py             per frame and per key: what read.py does between camera and page
 │   ├── gameLog.py            the Game bar's marks and score: accuracy, each mistake, the corrected count
@@ -165,6 +167,7 @@ BreakTheBank/                 (the folder git clone creates)
 │   ├── test_evaluate.py      scoring a log: missed, extra, wrong names, the count
 │   ├── test_replay.py        recordings, replay, perturbations, and every scripted scene scored as one card per physical card
 │   ├── test_geometry.py      deck profiles, reconstruction from one or two corners, and calibrate.py
+│   ├── test_orientation.py   orientation methods on turned card art, crops at the frame edge, the report
 │   ├── test_benchmark.py     benchmark scoring, the level x mode loop, and the confusion listing with a faked detector
 │   ├── test_hud.py           the overlay draws
 │   ├── test_game.py          game logging: card names, the score and corrected count, the PNG and CSV

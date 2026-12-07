@@ -296,3 +296,58 @@ Deploy:
 - It removes the Phase 01 risk for two-index decks whose boxes differ from the playingCards style.
 - It fixes cross-card pairing.
 - Every earlier perfect row stays perfect.
+
+## B-004: Phase 02, seed orientation from the image (2026-12-07)
+
+### Algorithm and configuration
+
+TASK-050, `cardReader/seedOrientation.py`: PCA, image moments, minimum-area rectangle, and rotated
+template matching. Crops are 2.2 index lengths, and 3.2 for templates. Templates are the team deck's card
+art. The profile is `team_deck`, recalibrated from rank centres: seed angle 54.9°.
+
+### Dataset
+
+- **Synthetic:** 400 card-art cards turned to uniform random angles on noisy felt, blurred slightly. That
+  gives 800 boxes, sized as the detector boxes ranks, about 34 px long at a 200 px span.
+- **Real:** every playingCards labelled photo with a name labelled exactly twice: 1,013 cards, 2,026 boxes.
+
+The environment is as in B-000.
+
+### Measurements
+
+| Set | Method | Estimated | Axis p50 | Axis p90 | Faces right | ms/box |
+|---|---|---|---|---|---|---|
+| Synthetic | pca | 748/800 | 1.0° | 3.4° | – | 0.12 |
+| Synthetic | moments | 748/800 | 1.0° | 3.4° | – | 0.09 |
+| Synthetic | min_area_rect | 748/800 | 1.4° | 5.6° | – | 0.10 |
+| Synthetic | template | 800/800 | 1.0° | 2.2° | 100% | 13.57 |
+| Real | pca | 1,978/2,026 | 2.6° | 19.9° | – | 0.11 |
+| Real | moments | 1,978/2,026 | 2.6° | 19.9° | – | 0.08 |
+| Real | min_area_rect | 1,978/2,026 | 2.2° | 31.6° | – | 0.09 |
+| Real | template | 2,026/2,026 | 3.5° | 20.8° | 88% | 10.22 |
+
+Filters tried on real PCA, measured at the fitted 56.5° seed angle:
+
+| Filter | Kept | Axis p90 |
+|---|---|---|
+| None | 100% | 19.8° |
+| Ink elongation 2.5 or more | 90% | 17.2° |
+| Box short side 20 px or more | 59% | 14.4° |
+| Box short side 25 px or more | 9% | 4.2° |
+
+### Known limitations
+
+- The real axis truth depends on the photographed deck's seed angle. The best fit is 56.5°, against the
+  team deck's 54.9°, which moves the medians by about 1°.
+- The template bank is the team deck's art; the photographed deck's font differs.
+- Directed truth on real boxes is indirect: the predicted other corner within the profile's tolerance.
+
+### Deployment recommendation
+
+Do not deploy image angles:
+
+- The axis gate (p90 within 10°) and the direction gate (95%) both fail on real photos.
+- The template's 10 ms per box would also cost about 300 ms per frame.
+
+The tracker is unchanged by TASK-050, apart from `team_deck`'s recalibrated shape. That shape is used only
+with angles.

@@ -5,10 +5,10 @@
     python calibrate.py --from-recording clip.jsonl --name team_deck  # span_per_index from a read.py --record run
     python calibrate.py --from-art data/raw/cardArt --name standard_345 --unlock   # overwrite a locked profile
 
---from-art reads indexRect.json and the size of the card art train.py --extract-art made. The index
-rectangle's centre is the seed's centre, so it gives the seed rectangle and the card's outer edge in seed
-diagonals. It cannot give span_per_index: the art's index rectangle covers the whole glyph, about twice
-the detector's box.
+--from-art reads indexRect.json and the size of the card art train.py --extract-art made. The detector
+boxes the rank glyph, the top RANK_SHARE of the index rectangle, so the rank's centre is the seed's
+centre; it gives the seed rectangle and the card's outer edge in seed diagonals. It cannot give
+span_per_index: the detector's box covers the rank only, about half the art's index rectangle.
 
 --from-recording measures span_per_index on what the detector really boxes: on every frame, each face
 name with exactly two boxes is taken as one card's two seeds, and their distance is divided by the
@@ -31,6 +31,7 @@ import cv2
 import settings
 from cardReader.cardGeometry import CardProfile, index_length, load_profiles, lone_pairs, save_profiles
 from cardReader.detectionLog import read_recording
+from cardReader.seedOrientation import RANK_SHARE
 
 MIN_SAMPLES = 30
 
@@ -42,8 +43,8 @@ def profile_from_art(art_dir: Path, base: CardProfile) -> CardProfile:
     if art is None:
         raise ValueError(f"{art_dir} holds no card art (.png)")
     height, width = cv2.imread(str(art), cv2.IMREAD_UNCHANGED).shape[:2]
-    seed_x = (rect["x"] + rect["w"] / 2) * width   # the top-left seed's centre, in art pixels
-    seed_y = (rect["y"] + rect["h"] / 2) * height
+    seed_x = (rect["x"] + rect["w"] / 2) * width                  # the top-left rank's centre, in art pixels
+    seed_y = (rect["y"] + RANK_SHARE * rect["h"] / 2) * height
     seed_w, seed_h = width - 2 * seed_x, height - 2 * seed_y
     span = (seed_w ** 2 + seed_h ** 2) ** 0.5
     note = f"seed and card shape from {art_dir} ({width}x{height} art)"

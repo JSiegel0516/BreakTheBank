@@ -616,7 +616,7 @@ play. Two ship:
 | Profile | What it holds |
 |---|---|
 | `standard_345` | the default 3:4:5 corner rectangle (0.6 by 0.8 of the diagonal), locked |
-| `team_deck` | your deck's shape, measured from its card art (0.632 by 0.775) |
+| `team_deck` | your deck's shape, measured from its card art (0.576 by 0.818, between the ranks' centres, as the detector boxes the rank) |
 
 `span_per_index` is the seed diagonal in corner-box lengths, as the detector
 boxes this deck. It is `null` until calibrated: the reader then measures the

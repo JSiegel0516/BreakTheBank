@@ -141,7 +141,7 @@ def test_calibrating_from_card_art_measures_the_seed_and_card_shape(tmp_path):
     (tmp_path / "indexRect.json").write_text(json.dumps({"x": 0.03, "y": 0.02, "w": 0.14, "h": 0.25}))
     cv2.imwrite(str(tmp_path / "KH.png"), np.zeros((700, 500, 4), np.uint8))
     profile = calibrate.profile_from_art(tmp_path, replace(STANDARD_345, name="mine", locked=False))
-    seed_x, seed_y = 0.1 * 500, 0.145 * 700
+    seed_x, seed_y = 0.1 * 500, (0.02 + 0.56 * 0.25 / 2) * 700   # the rank's centre: its top 56% of the index
     span = math.hypot(500 - 2 * seed_x, 700 - 2 * seed_y)
     assert (profile.seed_width, profile.seed_height) == pytest.approx(((500 - 2 * seed_x) / span,
                                                                        (700 - 2 * seed_y) / span))

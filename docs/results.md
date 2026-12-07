@@ -281,6 +281,15 @@ percentile stretch or the highlight curve again without new evidence, such as re
 overlit photos from the team's table. CLAHE stays as it was. It did best on the
 harshest haze (97.7%) but is worse than `off` everywhere else.
 
+## Which way a corner index faces
+
+`python benchmark.py --orientation` scores four ways to tell a corner index's angle from the image (PCA,
+moments, a minimum-area rectangle, template matching) on turned card art and on the labelled photos.
+Every method is accurate on the card art (axis within 3.4 degrees for 90% of boxes; the template always
+faces the right way). On real photos 10% of boxes are off by 20 degrees or more, and the template faces
+the right way 88% of the time, so the reader does not use them yet. Full results:
+[docs/vision/BENCHMARK_RESULTS.md](vision/BENCHMARK_RESULTS.md), B-004.
+
 ## Weak boxes keeping tracks seen (`SUSTAIN_CONFIDENCE`)
 
 **Pending: no clips recorded yet.** This section will compare the reader with weak

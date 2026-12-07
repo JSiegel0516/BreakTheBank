@@ -1,10 +1,11 @@
 # Phase 02: geometric reconstruction
 
-Status: in progress.
+Status: done (2026-12-07).
 
-- TASK-049 (profiles, calibration, reconstruction, validation) is done. Results are in
-  [BENCHMARK_RESULTS.md](BENCHMARK_RESULTS.md) B-003.
-- TASK-050 (seed orientation from the image) is next.
+- TASK-049 (profiles, calibration, reconstruction, validation): [BENCHMARK_RESULTS.md](BENCHMARK_RESULTS.md)
+  B-003.
+- TASK-050 (seed orientation from the image): B-004. The methods were measured, and they are not accurate
+  enough on real photos to use in the tracker.
 
 ## Plan
 
@@ -80,13 +81,68 @@ today, on live video, the angle check and virtual seeds are idle, and validation
 | Virtual seeds | `test_a_lone_corner_with_a_directed_angle_gets_a_virtual_seed_and_its_centre` (not counted) |
 | Incorrect or missing calibration | `test_two_decks_a_profile_calibrated_for_another_deck_is_overruled_by_the_table`; `uncalibrated_ratio4`; the calibrate.py tests |
 
-## TASK-050: seed orientation (next)
+## Seed orientation (TASK-050)
 
-1. Implement PCA, image moments, a minimum-area rectangle, and rotated template matching on index crops
-   (`cardReader/seedOrientation.py`).
-2. Measure them with `benchmark.py --orientation`. Synthetic renders give exact angles. Real playingCards
-   photos give the axis from each card's two corners.
-3. Integrate only if accurate enough:
-   - Axis p90 within 10° lets angles validate pairs.
-   - Directed accuracy of 95% or more also lets them place one-corner cards.
-   - `read.py` then fills `Detection.angle`, and `--record` stores it.
+### What the detector boxes
+
+The live model boxes the rank glyph only. On real detections the box holds "Q", "10" or "7", and the suit
+sits just past it. The card art's index rectangle covers rank and suit, about twice as tall; the rank is
+its top 56%, measured over 36 faces. Three consequences:
+
+- An index crop must reach past the box to hold the suit: 2.2 box lengths for the axis methods, and 3.2 for
+  templates, which need room to slide.
+- A seed's centre is the rank's centre. `calibrate.py --from-art` now measures from it. `team_deck` is
+  recalibrated to 0.576 × 0.818 (54.9°); TASK-049's 0.632 × 0.775 was measured from the whole index.
+- `synthetic.py` labels synthetic training cards with the whole index (TD-21), unlike the real labels.
+
+### Methods (`cardReader/seedOrientation.py`)
+
+| Method | Gives | How |
+|---|---|---|
+| `pca` | Axis | Major axis of the ink pixels' covariance. Ink is pixels under 0.65 of the paper's brightness, in pieces not touching the crop's edge. |
+| `moments` | Axis | `0.5 * atan2(2 mu11, mu20 - mu02)` of the same ink mask |
+| `min_area_rect` | Axis | Long side of the ink's minimum-area rectangle |
+| `template` | Direction | The card art's rank-and-suit index for the detected rank. It is turned every 15°, then refined by ±10°, ±5° and ±2.5°, and matched by masked normalised correlation. |
+
+### Results (`benchmark.py --orientation`, B-004)
+
+| Set | Method | Axis p50 | Axis p90 | Faces the right way | ms per box |
+|---|---|---|---|---|---|
+| Synthetic (800 boxes) | PCA, moments | 1.0° | 3.4° | – | 0.09–0.12 |
+| Synthetic | Minimum-area rectangle | 1.4° | 5.6° | – | 0.10 |
+| Synthetic | Template | 1.0° | 2.2° | 100% | 13.6 |
+| Real (2,026 boxes) | PCA, moments | 2.6° | **19.9°** | – | 0.08–0.11 |
+| Real | Minimum-area rectangle | 2.2° | **31.6°** | – | 0.09 |
+| Real | Template | 3.5° | **20.8°** | **88%** | 10.2 |
+
+- On real boxes, "faces the right way" counts a directed angle as right when it predicts where the card's
+  other corner lies.
+- The real axis truth comes from each card's two labelled corners and the profile's seed angle. The
+  photographed deck's best-fitting seed angle is 56.5°, from half the cards, tested on the other half;
+  with it, PCA's median falls to 2.1°, and its p90 stays near 20°.
+- The tail comes from small boxes. Boxes at least 25 px across have a p90 of 4.2°, but they are 9% of
+  boxes. Filtering by ink elongation keeps p90 at 17° or above.
+
+### Decision
+
+Both gates fail on real photos:
+
+- The axis p90 of 19.9° is over the 10° gate.
+- The template's 88% is under the 95% gate.
+- The template also costs about 10 ms per box: some 300 ms per frame with 30 boxes, against 61 ms for the
+  detector.
+
+So, as the plan's conditional says, `read.py` does not estimate angles, and the tracker keeps validating
+by distance, co-appearance and the measured span. The methods and `benchmark.py --orientation` stay for
+measuring any change. The tracker's angle checks and virtual seeds stay ready for angles from a better
+source. Recommended next steps are in TD-20.
+
+## Recommendations for Phase 03
+
+1. Statistical scoring of corner pairs (log-likelihood from the distance residual against the measured
+   span, co-appearance time, and a box-size ratio) instead of today's pass or fail. Keep the global pairing
+   step small: association costs about 0.02 ms per frame.
+2. Orientation from a higher-resolution crop of the camera frame, since the detector sees 1,280 px. Or try
+   a template bank built from the deck in play, from recordings. Only then reconsider the gates. A learned
+   estimator stays for Phase 06.
+3. Fix the synthetic training labels to the rank only (TD-21) before the next model is trained.

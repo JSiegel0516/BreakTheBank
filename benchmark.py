@@ -8,6 +8,8 @@
     python benchmark.py --confusions             # which names does the live model get wrong, and on what boxes?
     python benchmark.py --confusions --model models/<run>/weights/best.pt --csv model5.csv
     python benchmark.py --confusions --focus AD,9S   # the focus table for these cards only
+    python benchmark.py --orientation                # which way each corner index faces: every method scored
+    python benchmark.py --orientation --limit 100 --synthetic 300
 
 Runs the live model (MODEL_PATH, at --imgsz and CONFIDENCE from settings.py) over
 the real validation photos listed in data/dataset/realVal.yaml (written by
@@ -43,12 +45,27 @@ sideways above 1.25; and by box width tercile. Last comes the focus table:
 one row per focus card (FOCUS_CLASSES in settings.py, or --focus) with its
 labelled, found, wrong, and missed corners, and what it was read as, such as
 "6S 2, 9C 1". The CSV is the same either way.
+
+--orientation scores the seed orientation methods (cardReader/seedOrientation.py) instead, without
+the detector, on two sets of index boxes:
+    synthetic   the card art (CARD_ART_DIR) turned to random angles on felt, --synthetic of them; each box
+                is the rank's upright box, as the detector draws it, and its true angle is known exactly
+    real        the labelled photos (ORIENTATION_DATA, up to --limit images): each name labelled exactly
+                twice in a photo is one card's two corners, so the line between them gives the card's axis,
+                through the active deck profile's seed angle. Which way each glyph faces is not known
+                there; a directed estimate instead counts as right when the card's other corner lies
+                where it predicts (cardGeometry.predict_opposite_seed, within the profile's tolerance)
+It prints per method and set: boxes, estimates made, the axis error at 50% and 90% (degrees, either
+way round), the share facing the right way (synthetic) or predicting the other corner (real), and the
+milliseconds per box.
 """
 from __future__ import annotations
 
 import argparse
 import csv
 import itertools
+import json
+import math
 import time
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator
@@ -61,6 +78,7 @@ import yaml
 
 import settings
 from cardReader.cards import Detection
+from cardReader.dataset import IMG_EXT
 from cardReader.deck import BACK, CLASSES, RANKS, rank_of
 from cardReader.preprocess import MODES, PreprocessConfig, enhance
 
@@ -416,6 +434,135 @@ def list_confusions(args: argparse.Namespace, detector: Callable[[np.ndarray], l
     print(f"wrong-name boxes written to {path}")
 
 
+ORIENTATION_DATA = "data/raw/labeled/playingCards"  # two-index photos whose boxes are the rank, like the model's
+ORIENTATION_COLUMNS = ["set", "method", "boxes", "estimated", "axis p50", "axis p90", "facing right", "ms/box"]
+
+
+@dataclass
+class IndexSample:
+    """One index box with what is known of its true orientation."""
+    frame: np.ndarray
+    det: Detection
+    angle: float | None = None                   # synthetic: the glyph's true angle (radians)
+    axis: float | None = None                    # real: the card's axis, either way round
+    partner: tuple[float, float] | None = None   # real: the centre of the card's other corner
+
+
+def synthetic_index_samples(art_dir: Path, count: int, seed: int = 0, span: float = 200.0):
+    """count index boxes cut from the card art turned to random angles on a felt-green background. The box
+    is the turned rank's upright box, as the detector would draw it; truth is the glyph's angle."""
+    from cardReader.seedOrientation import RANK_SHARE
+    rng = np.random.default_rng(seed)
+    rect = json.loads((art_dir / "indexRect.json").read_text())
+    faces = [path for path in sorted(art_dir.glob("*.png")) if not path.stem.startswith(BACK)]
+    for _ in range(count):
+        path = faces[rng.integers(len(faces))]
+        art = cv2.imread(str(path), cv2.IMREAD_UNCHANGED)
+        height, width = art.shape[:2]
+        rank = ((rect["x"] + rect["w"] / 2) * width, (rect["y"] + RANK_SHARE * rect["h"] / 2) * height)
+        seeds = [rank, (width - rank[0], height - rank[1])]
+        scale = span / math.dist(*seeds)
+        turn = rng.uniform(0, 2 * math.pi)
+        side = int(1.6 * span)
+        matrix = cv2.getRotationMatrix2D((width / 2, height / 2), -math.degrees(turn), scale)
+        matrix[:, 2] += (side / 2 - width / 2, side / 2 - height / 2)
+        felt = np.clip(rng.normal((40, 90, 30), 8, (side, side, 3)), 0, 255).astype(np.uint8)
+        card = cv2.warpAffine(art, matrix, (side, side), borderValue=(0, 0, 0, 0))
+        alpha = card[..., 3:4] / 255.0
+        frame = (card[..., :3] * alpha + felt * (1 - alpha)).astype(np.uint8)
+        frame = cv2.GaussianBlur(frame, (3, 3), 0.8)
+        rank_w, rank_h = rect["w"] * width * scale, RANK_SHARE * rect["h"] * height * scale
+        for which, (x, y) in enumerate(seeds):
+            cx, cy = matrix @ np.array([x, y, 1.0])
+            glyph = turn + math.pi * which
+            hw = (abs(rank_w * math.cos(glyph)) + abs(rank_h * math.sin(glyph))) / 2
+            hh = (abs(rank_w * math.sin(glyph)) + abs(rank_h * math.cos(glyph))) / 2
+            det = Detection(path.stem, 0.9, float(cx), float(cy), (cx - hw, cy - hh, cx + hw, cy + hh))
+            yield IndexSample(frame, det, angle=glyph % (2 * math.pi))
+
+
+def real_index_samples(data_dir: Path, profile, limit: int | None = None):
+    """Index boxes of the labelled photos whose name is labelled exactly twice (one card's two corners), with
+    the card's axis from the line between them and the other corner's centre."""
+    names = yaml.safe_load((data_dir / "data.yaml").read_text())["names"]
+    images = sorted(path for path in data_dir.glob("*/images/*") if path.suffix.lower() in IMG_EXT)
+    for path in images[:limit]:
+        frame = cv2.imread(str(path))
+        if frame is None or not _label_path(path).exists():
+            continue
+        height, width = frame.shape[:2]
+        by_name: dict[str, list[Detection]] = {}
+        for line in _label_path(path).read_text().split("\n"):
+            parts = line.split()
+            if len(parts) != 5:
+                continue
+            x, y, w, h = (float(v) * scale for v, scale in zip(parts[1:], (width, height, width, height), strict=True))
+            name = names[int(parts[0])].upper()
+            box = (x - w / 2, y - h / 2, x + w / 2, y + h / 2)
+            by_name.setdefault(name, []).append(Detection(name, 1.0, x, y, box))
+        for boxes in by_name.values():
+            if len(boxes) != 2:
+                continue
+            a, b = boxes
+            axis = (math.atan2(b.cy - a.cy, b.cx - a.cx) - profile.seed_angle) % math.pi
+            yield IndexSample(frame, a, axis=axis, partner=(b.cx, b.cy))
+            yield IndexSample(frame, b, axis=axis, partner=(a.cx, a.cy))
+
+
+def _axis_error(estimate: float, truth: float) -> float:
+    """Degrees between two axes, either way round: 0 to 90."""
+    difference = (estimate - truth) % math.pi
+    return math.degrees(min(difference, math.pi - difference))
+
+
+def orientation_rows(samples: list[IndexSample], set_name: str, bank, profile) -> list[list[str]]:
+    """One row per method: see ORIENTATION_COLUMNS."""
+    from cardReader.cardGeometry import predict_opposite_seed
+    from cardReader.seedOrientation import METHODS, orientation
+    rows = []
+    for method in METHODS:
+        errors, facing, judged, seconds = [], 0, 0, 0.0
+        for sample in samples:
+            start = time.perf_counter()
+            estimate = orientation(sample.frame, sample.det, method, bank)
+            seconds += time.perf_counter() - start
+            if estimate is None:
+                continue
+            truth = sample.angle if sample.angle is not None else sample.axis
+            errors.append(_axis_error(estimate.angle, truth))
+            if not estimate.directed:
+                continue
+            judged += 1
+            if sample.angle is not None:
+                facing += _axis_error(estimate.angle / 2, truth / 2) <= 15  # within 30 degrees, facing the same way
+            else:
+                span = math.dist((sample.det.cx, sample.det.cy), sample.partner)
+                (guess,) = predict_opposite_seed((sample.det.cx, sample.det.cy), profile, span, estimate.angle, True)
+                facing += math.dist((guess.x, guess.y), sample.partner) <= profile.tolerance * span
+        p50, p90 = (np.percentile(errors, [50, 90]) if errors else (float("nan"), float("nan")))
+        share = f"{100 * facing / judged:.0f}%" if judged else "-"
+        ms = 1000 * seconds / max(len(samples), 1)
+        rows.append([set_name, method, str(len(samples)), str(len(errors)), f"{p50:.1f}", f"{p90:.1f}", share,
+                     f"{ms:.2f}"])
+    return rows
+
+
+def orientation_report(args: argparse.Namespace):
+    from cardReader.seedOrientation import TemplateBank
+    profile = settings.card_profile()
+    art_dir = settings.PROJECT_ROOT / settings.CARD_ART_DIR
+    bank = TemplateBank.from_card_art(art_dir)
+    synthetic = list(synthetic_index_samples(art_dir, args.synthetic))
+    real = list(real_index_samples(settings.PROJECT_ROOT / ORIENTATION_DATA, profile, args.limit))
+    lines = [ORIENTATION_COLUMNS] + orientation_rows(synthetic, "synthetic", bank, profile) + \
+        orientation_rows(real, "real", bank, profile)
+    print(f"profile {profile.name}: seed angle {math.degrees(profile.seed_angle):.1f} degrees")
+    print(_aligned(lines))
+    if args.csv:
+        with open(args.csv, "w", newline="") as f:
+            csv.writer(f).writerows(lines)
+
+
 def _level_arg(text: str) -> str:
     try:
         parse_level(text)
@@ -441,11 +588,17 @@ def main():
     ap.add_argument("--focus", type=focus_arg, default=list(settings.FOCUS_CLASSES),
                     help="with --confusions: the cards the focus table covers, comma-separated, such as AD,9S "
                          "(default: FOCUS_CLASSES in settings.py)")
+    ap.add_argument("--orientation", action="store_true",
+                    help="score the seed orientation methods instead (no detector): synthetic and real index boxes")
+    ap.add_argument("--synthetic", type=int, default=400, help="with --orientation: synthetic index boxes to make")
     args = ap.parse_args()
     try:
         settings.validate(settings)
     except ValueError as error:
         raise SystemExit(error) from None
+    if args.orientation:
+        orientation_report(args)
+        return
 
     from cardReader.detector import Detector
     detector = Detector(args.model, args.imgsz, settings.CONFIDENCE, args.device, iou=settings.NMS_IOU)
