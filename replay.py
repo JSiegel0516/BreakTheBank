@@ -1,0 +1,356 @@
+"""Rerun the reader on recorded detections, without YOLO, and trace or score what it did.
+
+    python read.py --source clip.mp4 --record clip.jsonl --no-display   # record a clip once
+    python replay.py clip.jsonl                          # replay it: events, count, timings
+    python replay.py clip.jsonl --decks 2                # as if the shoe held 2 decks
+    python replay.py clip.jsonl --frames 120-180         # print what each box became, frame by frame
+    python replay.py clip.jsonl --trace trace.jsonl      # the same for every frame, as JSONL
+    python replay.py clip.jsonl --log clip.csv           # event CSV, for evaluate.py --expected
+    python replay.py clip.jsonl --shuffle --seed 3       # boxes in a random order each frame
+    python replay.py clip.jsonl --jitter 0.05 --drop 0.1 # confidence noise, 10% of boxes missed
+    python replay.py clip.jsonl --copy KH:400,0          # every KH box also seen 400 px to the right
+    python replay.py --scenarios                         # every scripted scenario, scored
+    python replay.py --scenarios --only rotated occlusion --decks 2 --csv scores.csv
+
+A replay feeds each recorded frame's boxes to a headless Reader (tracker, seat zones, shoe
+log) at the recorded times, so every time-based setting holds as it did live. The tracker
+uses settings.py as it is now, so a recording made before a change compares old with new.
+After each frame it replays the keys and page actions the live reader took then: R, X, U,
+M with its numbers, Shift+R, 1-5, Shift+1-5, < and >, merge, split_seat, join_seat,
+double_hand, cycle_decks, set_decks, and zone_mouse. Others (camera, model, stream, game,
+names, tips) change no tracking and are skipped. --decks overrides the recorded decks.
+
+The trace links each box to its track, the card the track is bound to (by placement
+number), that card's seat, and where its overlay tag is drawn: the chain from a detection to a
+counted card. Perturbations are drawn from --seed, so a run repeats exactly.
+
+process ms is the time Reader.process took per frame, everything after the detector.
+detect ms is what the live run recorded for the detector. Peak memory comes from the
+resource module: macOS and Linux only.
+
+--scenarios replays cardReader/scenarios.py's scripted scenes, at each deck count from the
+scene's least up to 2 (or --decks alone), and prints one score row per run (see that module
+for the columns).
+"""
+from __future__ import annotations
+
+import argparse
+import contextlib
+import csv
+import io
+import json
+import random
+import statistics
+import sys
+import tempfile
+import time
+from collections import Counter
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+
+import numpy as np
+
+import settings
+from cardReader.cards import Detection
+from cardReader.detectionLog import RecordedFrame, Recording, TracedBox, TracedCard, TracedFrame, read_recording
+from cardReader.hud import Hud
+from cardReader.reader import LOG_HEADER, Reader
+from cardReader.scenarios import SCENARIOS, Score, score_run
+from cardReader.seats import SeatLayout
+from cardReader.tracker import CardTracker, TrackerConfig
+
+SKIPPED_KEYS = set(map(ord, "qcCsS"))  # quit, camera, and save-frame keys: no tracking change
+REPLAYED_ACTIONS = ("merge", "split_seat", "join_seat", "double_hand", "cycle_decks", "set_decks", "zone_mouse")
+COPY_TRUTH_OFFSET = 1000  # a box copied by --copy is truth id + this: a physical card of its own
+MAX_DECKS_SCORED = 2
+SCORE_COLUMNS = ["scenario", "decks", "frames", "cards", "physical", "recall", "precision", "false_merges",
+                 "false_splits", "id_switches", "duplicate_counts", "missed_counts", "wrong_seats",
+                 "seat_changes", "tag_errors", "process_ms"]
+
+
+@dataclass
+class Perturbation:
+    shuffle: bool = False
+    jitter: float = 0.0       # standard deviation added to each box's confidence, clipped to 0..1
+    drop: float = 0.0         # chance each box is missed
+    copies: list[tuple[str, float, float]] = field(default_factory=list)  # (label, dx, dy) pixels
+
+    def apply(self, frame: RecordedFrame, rng: random.Random) -> tuple[list[Detection], list[int | None]]:
+        """The frame's boxes, and their truth ids (None without truth), changed as asked."""
+        truth = frame.truth or [None] * len(frame.detections)
+        pairs = list(zip(frame.detections, truth, strict=True))
+        for label, dx, dy in self.copies:
+            pairs += [(_moved(det, dx, dy), None if t is None else t + COPY_TRUTH_OFFSET)
+                      for det, t in pairs if det.label == label]
+        if self.drop:
+            pairs = [pair for pair in pairs if rng.random() >= self.drop]
+        if self.jitter:
+            pairs = [(_with_conf(det, det.conf + rng.gauss(0, self.jitter)), t) for det, t in pairs]
+        if self.shuffle:
+            rng.shuffle(pairs)
+        return [det for det, _ in pairs], [t for _, t in pairs]
+
+
+@dataclass
+class ReplayResult:
+    reader: Reader
+    traces: list[TracedFrame]
+    detect_ms: list[float]
+    skipped: Counter
+
+
+def replay(recording: Recording, decks: int | None = None, perturbation: Perturbation | None = None,
+           seed: int = 0, log=None) -> ReplayResult:
+    """Run a recording through a headless Reader. log: a csv.writer for the event rows, or None.
+    The Reader's printed lines are swallowed."""
+    header = recording.header
+    perturbation = perturbation or Perturbation()
+    rng = random.Random(seed)
+    first = recording.frames[0] if recording.frames else None
+    width = first.width if first else header["width"]
+    height = first.height if first else header["height"]
+    tracker = CardTracker(TrackerConfig.from_settings(settings, width), decks=decks or header["decks"],
+                          start_confidence=header["conf"])
+    layout = SeatLayout(len(header["seats"]) - 1, width, height, header["seats"])
+    traces, detect_ms, skipped = [], [], Counter()
+    with tempfile.TemporaryDirectory() as scratch, contextlib.redirect_stdout(io.StringIO()):
+        hud = Hud(start_confidence=header["conf"])
+        reader = Reader(tracker, layout, hud, Path(scratch) / "seats.json", Path(scratch) / "frames", log=log,
+                        rotation=header["rotation"], count_system=settings.COUNT_SYSTEM)
+        blank = np.zeros((height, width, 3), np.uint8)
+        for item in recording.items:
+            if not isinstance(item, RecordedFrame):
+                _act(reader, item, blank, skipped)
+                continue
+            if blank.shape[:2] != (item.height, item.width):
+                blank = np.zeros((item.height, item.width, 3), np.uint8)
+            detections, truth = perturbation.apply(item, rng)
+            start = time.perf_counter()
+            events = reader.process(blank, detections, item.time)
+            process_ms = 1000 * (time.perf_counter() - start)
+            traces.append(_trace(item, reader, detections, truth, events, process_ms))
+            if item.detect_ms is not None:
+                detect_ms.append(item.detect_ms)
+    return ReplayResult(reader, traces, detect_ms, skipped)
+
+
+def _act(reader: Reader, item: int | dict, frame: np.ndarray, skipped: Counter):
+    """Replay one key or page action, or count it as skipped."""
+    if isinstance(item, int):
+        if item in SKIPPED_KEYS:
+            skipped[f"key {chr(item)}"] += 1
+        else:
+            reader.handle_key(item, frame)
+        return
+    name = item.get("action", "")
+    if name not in REPLAYED_ACTIONS:
+        skipped[name] += 1
+    elif name == "merge":
+        reader.merge_cards(item.get("from", ""), item.get("to", ""))
+    elif name == "split_seat":
+        reader.split_seat(item.get("seat", ""))
+    elif name == "join_seat":
+        reader.join_seat(item.get("seat", ""))
+    elif name == "double_hand":
+        reader.double_hand(item.get("seat", ""), item.get("part", ""))
+    elif name == "cycle_decks":
+        reader.cycle_decks()
+    elif name == "set_decks":
+        reader.set_decks(int(item["decks"]))
+    else:
+        from read import zone_mouse  # read.py's own check of a page's zone drag
+        zone_mouse(reader, item)
+
+
+def _trace(frame: RecordedFrame, reader: Reader, detections: list[Detection], truth: list[int | None],
+           events, process_ms: float) -> TracedFrame:
+    tracker = reader.tracker
+    boxes = [TracedBox(i, det.label, round(det.conf, 4), tracker.matched[i],
+                       None if tracker.bound[i] is None else tracker.bound[i].order, truth[i])
+             for i, det in enumerate(detections)]
+    cards = []
+    for card in tracker.round:
+        box = None if card.hidden else Hud._card_box(card, detections)
+        tag = next((i for i, det in enumerate(detections) if det.box is box), None)
+        cards.append(TracedCard(card.order, card.label, round(card.x, 1), round(card.y, 1),
+                                reader.table.seat_of(card), card.hidden, card.held, tag,
+                                None if tag is None else truth[tag]))
+    return TracedFrame(frame.frame, frame.time, boxes, cards, [str(event).split("] ", 1)[1] for event in events],
+                       round(process_ms, 3))
+
+
+def _moved(det: Detection, dx: float, dy: float) -> Detection:
+    x1, y1, x2, y2 = det.box
+    return Detection(det.label, det.conf, det.cx + dx, det.cy + dy, (x1 + dx, y1 + dy, x2 + dx, y2 + dy))
+
+
+def _with_conf(det: Detection, conf: float) -> Detection:
+    return Detection(det.label, min(max(conf, 0.0), 1.0), det.cx, det.cy, det.box)
+
+
+def peak_memory_mb() -> float | None:
+    """The process's peak resident memory in MB, or None where the resource module is missing (Windows)."""
+    try:
+        import resource
+    except ImportError:
+        return None
+    peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    return peak / 2**20 if sys.platform == "darwin" else peak / 2**10  # bytes on macOS, KiB on Linux
+
+
+def parse_copy(text: str) -> tuple[str, float, float]:
+    """'KH:400,0' -> ('KH', 400.0, 0.0)."""
+    try:
+        label, offset = text.split(":")
+        dx, dy = (float(value) for value in offset.split(","))
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"--copy takes LABEL:DX,DY, such as KH:400,0, not {text!r}") from None
+    return label, dx, dy
+
+
+def parse_range(text: str) -> tuple[int, int]:
+    """'120-180' -> (120, 180); '150' -> (150, 150)."""
+    try:
+        first, _, last = text.partition("-")
+        return int(first), int(last or first)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"--frames takes FIRST-LAST, such as 120-180, not {text!r}") from None
+
+
+def describe_frame(trace: TracedFrame) -> str:
+    """One frame of the trace as lines of text, for --frames."""
+    lines = [f"frame {trace.frame} at {trace.time:.2f} s, {trace.process_ms:.2f} ms"]
+    for box in trace.boxes:
+        truth = "" if box.truth is None else f" truth {box.truth}"
+        card = "-" if box.card is None else f"#{box.card}"
+        lines.append(f"  box {box.index} {box.label} {box.conf:.2f} -> track {box.track} -> card {card}{truth}")
+    for card in trace.cards:
+        state = " hidden" if card.hidden else " held" if card.held else ""
+        tag = "-" if card.tag_box is None else f"box {card.tag_box}"
+        lines.append(f"  card #{card.order} {card.label} at ({card.x:.0f}, {card.y:.0f}) seat {card.seat}"
+                     f"{state}, tag on {tag}")
+    lines += [f"  event {event}" for event in trace.events]
+    return "\n".join(lines)
+
+
+def summary(result: ReplayResult) -> str:
+    reader = result.reader
+    events = Counter(event.split()[0] for trace in result.traces for event in trace.events)
+    process = [trace.process_ms for trace in result.traces]
+    lines = [f"frames {len(result.traces)}, decks {reader.decks}",
+             "events " + (", ".join(f"{kind} {n}" for kind, n in sorted(events.items())) or "none"),
+             f"counted {' '.join(reader.counted_cards()) or '-'}",
+             f"running count {reader.count.running:+d}"]
+    if process:
+        p95 = statistics.quantiles(process, n=20)[-1] if len(process) > 1 else process[0]
+        lines.append(f"process ms per frame: mean {statistics.fmean(process):.2f}, p95 {p95:.2f}")
+    if result.detect_ms:
+        lines.append(f"recorded detect ms per frame: mean {statistics.fmean(result.detect_ms):.1f}")
+    memory = peak_memory_mb()
+    if memory is not None:
+        lines.append(f"peak memory {memory:.0f} MB")
+    if result.skipped:
+        lines.append("skipped " + ", ".join(f"{name} {n}" for name, n in sorted(result.skipped.items())))
+    return "\n".join(lines)
+
+
+def run_scenarios(names: list[str] | None, decks: int | None, perturbation: Perturbation,
+                  seed: int) -> list[tuple[Score, ReplayResult]]:
+    """Replay and score each chosen scenario (all when names is empty) at each deck count it allows,
+    or at `decks` alone. Raises SystemExit for an unknown name."""
+    unknown = set(names or []) - {scenario.name for scenario in SCENARIOS}
+    if unknown:
+        raise SystemExit(f"no scenario named {', '.join(sorted(unknown))}; "
+                         f"choose from {', '.join(s.name for s in SCENARIOS)}")
+    runs = []
+    for scenario in SCENARIOS:
+        if names and scenario.name not in names:
+            continue
+        deck_counts = [decks] if decks else range(scenario.min_decks, MAX_DECKS_SCORED + 1)
+        for n in deck_counts:
+            if n < scenario.min_decks:
+                continue
+            result = replay(scenario.recording(settings.CONFIDENCE), n, perturbation, seed)
+            runs.append((score_run(scenario, n, result.traces, result.reader.counted_cards()), result))
+    return runs
+
+
+def score_rows(scores: list[Score]) -> list[list]:
+    rows = []
+    for score in scores:
+        values = asdict(score)
+        rows.append([round(values[name], 3) if isinstance(values[name], float) else values[name]
+                     for name in SCORE_COLUMNS])
+    return rows
+
+
+def print_table(rows: list[list]):
+    widths = [max(len(str(value)) for value in column) for column in zip(SCORE_COLUMNS, *rows, strict=True)]
+    for row in [SCORE_COLUMNS, *rows]:
+        print("  ".join(str(value).rjust(width) for value, width in zip(row, widths, strict=True)))
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Rerun the reader on recorded detections, without YOLO.")
+    ap.add_argument("recording", nargs="?", type=Path, help="JSONL written by read.py --record")
+    ap.add_argument("--scenarios", action="store_true", help="replay and score the scripted scenarios instead")
+    ap.add_argument("--only", nargs="+", metavar="NAME", help="with --scenarios: just these scenarios")
+    ap.add_argument("--decks", type=int, choices=range(1, 4), help="decks in the shoe (default: as recorded)")
+    ap.add_argument("--frames", type=parse_range, help="print the trace of these frames, such as 120-180")
+    ap.add_argument("--trace", type=Path, help="write the trace of every frame to this JSONL file")
+    ap.add_argument("--log", type=Path, help="write the event CSV (read.py --log format) to this file")
+    ap.add_argument("--csv", type=Path, help="with --scenarios: write the score rows to this CSV file")
+    ap.add_argument("--shuffle", action="store_true", help="put each frame's boxes in a random order")
+    ap.add_argument("--jitter", type=float, default=0.0, help="add noise of this standard deviation to confidences")
+    ap.add_argument("--drop", type=float, default=0.0, help="miss each box with this chance")
+    ap.add_argument("--copy", type=parse_copy, action="append", default=[], metavar="LABEL:DX,DY",
+                    help="also see every box of LABEL moved DX,DY pixels: a synthetic second copy")
+    ap.add_argument("--seed", type=int, default=0, help="seed for the perturbations")
+    args = ap.parse_args()
+    perturbation = Perturbation(args.shuffle, args.jitter, args.drop, args.copy)
+
+    if args.scenarios:
+        runs = run_scenarios(args.only, args.decks, perturbation, args.seed)
+        rows = score_rows([score for score, _ in runs])
+        print_table(rows)
+        for score, _ in runs:
+            for note in score.notes:
+                print(f"{score.scenario} ({score.decks} decks): {note}")
+        if args.csv:
+            with open(args.csv, "w", newline="") as file:
+                csv.writer(file).writerows([SCORE_COLUMNS, *rows])
+        if args.frames or args.trace:
+            if len(runs) != 1:
+                ap.error("--frames and --trace need one scenario run: --only NAME --decks N")
+            show_traces(runs[0][1], args.frames, args.trace)
+        return
+    if args.recording is None:
+        ap.error("give a recording, or --scenarios")
+    try:
+        recording = read_recording(args.recording)
+    except (OSError, ValueError) as error:
+        raise SystemExit(error) from None
+    with contextlib.ExitStack() as files:
+        log = None
+        if args.log:
+            log = csv.writer(files.enter_context(open(args.log, "w", newline="")))
+            log.writerow(LOG_HEADER)
+        result = replay(recording, args.decks, perturbation, args.seed, log)
+    show_traces(result, args.frames, args.trace)
+    print(summary(result))
+
+
+def show_traces(result: ReplayResult, frames: tuple[int, int] | None, trace_path: Path | None):
+    """Write every frame's trace to trace_path, and print the frames in the range, when given."""
+    if trace_path:
+        with open(trace_path, "w") as file:
+            for trace in result.traces:
+                file.write(json.dumps(asdict(trace), separators=(",", ":")) + "\n")
+    if frames:
+        first, last = frames
+        for trace in result.traces:
+            if first <= trace.frame <= last:
+                print(describe_frame(trace))
+
+if __name__ == "__main__":
+    main()

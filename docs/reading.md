@@ -1351,6 +1351,34 @@ whether the change helps.
 Use the same clip and expected file for every comparison. A change that lowers
 `extra` without raising `missed` is a gain.
 
+### Replaying recorded detections
+
+`read.py --record` saves what the detector saw, so the tracker can be rerun
+without the model. That makes tracker changes cheap to compare: record a clip
+once, then replay it before and after the change.
+
+```bash
+python read.py --source twoDecks.mp4 --record twoDecks.jsonl --no-display
+python replay.py twoDecks.jsonl                    # events, count, and timings
+python replay.py twoDecks.jsonl --decks 2          # as if the shoe held 2 decks
+python replay.py twoDecks.jsonl --frames 120-180   # what each box became, frame by frame
+python replay.py twoDecks.jsonl --log replayed.csv # then score it with evaluate.py
+```
+
+- The replay uses `settings.py` as it is now, so a setting changed since the
+  recording takes effect.
+- Keys and page actions that change tracking are replayed after the frame
+  they followed: R, X, U, M, Shift+R, the player count, splits, the deck
+  count, and zone edits. Game, camera, and model actions are skipped and
+  listed.
+- `--frames` prints, for each box: its track, the card that track is bound
+  to, the card's seat, and the box its video tag sits on.
+- `--shuffle`, `--jitter`, `--drop`, and `--copy LABEL:DX,DY` change the boxes
+  to test robustness. `--seed` makes them repeat.
+- `python replay.py --scenarios` scores the tracker on scripted scenes with
+  known cards. [docs/vision/PHASE_00.md](vision/PHASE_00.md) explains the
+  columns and the defects they show.
+
 ### Weak boxes and `SUSTAIN_CONFIDENCE`
 
 The detector keeps boxes down to `SUSTAIN_CONFIDENCE` (0.4). Only a box scoring

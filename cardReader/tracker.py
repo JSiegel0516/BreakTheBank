@@ -315,6 +315,7 @@ class CardTracker:
         self._card_of: dict[int, Card] = {}  # track id -> the card it belongs to
         self._dealt_backs: set[int] = set()  # ids of tracks of face-down cards already in shoe_unrevealed
         self.bound: list[Card | None] = []   # per detection of the last update: the confirmed card it matched
+        self.matched: list[int] = []          # per detection of the last update: its track id, 0 for none
         # The cards' size in this camera's pixels, measured as they are seen (see corner_span, card_diagonal).
         # Kept across rounds and shoes: the camera does not move when the cards do.
         self._corner_spans: deque = deque(maxlen=600)    # (card, pixels between its two corner indices), per frame
@@ -491,7 +492,8 @@ class CardTracker:
         Also sets bound: one entry per detection, in the same order, giving the
         confirmed card its track belongs to, or None while that track is not
         confirmed or for a weak detection matched to no track. A detection misread
-        as another name, or a weak one, is still bound to its card."""
+        as another name, or a weak one, is still bound to its card. matched gives the track id of each
+        detection the same way, 0 for a weak detection paired with no track; replay.py traces it."""
         self.frame += 1
         nominal_interval = 1 / self.cfg.nominal_fps
         if now is None:
@@ -590,6 +592,7 @@ class CardTracker:
         for card in self.round:
             if card.held:
                 events += self._advance_hold(card)
+        self.matched = det_tracks
         self.bound = [self._card_of.get(track_id) for track_id in det_tracks]
 
         # Counts on after every card was removed, so a collected table still ends the round.
