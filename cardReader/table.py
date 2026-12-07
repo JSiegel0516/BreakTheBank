@@ -47,8 +47,8 @@ class Table:
         self.splits: dict[str, tuple[int, int]] = {}  # seat id -> placement numbers of the seeds of parts 1 and 2
 
     def seat_of(self, card: Card) -> str | None:
-        """The seat the card's corner index lies in, or None."""
-        return self.layout.assign(card.x, card.y)
+        """The seat the card's centre lies in (its corner index until both corners were seen), or None."""
+        return self.layout.assign(*card.seat_point)
 
     def split(self, seat: str, cards: list[Card]):
         """Split seat into two hands seeded by its two cards; part 1's seed is the one further left."""

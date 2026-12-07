@@ -159,7 +159,7 @@ BreakTheBank/                 (the folder git clone creates)
 │   ├── test_camera.py        stale detection, reopening, and switching cameras with a faked capture
 │   ├── test_preprocess.py    the preprocess modes: shape, auto's branches, colour kept
 │   ├── test_evaluate.py      scoring a log: missed, extra, wrong names, the count
-│   ├── test_replay.py        recordings, replay, perturbations, scene scores, and the known defects (xfail)
+│   ├── test_replay.py        recordings, replay, perturbations, and every scripted scene scored as one card per physical card
 │   ├── test_benchmark.py     benchmark scoring, the level x mode loop, and the confusion listing with a faked detector
 │   ├── test_hud.py           the overlay draws
 │   ├── test_game.py          game logging: card names, the score and corrected count, the PNG and CSV

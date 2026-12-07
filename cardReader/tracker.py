@@ -5,7 +5,11 @@ a card is missed for a frame, a label is misread, a hand covers the table.
 The tracker smooths that out and remembers the order cards arrived in:
 
   * Each box is matched to the nearest existing track (one physical corner
-    index followed across frames), or starts a new track.
+    index followed across frames), or starts a new track. Equal distances,
+    and the order new tracks start (highest confidence first), break by the
+    box's position and name, never by where the detector listed it: the same
+    boxes in any order give the same tracks, cards and numbers. Cards
+    confirmed on one frame are numbered top to bottom, then left to right.
   * A box scoring below start_confidence is weak (read.py runs the detector
     down to SUSTAIN_CONFIDENCE). It is matched only to a track no confident box
     hit this frame, and only keeps it seen: the track moves with it and does not
@@ -68,8 +72,9 @@ The tracker smooths that out and remembers the order cards arrived in:
     card's other corner. That distance is TrackerConfig.same_card_dist
     (settings.SAME_CARD_DISTANCE), else SAME_CARD_MATCH_DISTS match distances,
     and at least DIAGONAL_SLACK times the card diagonal measured from face-down
-    boxes (see card_diagonal), so a camera close to the table does not split
-    every card in two. Farther away it starts a new card of the same name, a
+    boxes (see card_diagonal) and 1 + SPAN_TOLERANCE times expected_span (the
+    card size the corner-index boxes give, below), so a camera close to the
+    table does not split every card in two. Farther away it starts a new card of the same name, a
     second copy. A card has two corner indices, so it takes at most two face
     tracks seen this frame: a third track of its name, even close by, starts a
     second copy. That keeps two copies fanned in one hand apart. A face-down
@@ -80,22 +85,34 @@ The tracker smooths that out and remembers the order cards arrived in:
       - stale tracks: a bound track that missed this frame does not count
         toward the two, so a corner whose track was lost takes a new one.
       - out of sight: a card of its name whose every track missed this frame,
-        or that is hidden, takes the new track at any distance: the card was
-        moved. A real second copy arrives while the first is in view.
-    The costs: beside a card already showing both corners, a stray misread of
-    its name can place a phantom copy once it passes the confirmation checks;
-    and a second copy confirmed while the first is covered joins the first.
+        or that is hidden, takes the new track at any distance if the card was
+        last seen before the track was first seen: the card was moved. A card
+        is never in two places, so a copy that formed while the first card was
+        still in view is a card of its own, even if the first is covered the
+        moment the copy confirms.
+    The cost: beside a card already showing both corners, a stray misread of
+    its name can place a phantom copy once it passes the confirmation checks.
   * The corner span: the tracker measures the distance between the two corner
     indices of the cards it sees with both in view (corner_span, the median,
-    after SPAN_SAMPLES frames). Once known, two more rules use it:
+    after SPAN_SAMPLES frames). Before that, expected_span stands in for it:
+    SPAN_PER_INDEX (7.2, measured on real detections) times the median longer
+    side of the face boxes (index_size), so the cards' size is known from the
+    first frames whatever the camera height. Two more rules use the span:
       - a track of a card's name joining a card showing one corner must lie
-        at least (1 - SPAN_TOLERANCE) of the span from that corner, else it is
-        a second copy fanned over the card, and is placed (and held) as one;
+        at least (1 - SPAN_TOLERANCE) of expected_span from that corner, else
+        it is a second copy fanned over the card, and is placed (and held) as one;
       - a track reading the card's rank in another suit, about a span from a
         card's one corner in view, is the card's other corner misread (the
         most common misread swaps a suit of the same colour): it joins the
-        card, whose name is the vote over both corners. Without the span, or
-        with the card's two corners in view, such a track is a card of its own.
+        card, whose name is the vote over both corners. Without the measured
+        span, or with the card's two corners in view, such a track is a card of
+        its own.
+  * A card's centre is the midpoint of its two corner indices farthest apart
+    (Card.centre), kept while one corner is covered and the other has not
+    moved; table.py seats the card by it, so a card whose first corner lies
+    across a zone edge is seated where the card is. Each card also gets an
+    instance number never reused in the tracker's life (Card.instance), for
+    diagnostics: the placement number restarts every round.
   * A card read twice is merged: a face card renamed to the name of a card
     that its tracks would have joined under that name (the nearest hidden card
     of that name anywhere, else the nearest within the same-card distance
@@ -239,6 +256,9 @@ MID_CARD_ALONG = (0.25, 0.75)  # a track this far along the line between a card'
                                # A card fanned straight over another lands outside this; one fanned diagonally by
                                # half a card lands inside, so the rule is kept to the card's own rank.
 MID_CARD_ACROSS = 0.15         # ... and within this share of that line's length to either side of it
+SPAN_PER_INDEX = 7.2   # a card's corner span in corner-index box lengths (the box's longer side), measured on
+                       # real detections: 6.7 to 7.8 on one photo, median 7.2 over 1,362 labelled pairs
+INDEX_SAMPLES = 12     # face boxes measured before their size may stand in for an unmeasured corner span
 TIME_TOLERANCE = 1e-9  # seconds a time may fall short of a setting from float rounding in summed frame intervals
 
 @dataclass
@@ -299,6 +319,7 @@ class Track:
     seen: int = 0          # sightings counted: weak ones are not
     missed: int = 0        # frames since the last sighting, weak ones included
     last_seen: float = 0.0  # the clock on the last sighting, weak ones included
+    first_seen: float = 0.0  # the clock on the first sighting
     confirmed: bool = False
 
 
@@ -320,6 +341,8 @@ class CardTracker:
         # Kept across rounds and shoes: the camera does not move when the cards do.
         self._corner_spans: deque = deque(maxlen=600)    # (card, pixels between its two corner indices), per frame
         self._card_diagonals: deque = deque(maxlen=600)  # pixels corner to corner of a face-down card's box
+        self._index_sides: deque = deque(maxlen=600)     # pixels, the longer side of each face box
+        self._next_instance = 1  # Card.instance numbers, never reused in the tracker's life
         self.new_shoe()
 
     def new_round(self):
@@ -523,8 +546,10 @@ class CardTracker:
             if card is None:
                 card = self._card_for(track)
                 if card is None:
-                    card = Card(self._next_order, track.label, track.cx, track.cy, self.frame)
+                    card = Card(self._next_order, track.label, track.cx, track.cy, self.frame,
+                                instance=self._next_instance)
                     self._next_order += 1
+                    self._next_instance += 1
                     self.round.append(card)
                     carried = track.id in self._carried_tracks
                     carried_label = self._carried_tracks.get(track.id)
@@ -584,6 +609,8 @@ class CardTracker:
                 card.hidden = False
                 events.append(Event("returned", card, self.frame))
             card.x, card.y = card_tracks[0].cx, card_tracks[0].cy
+            card.last_seen = max(track.last_seen for track in card_tracks)
+            self._place_centre(card, card_tracks)
         for card in self._expired_cards():
             self._remove(card)
             events.append(Event("removed", card, self.frame))
@@ -630,6 +657,8 @@ class CardTracker:
                 track.hits = deque(turned_hits)
             for card in self.round:
                 card.x, card.y = _quarter_turn(card.x, card.y, height)
+                if card.centre is not None:
+                    card.centre = _quarter_turn(*card.centre, height)
             self._dealt_back_spots = [_quarter_turn(x, y, height) for x, y in self._dealt_back_spots]
             self._carried_back_spots = [_quarter_turn(x, y, height) for x, y in self._carried_back_spots]
             self._back_spot_holders = {index: _quarter_turn(x, y, height)
@@ -654,8 +683,9 @@ class CardTracker:
         index, and joins it. Otherwise it joins the card with its name, or a
         face-down card being revealed whose other corner already reads that
         name. With one deck that card may be anywhere. With more, in this order:
-          1. the nearest such card out of sight this frame, at any distance:
-             the card moved;
+          1. the nearest such card out of sight this frame, at any distance, if it was last
+             seen before the track was first seen: the card moved. A card is never in two
+             places, so a card seen while the track was forming is not it;
           2. the nearest such card within same_card_dist with a corner index
              free for it (see _takes_corner): fewer than two face tracks seen
              this frame, since a card has only two, and the track not much
@@ -678,7 +708,8 @@ class CardTracker:
                  or (card.label == BACK and any(t.label == track.label for t in self._tracks_of_card(card)))]
         if self.cfg.decks > 1:
             by_distance = sorted((self._distance_to(card, track.cx, track.cy), card.order, card) for card in named)
-            unseen = [card for _, _, card in by_distance if self._out_of_sight(card)]
+            unseen = [card for _, _, card in by_distance
+                      if self._out_of_sight(card) and card.last_seen < track.first_seen]
             if unseen:
                 return unseen[0]
             limit = self.same_card_dist()
@@ -694,11 +725,15 @@ class CardTracker:
         """Pixels within which a face track of a card's name is that card's other corner: the config's
         same_card_dist, else SAME_CARD_MATCH_DISTS match distances; and at least DIAGONAL_SLACK times
         the measured card diagonal, so cards bigger than the setting allows for, a camera close to the
-        table, still join their own corners once a face-down card has shown how big they are."""
+        table, still join their own corners once a face-down card has shown how big they are; and at
+        least 1 + SPAN_TOLERANCE times expected_span, which face boxes give from the first frames."""
         cfg = self.cfg
         limit = cfg.same_card_dist if cfg.same_card_dist is not None else SAME_CARD_MATCH_DISTS * cfg.match_dist
         diagonal = self.card_diagonal
-        return limit if diagonal is None else max(limit, DIAGONAL_SLACK * diagonal)
+        if diagonal is not None:
+            limit = max(limit, DIAGONAL_SLACK * diagonal)
+        span = self.expected_span
+        return limit if span is None else max(limit, (1 + SPAN_TOLERANCE) * span)
 
     @property
     def corner_span(self) -> float | None:
@@ -718,6 +753,44 @@ class CardTracker:
         """Pixels corner to corner of a face-down card's box, the median over the last BACK boxes with a
         size, once DIAGONAL_SAMPLES have been seen; None before."""
         return _median(self._card_diagonals) if len(self._card_diagonals) >= DIAGONAL_SAMPLES else None
+
+    @property
+    def index_size(self) -> float | None:
+        """Pixels, the longer side of a face box: the median over the last face boxes with a size, once
+        INDEX_SAMPLES have been seen; None before. A turned index's upright box is at most a fifth longer."""
+        return _median(self._index_sides) if len(self._index_sides) >= INDEX_SAMPLES else None
+
+    @property
+    def expected_span(self) -> float | None:
+        """Pixels between one card's two corner indices: the measured corner_span, else SPAN_PER_INDEX
+        times index_size, so the cards' size is known before any card has shown both corners. None
+        while neither is known."""
+        span = self.corner_span
+        if span is not None:
+            return span
+        size = self.index_size
+        return None if size is None else SPAN_PER_INDEX * size
+
+    def _place_centre(self, card: Card, card_tracks: list[Track]):
+        """Set the card's centre: the midpoint of its two face tracks farthest apart (seen this frame or
+        missed but not yet dropped, so a corner missed for a moment does not move it). With one face
+        track the centre is kept while that corner still lies half the card's span from it, within
+        SPAN_TOLERANCE: the other corner is covered but the card has not moved. Otherwise the centre is
+        unknown and the seat falls back to the corner (Card.seat_point)."""
+        faces = [track for track in card_tracks if track.label != BACK]
+        if len(faces) >= 2:
+            pairs = [(faces[i], faces[j]) for i in range(len(faces)) for j in range(i + 1, len(faces))]
+            a, b = max(pairs, key=lambda pair: _distance(*pair))
+            span = _distance(a, b)
+            if span > self.cfg.match_dist:
+                card.centre, card.span = ((a.cx + b.cx) / 2, (a.cy + b.cy) / 2), span
+                return
+        if card.centre is not None and len(faces) == 1:
+            half = card.span / 2
+            reach = ((faces[0].cx - card.centre[0]) ** 2 + (faces[0].cy - card.centre[1]) ** 2) ** 0.5
+            if abs(reach - half) <= SPAN_TOLERANCE * half:
+                return
+        card.centre = None
 
     def _forget_spans(self, card: Card):
         """Drop the corner span samples measured from `card`: one of its two tracks has turned out to
@@ -764,8 +837,8 @@ class CardTracker:
 
     def _takes_corner(self, card: Card, track: Track) -> bool:
         """Whether the card has a corner index free for the track: fewer than two face tracks seen this
-        frame and, with one and the corner span measured, the track at least (1 - SPAN_TOLERANCE) of the
-        span from it. A track of a card's name much nearer its one corner than its other corner could
+        frame and, with one and the card size known (expected_span), the track at least (1 - SPAN_TOLERANCE)
+        of the span from it. A track of a card's name much nearer its one corner than its other corner could
         be is a second copy fanned over it, not that corner. A card showing two face tracks takes a
         third when one of the two lies on the body between the other and the new track: that one was
         a pip taken for the corner before the corner came into view, and the spans measured from it
@@ -786,7 +859,7 @@ class CardTracker:
             return False
         if len(faces) > 2:
             return False
-        span = self.corner_span
+        span = self.expected_span
         if len(faces) == 1 and span is not None:
             return _distance(faces[0], track) >= (1 - SPAN_TOLERANCE) * span
         return True
@@ -1141,10 +1214,11 @@ class CardTracker:
             det_tracks[det_i] = track_id
             self._sustain(self.tracks[track_id], detections[det_i])
 
-        # Unmatched strong detections start new tracks, highest confidence first.
+        # Unmatched strong detections start new tracks, highest confidence first, then by position and
+        # name, so the detector's ordering never changes which track (and card) is which.
         unmatched = [det_i for det_i in strong if not det_tracks[det_i]]
-        for det_i in sorted(unmatched, key=lambda i: -detections[i].conf):
-            track = Track(self._next_id, detections[det_i].cx, detections[det_i].cy)
+        for det_i in sorted(unmatched, key=lambda i: _order_key(detections[i])):
+            track = Track(self._next_id, detections[det_i].cx, detections[det_i].cy, first_seen=self.now)
             self._next_id += 1
             self._hit(track, detections[det_i])
             self.tracks[track.id] = track
@@ -1175,12 +1249,12 @@ class CardTracker:
                     continue
                 dist = ((det.cx - track.cx) ** 2 + (det.cy - track.cy) ** 2) ** 0.5
                 if dist <= self.cfg.match_dist:
-                    candidates.append((dist, det_i, track_id))
-        candidates.sort()
+                    candidates.append((dist, _order_key(det), track_id, det_i))
+        candidates.sort()  # equal distances break by the box's position and name, never by its index
         pairs: list[tuple[int, int]] = []
         used_dets: set[int] = set()
         used_tracks: set[int] = set()
-        for _, det_i, track_id in candidates:
+        for _, _, track_id, det_i in candidates:
             if det_i in used_dets or track_id in used_tracks:
                 continue
             used_dets.add(det_i)
@@ -1204,9 +1278,12 @@ class CardTracker:
             self._move(track, det)
         track.last_seen = self.now
         track.hits.append(Hit(self.now, self._interval, det.conf, det.cx, det.cy, det.label))
-        if det.label == BACK and any(det.box):  # a whole-card box: how big the cards are (see card_diagonal)
+        if any(det.box):
             x1, y1, x2, y2 = det.box
-            self._card_diagonals.append(((x2 - x1) ** 2 + (y2 - y1) ** 2) ** 0.5)
+            if det.label == BACK:  # a whole-card box: how big the cards are (see card_diagonal)
+                self._card_diagonals.append(((x2 - x1) ** 2 + (y2 - y1) ** 2) ** 0.5)
+            else:                  # a corner index: how big the cards are (see index_size)
+                self._index_sides.append(max(x2 - x1, y2 - y1))
         keep = self._history_seconds(track)
         while len(track.hits) > 1 and not self._within(track.hits[0].time, keep):
             track.hits.popleft()
@@ -1254,6 +1331,12 @@ class CardTracker:
             if max(offsets) > cfg.still_distance:
                 return False  # still moving
         return True
+
+
+def _order_key(det: Detection) -> tuple[float, float, float, str]:
+    """Sort key for detections that is the same whatever order the detector listed them in:
+    highest confidence first, then top to bottom, left to right, and by name."""
+    return -det.conf, det.cy, det.cx, det.label
 
 
 def _quarter_turn(x: float, y: float, height: int) -> tuple[float, float]:

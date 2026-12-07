@@ -12,7 +12,7 @@ random, and the camera can shift or zoom. Each box carries the id of its physica
 
 score_run compares a replay's trace (detectionLog.TracedFrame per frame) with that truth:
 
-    cards           tracker cards placed (placement numbers seen in the trace)
+    cards           tracker cards placed (instance ids seen in the trace)
     physical        physical cards in the scenario
     recall          share of physical cards that some tracker card stands for (its main truth)
     precision       share of tracker cards that are the main card of a distinct physical card
@@ -39,7 +39,8 @@ from .seats import SeatLayout
 
 WIDTH, HEIGHT, FPS, PLAYERS = 1920, 1080, 15, 5
 SEED_HALF = (0.3, 0.4)        # a seed's offset from the card centre, as shares of the seed diagonal (3:4:5)
-INDEX_HALF = (0.09, 0.13)     # half width and height of a corner-index box, as shares of the seed diagonal
+INDEX_HALF = (0.0507, 0.0694)  # half width and height of an upright corner-index box, as shares of the seed
+                               # diagonal: real spans are 7.2 index heights, and indices 0.73 as wide as tall
 BOX_CONFIDENCE = 0.9          # every scripted box's score
 MIN_FRAMES = 3                # boxes a tracker card needs from a physical card before it stands for it
 
@@ -64,7 +65,7 @@ class Scenario:
     name: str
     summary: str
     cards: list[PhysicalCard]
-    seconds: float = 4.0
+    seconds: float = 4.0        # scenes with a second copy run 6 s: its hold needs both seen for 1.5 s
     min_decks: int = 1          # decks the scene needs: two cards of one name need 2
     miss_rate: float = 0.0      # chance each box is missed on a frame, drawn from seed
     seed: int = 0
@@ -116,7 +117,9 @@ class Scenario:
             ox, oy = sign * SEED_HALF[0] * card.diag, sign * SEED_HALF[1] * card.diag
             x = cx + ox * math.cos(turn) - oy * math.sin(turn)
             y = cy + ox * math.sin(turn) + oy * math.cos(turn)
-            hw, hh = INDEX_HALF[0] * card.diag, INDEX_HALF[1] * card.diag
+            half_w, half_h = INDEX_HALF[0] * card.diag, INDEX_HALF[1] * card.diag
+            hw = abs(half_w * math.cos(turn)) + abs(half_h * math.sin(turn))  # the turned index's upright box
+            hh = abs(half_w * math.sin(turn)) + abs(half_h * math.cos(turn))
             boxes.append(Detection(card.label, BOX_CONFIDENCE, x, y, (x - hw, y - hh, x + hw, y + hh)))
         return boxes
 
@@ -159,8 +162,11 @@ SCENARIOS = [
     Scenario("identical_two_zones", "two KH in P1 and P4", [PhysicalCard(1, "KH", "P1"),
                                                             PhysicalCard(2, "KH", "P4", appear=2.0)],
              min_decks=2),
-    Scenario("identical_same_zone", "two KH fanned in P2", _fanned("KH", "KH"), min_decks=2),
+    Scenario("identical_same_zone", "two KH fanned in P2", _fanned("KH", "KH"), seconds=6.0, min_decks=2),
     Scenario("overlapping_distinct", "KH and 5C fanned in P2", _fanned("KH", "5C")),
+    Scenario("identical_adjacent", "two KH side by side in P3, both seeds in view",
+             [PhysicalCard(1, "KH", "P3", offset=(-70, 0)), PhysicalCard(2, "KH", "P3", offset=(70, 0), appear=2.0)],
+             seconds=6.0, min_decks=2),
     Scenario("rotated", "QS turned 90 degrees, 7H turned 30", [PhysicalCard(1, "QS", "P1", angle=90),
                                                                 PhysicalCard(2, "7H", "P3", angle=30)]),
     Scenario("scale_small", "one card, seed diagonal 150 px", [PhysicalCard(1, "KH", "P3", diag=150)]),
@@ -176,6 +182,8 @@ SCENARIOS = [
              [PhysicalCard(1, "KH", "P1", missed_frames=tuple(range(_confirm_frame(2.0) - 2,
                                                                      _confirm_frame(2.0) + 3))),
               PhysicalCard(2, "KH", "P4", appear=2.0)], min_decks=2),
+    Scenario("straddling_edge", "a card in P3 whose top-left seed lies outside every zone",
+             [PhysicalCard(1, "9C", "P3", offset=(0, -90))]),
     Scenario("zone_change", "6D slid from P2 to P3", [PhysicalCard(1, "6D", "P3", offset=(-463, -133),
                                                                    slides=((2.0, 3.0, 463, 133),))]),
     Scenario("camera_shift", "three cards, the camera shifts 30 px", _three_cards(), camera=_shift(2.0, 30, 20)),
@@ -208,15 +216,15 @@ def score_run(scenario: Scenario, decks: int, traces: list[TracedFrame], counted
     """Score one replay of a scenario. counted: the names in the shoe count afterwards
     (Reader.counted_cards())."""
     score = Score(scenario.name, decks, len(traces), physical=len(scenario.cards))
-    boxes_of: dict[int, Counter] = defaultdict(Counter)   # tracker card -> physical id -> boxes
+    boxes_of: dict[int, Counter] = defaultdict(Counter)   # tracker card (instance) -> physical id -> boxes
     previous_card: dict[int, int] = {}
     split: set[int] = set()
     for frame in traces:
         cards_of: dict[int, set[int]] = defaultdict(set)  # physical id -> tracker cards this frame
         for box in frame.boxes:
-            if box.card is not None and box.truth is not None:
-                boxes_of[box.card][box.truth] += 1
-                cards_of[box.truth].add(box.card)
+            if box.instance is not None and box.truth is not None:
+                boxes_of[box.instance][box.truth] += 1
+                cards_of[box.truth].add(box.instance)
         for truth, cards in cards_of.items():
             if len(cards) > 1 and truth not in split:
                 split.add(truth)
@@ -230,7 +238,7 @@ def score_run(scenario: Scenario, decks: int, traces: list[TracedFrame], counted
     score.false_splits = len(split)
 
     main_truth = {card: truths.most_common(1)[0][0] for card, truths in boxes_of.items()}
-    placed = {card.order for frame in traces for card in frame.cards}
+    placed = {card.instance for frame in traces for card in frame.cards}
     score.cards = len(placed)
     score.false_merges = sum(1 for truths in boxes_of.values()
                              if sum(1 for n in truths.values() if n >= MIN_FRAMES) > 1)
@@ -251,10 +259,11 @@ def score_run(scenario: Scenario, decks: int, traces: list[TracedFrame], counted
     last_seat: dict[int, str | None] = {}
     for frame in traces:
         for card in frame.cards:
-            if card.order in last_seat and last_seat[card.order] != card.seat:
+            if card.instance in last_seat and last_seat[card.instance] != card.seat:
                 score.seat_changes += 1
-            last_seat[card.order] = card.seat
-            if card.tag_truth is not None and card.order in main_truth and card.tag_truth != main_truth[card.order]:
+            last_seat[card.instance] = card.seat
+            main = main_truth.get(card.instance)
+            if card.tag_truth is not None and main is not None and card.tag_truth != main:
                 score.tag_errors += 1
     score.wrong_seats = sum(1 for physical in scenario.cards
                             if physical.id in main_card and last_seat.get(main_card[physical.id]) != physical.seat)

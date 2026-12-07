@@ -362,3 +362,14 @@ def test_split_keys_are_listed():
     assert ("Shift+1-5", "split seat") in KEY_LIST
 
 
+
+
+def test_each_card_of_a_name_is_tagged_on_its_own_bound_box_not_the_topmost_of_its_name():
+    low, high = Card(1, "KH", 300, 700, 1), Card(2, "KH", 1400, 200, 1)
+    dets = [Detection("KH", 0.9, 300, 700, (290, 690, 310, 710)),
+            Detection("KH", 0.9, 1400, 200, (1390, 190, 1410, 210)),
+            Detection("KC", 0.9, 300, 650, (290, 640, 310, 660))]   # card 1's other corner, misread
+    bound = [low, high, low]
+    assert Hud._card_box(low, dets, bound) == (290, 640, 310, 660)   # its own topmost box, whatever it reads
+    assert Hud._card_box(high, dets, bound) == (1390, 190, 1410, 210)
+    assert Hud._card_box(Card(3, "KH", 50, 50, 1), dets, bound) is None  # no box bound: its last position

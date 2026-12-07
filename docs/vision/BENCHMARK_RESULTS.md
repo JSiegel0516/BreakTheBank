@@ -110,3 +110,124 @@ Keep the baseline as is. It is a measurement, not a change. Phase 01 targets:
 - The real 2-deck replay of `still` counting 16 cards.
 - No change to any perfect row.
 - Process time under 1 ms per frame.
+
+## B-001: Phase 01 baseline on realistic index boxes (2026-12-07)
+
+### Algorithm and configuration
+
+The B-000 reader unchanged (main c67e816). Only the scenes changed:
+
+- **Box size:** index boxes are now sized as on real detections. A card's corner span is 7.2 times its index box's
+  longer side, and an index is 0.73 as wide as it is tall. B-000's boxes were about twice that size.
+- **Rotation:** a turned index gets its turned box's upright bounds.
+- **New scenes:** `identical_adjacent` (two KH side by side in one zone) and `straddling_edge` (a card whose
+  top-left seed lies outside every zone).
+
+The measured ratio comes from the `still` recording (6.7–7.8) and 1,362 labelled same-name pairs (median 7.2,
+p95 8.2).
+
+### Measurements
+
+Every scene matched B-000 except:
+
+| Scene | Decks | Difference from B-000 |
+|---|---|---|
+| `identical_adjacent` (new) | 2 | 23 tag errors (D1) |
+| `straddling_edge` (new) | 1, 2 | 1 wrong seat: seated by its first corner, outside every zone (TD-06) |
+
+`identical_same_zone` and `identical_adjacent` ran 4 s in B-001. B-002 runs them 6 s, because a second copy
+dealt at 2 s is held until both copies are seen together for 1.5 s (`COPY_HOLD_SECONDS`). With 10% of boxes
+dropped, that hold could still be open at 4 s. The defects these scenes show do not depend on the length.
+
+## B-002: Phase 01 fixes (2026-12-07)
+
+### Algorithm and configuration
+
+TASK-048 (Phase 01). The changes:
+
+- **D1:** tags sit on the boxes bound to their own card.
+- **D2:** a card is never in two places. The out-of-sight join needs the card last seen before the new track
+  first appeared.
+- **D3, D4:** the card size comes from the index boxes before any span is measured. That is
+  `expected_span` = 7.2 × the median longer side of the face boxes.
+- **Seats:** a card is seated by its centre.
+- **Determinism:** ties break by position, not by detection order.
+
+The scenes are the same as B-001, with the two copy scenes run for 6 s. The environment is as in B-000.
+
+### Measurements: scenes (B-001 → B-002)
+
+| Scene | Decks | Cards | Recall | Precision | Merges | Splits | Switches | Dup. | Missed | Wrong seats | Seat chg. | Tag errors | ms/frame |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `one_seed` | 1 | 1 | 1.0 | 1.0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0.045 |
+| `one_seed` | 2 | 1 | 1.0 | 1.0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0.014 |
+| `two_seeds` | 1 | 1 | 1.0 | 1.0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0.021 |
+| `two_seeds` | 2 | 1 | 1.0 | 1.0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0.020 |
+| `distinct_cards` | 1 | 3 | 1.0 | 1.0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0.049 |
+| `distinct_cards` | 2 | 3 | 1.0 | 1.0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0.054 |
+| `identical_two_zones` | 2 | 2 | 1.0 | 1.0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 23 → **0** | 0.031 |
+| `identical_same_zone` | 2 | 2 | 1.0 | 1.0 | 1 → **0** | 1 → **0** | 0 | 0 | 0 | 0 | 0 | 23 → **0** | 0.032 |
+| `overlapping_distinct` | 1 | 2 | 1.0 | 1.0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0.025 |
+| `overlapping_distinct` | 2 | 2 | 1.0 | 1.0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0.026 |
+| `identical_adjacent` | 2 | 2 | 1.0 | 1.0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 23 → **0** | 0.040 |
+| `rotated` | 1 | 2 | 1.0 | 1.0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0.039 |
+| `rotated` | 2 | 2 | 1.0 | 1.0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0.042 |
+| `scale_small` | 1 | 1 | 1.0 | 1.0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0.021 |
+| `scale_small` | 2 | 1 | 1.0 | 1.0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0.021 |
+| `scale_large` | 1 | 1 | 1.0 | 1.0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0.021 |
+| `scale_large` | 2 | 2 → **1** | 1.0 | 0.5 → **1.0** | 0 | 1 → **0** | 0 | 1 → **0** | 0 | 0 | 0 | 0 | 0.021 |
+| `occlusion` | 1 | 2 | 1.0 | 1.0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0.027 |
+| `occlusion` | 2 | 2 | 1.0 | 1.0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0.029 |
+| `stationary_noisy` | 2 | 3 | 1.0 | 1.0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 428 → **0** | 0.055 |
+| `copy_while_covered` | 2 | 1 → **2** | 0.5 → **1.0** | 1.0 | 1 → **0** | 0 | 0 | 0 | 1 → **0** | 0 | 0 | 5 → **0** | 0.030 |
+| `straddling_edge` | 1 | 1 | 1.0 | 1.0 | 0 | 0 | 0 | 0 | 0 | 1 → **0** | 0 | 0 | 0.021 |
+| `straddling_edge` | 2 | 1 | 1.0 | 1.0 | 0 | 0 | 0 | 0 | 0 | 1 → **0** | 0 | 0 | 0.021 |
+| `zone_change` | 1 | 1 | 1.0 | 1.0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0.022 |
+| `zone_change` | 2 | 1 | 1.0 | 1.0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0.023 |
+| `camera_shift` | 1 | 3 | 1.0 | 1.0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0.049 |
+| `camera_shift` | 2 | 3 | 1.0 | 1.0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0.050 |
+| `camera_zoom` | 1 | 3 | 1.0 | 1.0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0.054 |
+| `camera_zoom` | 2 | 3 | 1.0 | 1.0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0.057 |
+
+`zone_change`'s one seat change is the slide itself.
+
+### Under perturbation (seed 1)
+
+- `--shuffle` and `--jitter 0.1`: every row perfect.
+- `--drop 0.1`, and `--drop 0.2 --jitter 0.1 --shuffle` together: every row perfect, except
+  `straddling_edge`. Its one seat change is the card settling: its second corner confirms a frame after the
+  first, so it is seated by its corner until then.
+- Shuffled boxes resolve to identical cards (instance, number, name, position, centre) and identical counts
+  (`tests/test_replay.py`).
+
+### Measurements: real recording `still`
+
+| Run | B-000 | B-002 |
+|---|---|---|
+| 1 deck | 16 cards, count −3 | 16 cards, count −3 |
+| 2 decks | **32 cards, count −6** | 16 cards, count −3 |
+| 3 decks | – | 16 cards, count −3 |
+| 2 decks with `--shuffle`, `--jitter 0.1`, `--drop 0.1` or `--drop 0.3` | – | 16 cards, count −3 |
+| Process ms per frame, 1 deck | 0.41 (p95 0.45) | 0.47 (p95 0.60) |
+
+Against the live log, the 1-deck replay differs only in five seats:
+
+- Four cards that lay outside every zone by their first corner are seated by their centre: three in the
+  dealer zone, one in P1.
+- One card moves from P2 to the dealer zone.
+
+The recording used a saved 2-player layout. The card names, numbers and count are unchanged.
+
+### Known limitations
+
+- `SPAN_PER_INDEX` (7.2) is measured on one deck design. Another deck's index proportions change it.
+- The centre needs both corners seen once. A card seen only by one corner is still seated by that corner.
+- The scenes are still scripted, and the real recording is still one photo. No gameplay clips exist yet.
+
+### Deployment recommendation
+
+Deploy:
+
+- Every defect row is fixed, and every perfect B-001 row stays perfect.
+- Process time stays under 1 ms per frame.
+- The 2-deck count on real detections is now right.
