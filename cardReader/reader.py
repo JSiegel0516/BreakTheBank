@@ -96,6 +96,7 @@ from .cards import Card, Detection, Event
 from .deck import BACK
 from .hud import SPLIT_KEYS, DealtCards, Hud, seat_title
 from .preprocess import MODES
+from .sceneRegistration import SceneRegistration
 from .seats import DEALER, MAX_PLAYERS, SeatLayout, ZoneEditor, load_seat_names, save_seat_names
 from .shoeLog import ShoeLog
 from .table import Table
@@ -113,10 +114,11 @@ LAST_GOOD = "last good"  # the camera profile Apply saves and Last good restores
 class Reader:
     def __init__(self, tracker: CardTracker, layout: SeatLayout, hud: Hud,
                  seats_file: Path, frames_dir: Path, log=None, preprocess: str = "off", rotation: int = 0,
-                 count_system: str = DEFAULT_COUNT_SYSTEM):
+                 count_system: str = DEFAULT_COUNT_SYSTEM, motion: bool = False):
         """preprocess: the starting preprocess mode, one of preprocess.MODES (key P cycles it).
         rotation: the starting turn in clockwise quarter turns, 0 to 3 (settings.CAMERA_ROTATION // 90).
-        count_system: the starting COUNT_SYSTEMS id (settings.COUNT_SYSTEM); set_count_system changes it."""
+        count_system: the starting COUNT_SYSTEMS id (settings.COUNT_SYSTEM); set_count_system changes it.
+        motion: follow camera motion from each frame's table texture (settings.MOTION_COMPENSATION)."""
         self.tracker, self.hud, self.log = tracker, hud, log
         self.seats_file, self.frames_dir = Path(seats_file), Path(frames_dir)
         self.editor = ZoneEditor(layout)
@@ -133,6 +135,7 @@ class Reader:
         # does not move the table under the cards and zones
         self.calibration = Calibration(card_profile=tracker.cfg.profile.name)
         self.calibrating: CalibrationSession | None = None  # the template on a paused frame, while calibrating
+        self.motion = SceneRegistration() if motion else None  # measures the registration each frame
         self.last_detections: list[Detection] = []          # the last frame's boxes, in image pixels
         self.cameras_file = self.seats_file.with_name("cameras.json")  # named camera profiles, beside the zones
 
@@ -253,6 +256,8 @@ class Reader:
             # and noting hands now could drop a split whose seeds sit near a zone's edge (Table.seeds)
             self._swap_layout(self.layout.resized(w, h))
         self.last_detections = dets
+        if self.motion is not None and not self.calibration.locked:   # a locked calibration keeps its registration
+            self.calibration.registration = self.motion.update(frame, dets)
         events = self.tracker.update([self.calibration.to_reference_detection(det) for det in dets], now)
         if self.tracker.frame % REFINE_EVERY == 0:
             refine(self.calibration, self.tracker.span_estimate, (w / 2, h / 2))
@@ -437,6 +442,9 @@ class Reader:
         reloaded for the turned size: the one saved for this player count, else the template."""
         self.rotation = (self.rotation + quarter_turns) % 4
         self.tracker.rotate(quarter_turns, width, height)
+        if self.motion is not None:   # the turned frame is a new reference view
+            self.motion.reset()
+            self.calibration.registration = self.motion.registration
         if quarter_turns % 2:
             width, height = height, width
         players = self.layout.players
@@ -587,7 +595,8 @@ class Reader:
         template when there is one, else upright mid-frame at the measured span."""
         estimate = self.tracker.span_estimate
         session = CalibrationSession(self.tracker.cfg.profile, (self.layout.width, self.layout.height),
-                                     list(self.last_detections), span=estimate.median if estimate else None)
+                                     list(self.last_detections), span=estimate.median if estimate else None,
+                                     registration=self.calibration.registration)
         template = self.calibration.template
         if template:
             session.pose = CardPose(*template["pose"])
@@ -598,8 +607,9 @@ class Reader:
 
     def apply_calibration(self) -> bool:
         """Make the template the camera perspective, as the manual base hybrid refines, and save it to
-        cameras_file as the last good calibration. The reference view becomes the paused frame. Refused,
-        with a flash, while locked."""
+        cameras_file as the last good calibration. The reference view stays the session's keyframe: the
+        template, drawn on the paused frame, is mapped into it through the registration at the pause
+        (CalibrationSession.result), so the zones and cards need no re-mapping. Refused, with a flash, while locked."""
         if self.calibrating is None:
             return False
         if self.calibration.locked:

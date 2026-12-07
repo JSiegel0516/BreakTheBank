@@ -1365,3 +1365,16 @@ def test_calibration_steps_from_the_page_move_the_template_and_bad_ones_are_refu
     read.page_action({"action": "calibrate", "do": "cancel"}, reader, None, None, None, None)
     assert reader.calibrating is None
     assert "ignored calibration step 'wiggle'" in capsys.readouterr().out
+
+
+def test_the_game_bar_gives_card_positions_in_the_frame_the_page_shows_after_a_nudge(tmp_path):
+    from cardReader.cardGeometry import Similarity
+    from cardReader.gameLog import GameLog
+    tracker = read.CardTracker(TrackerConfig(confirm_seconds=2 * FRAME))
+    reader = read.Reader(tracker, read.SeatLayout(3, 640, 360), Hud(), tmp_path / "seats.json", tmp_path / "frames")
+    for _ in range(4):
+        reader.process(np.zeros((360, 640, 3), np.uint8), [Detection("KH", 0.9, 200.0, 250.0, (195, 243, 205, 257))])
+    game = GameLog(running=True)
+    reader.calibration.registration = Similarity(1.0, 0.0, 30.0, -20.0)   # image -> reference: the camera moved
+    (card,) = read.game_snapshot(game, reader)["cards"]
+    assert (card["x"], card["y"]) == (round(reader.tracker.round[0].x - 30), round(reader.tracker.round[0].y + 20))

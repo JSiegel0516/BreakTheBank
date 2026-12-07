@@ -638,10 +638,23 @@ would be read as two.
 
 ### Camera calibration
 
-The reader tracks cards in a reference view: the frame as it was when the
-camera was calibrated. Boxes are mapped into it before tracking, so a nudged
-camera leaves seats and cards where they were. Until calibration is applied,
-the reference view is the frame itself and nothing is mapped.
+The reader tracks cards in a reference view: the first frame of the session
+with enough table texture. Each frame is matched against it from the table's
+own texture (print, chips, the rail, the felt), and the boxes are mapped into
+it before tracking. So a nudged or knocked camera leaves seats and cards where
+they were on the table, and the overlay follows the table.
+
+- A move bigger than 5% of the frame in one frame is taken only once three
+  frames in a row agree on it, so a glitch never moves the table.
+- When too little of the table can be matched (a hand over most of it, a
+  covered lens), the last good position is held and the status bar shows
+  `held` in amber until it recovers.
+- Lock in Settings freezes it, with the rest of the calibration.
+- `MOTION_COMPENSATION = False` in `settings.py` turns it off. Turning the
+  view (< or >) starts a new reference view.
+
+Plain felt with nothing printed on it may hold too little texture; the
+status line in Settings says how many points the camera is followed by.
 
 To calibrate, open Settings and press Calibrate. The video pauses, a card
 template appears over it, and a toolbar opens under the video:
@@ -1470,6 +1483,9 @@ python replay.py twoDecks.jsonl --log replayed.csv # then score it with evaluate
 - `python replay.py --scenarios` scores the tracker on scripted scenes with
   known cards. [docs/vision/PHASE_00.md](vision/PHASE_00.md) explains the
   columns and the defects they show.
+- `python replay.py --motion` renders a drawn table whose camera is nudged,
+  turned, zoomed, tilted or knocked, and replays each scene without and with
+  motion compensation. `--only bump` picks one; `--csv` saves the rows.
 
 ### Weak boxes and `SUSTAIN_CONFIDENCE`
 

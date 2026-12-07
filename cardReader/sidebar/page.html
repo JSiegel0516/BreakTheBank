@@ -1257,7 +1257,7 @@
       if (snapshot.stream.size) parts.push(`<span>Stream ${t.stream_ms.toFixed(1)} ms</span>`);
       if (snapshot.showing_raw) parts.push(`<span>Showing raw</span>`);
       const calibration = snapshot.calibration;
-      parts.push(`<span${calibration.held ? " class=\"alert\" title=\"Calibration held: the cards no longer match it\"" : ""}>`
+      parts.push(`<span${calibration.held ? " class=\"alert\" title=\"Calibration held: the camera or the cards no longer match it\"" : ""}>`
         + `${esc(calibration.short)}</span>`);
     }
     if (flash) parts.push(`<span class="flash">${esc(flash)}</span>`);

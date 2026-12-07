@@ -1,8 +1,7 @@
 # Phase 05: hybrid calibration and camera support
 
-Status: in progress. TASK-055 (table space and transforms) and TASK-056 (the calibration template) are done.
-TASK-057 (camera motion compensation) follows. Results: [BENCHMARK_RESULTS.md](BENCHMARK_RESULTS.md) B-009
-and B-010.
+Status: done (2026-12-07): TASK-055 (table space and transforms), TASK-056 (the calibration template) and
+TASK-057 (camera motion compensation). Results: [BENCHMARK_RESULTS.md](BENCHMARK_RESULTS.md) B-009 to B-011.
 
 ## Plan
 
@@ -38,13 +37,13 @@ homography is a small correction.
 | Camera perspective | the reference view to the table plane, in card units | `Calibration.perspective` | metric geometry, the template, diagnostics |
 | Scene registration | the current frame to the reference view | `Calibration.registration` | everything the tracker sees |
 
-The reference view is the frame as it was when calibration was applied. Each frame's boxes are mapped
-through the registration before the tracker sees them. So the tracker, the seat zones and every pixel
+The reference view is the session's keyframe: the first frame with enough table texture (TASK-057). Each
+frame's boxes are mapped through the registration before the tracker sees them. So the tracker, the seat zones and every pixel
 threshold work in the reference view, and stay still when the camera is nudged. The overlay, the zone
 editor and the page's zone preview map back through the inverse.
 
-The registration is the identity until TASK-057 estimates it. With the identity, nothing is mapped and
-`RECORD` replays unchanged.
+TASK-057 estimates the registration from each frame. Recordings hold no pictures, so a replay of `RECORD`
+keeps the identity and replays unchanged; the synthetic video tests the registration instead.
 
 ## TASK-055: table space and transforms
 
@@ -134,6 +133,67 @@ size, so millimetres would be a guess.
 
 ### Left for TASK-057
 
-- Apply takes the paused frame as the reference view. Once the registration is no longer the identity,
-  Apply must also map the zones into the new reference.
-- `replay.py` skips calibration actions. They do not change tracking until the registration moves.
+- Apply took the paused frame as the reference view (TD-29). TASK-057 keeps the keyframe as the reference
+  instead, and maps the template through the registration at the pause, so nothing needs re-mapping.
+- `replay.py` skips calibration actions. They change no tracking in a replay, which has no pictures.
+
+## TASK-057: camera motion compensation
+
+### Method (`cardReader/sceneRegistration.py`)
+
+- The keyframe is the first frame with at least 40 Shi-Tomasi features, with the card boxes masked out.
+  Frames are measured at 960 px wide.
+- Each frame, the keyframe's features are followed by Lucas-Kanade optical flow, starting from where the
+  last registration puts them. This is the short-term estimate: it makes the search small.
+- A forward-backward check drops features that do not flow back to within 1 px.
+- Every frame is measured against the keyframe, not the last frame. This is the long-term estimate: small
+  errors never add up into drift.
+- When fewer than 30 features survive (a large knock), ORB matches against the keyframe give a rough
+  position, and the flow is run again from it. ORB alone clustered on the print and chips (19% of the
+  grid, below the guard) and was held.
+- A RANSAC homography at 2 work pixels separates the table from hands and cards. `choose_model` then picks
+  the simplest model on the inliers.
+
+### Drift guards
+
+| Guard | Value | When it fails |
+|---|---|---|
+| Inliers | at least 30 | held |
+| Inlier ratio | at least 0.3 | held |
+| Coverage | at least 4 of 16 grid cells | held |
+| Step | a frame corner moves at most 5% of the width | taken once 3 estimates in a row agree within 3 px |
+| Deadband | changes under 0.3 px | ignored: a still camera keeps exactly the identity |
+| Lock | Settings > Calibration > Lock | the registration is frozen |
+
+Held keeps the last good registration and shows amber in the status bar until it recovers.
+
+Other changes:
+
+- Apply now maps the template into the reference through the registration at the pause (TD-29).
+- The Game bar sends card positions in the frame's pixels, so clicks land after a nudge.
+- A turn of the view starts a new keyframe.
+
+### Synthetic video (`cardReader/sceneVideo.py`, `replay.py --motion`)
+
+- The table is drawn in code: felt texture at three scales, a rail, printed text, a betting line, betting
+  circles and chips. No table photographs are in the repository.
+- The cards are the repository's card art, at the scene's positions.
+- A 3x3 camera matrix per frame gives both the picture and the boxes, so the truth is exact.
+- The camera is nudged, turned, zoomed, tilted or knocked. A hand sweeps across in two scenes. Sensor noise
+  is added.
+- One card lies 36 px inside its zone's edge, so a nudge moves it out of its seat when not compensated.
+
+### Investigated, not built
+
+| Option | Finding | Build when |
+|---|---|---|
+| ArUco markers | OpenCV 4.14 has `cv2.aruco`. Markers give certain texture on plain felt. | Real clips show `held` often |
+| Lens distortion | `cv2.calibrateCamera` with a checkerboard would undistort. Nothing here measures it: the synthetic camera has none, and recordings hold no pictures. | A wide lens bows the table's straight edges |
+| SIFT | ORB plus optical flow recovered a 300 px, 4 degree knock to under 1.5 px. | ORB recovery fails on real clips |
+| Stage 3, dynamic perspective | The registration is chosen up to a homography, which covers any camera pose over a flat table (`nudge_tilt` picks it). | Nothing more is needed for a flat table |
+
+### Recommendations
+
+- Validate on real clips with pictures: record a session as video, nudge the camera on purpose, and replay
+  it through `read.py --source`. The recordings so far hold detections only.
+- If real felt holds too little texture, try ArUco markers in the table's corners.

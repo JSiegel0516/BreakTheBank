@@ -11,6 +11,8 @@
     python replay.py clip.jsonl --copy KH:400,0          # every KH box also seen 400 px to the right
     python replay.py --scenarios                         # every scripted scenario, scored
     python replay.py --scenarios --only rotated occlusion --decks 2 --csv scores.csv
+    python replay.py --motion                            # synthetic video with a moving camera, with and
+    python replay.py --motion --only bump --csv motion.csv   #   without motion compensation
 
 A replay feeds each recorded frame's boxes to a headless Reader (tracker, seat zones, shoe
 log) at the recorded times, so every time-based setting holds as it did live. The tracker
@@ -31,6 +33,12 @@ resource module: macOS and Linux only.
 --scenarios replays cardReader/scenarios.py's scripted scenes, at each deck count from the
 scene's least up to 2, or at its least when that is 3 (or at --decks alone), and prints one score
 row per run (see that module for the columns).
+
+--motion renders cardReader/sceneVideo.py's scenes (a drawn table, the card art, a camera that is
+nudged, turned, zoomed, tilted or knocked, a passing hand) and replays each twice, without and with
+motion compensation (settings.MOTION_COMPENSATION), against the true camera. Columns: the scene
+scores above, the registration's error against the true camera (mean and worst, pixels, over a 5x5
+grid of the frame), frames held, mean inliers, the models chosen, and ms per frame for registration.
 """
 from __future__ import annotations
 
@@ -57,6 +65,7 @@ from cardReader.detectionLog import RecordedFrame, Recording, TracedBox, TracedC
 from cardReader.hud import Hud
 from cardReader.reader import LOG_HEADER, Reader
 from cardReader.scenarios import SCENARIOS, Score, score_run
+from cardReader.sceneVideo import MOTION_SCENES, MotionScene, render, true_registration
 from cardReader.seats import SeatLayout
 from cardReader.tracker import CardTracker, TrackerConfig
 
@@ -100,12 +109,16 @@ class ReplayResult:
     traces: list[TracedFrame]
     detect_ms: list[float]
     skipped: Counter
+    motion: list = field(default_factory=list)   # per frame with motion on: (registration, MotionStats)
 
 
 def replay(recording: Recording, decks: int | None = None, perturbation: Perturbation | None = None,
-           seed: int = 0, log=None, profile: CardProfile | None = None) -> ReplayResult:
+           seed: int = 0, log=None, profile: CardProfile | None = None, frames=None,
+           motion: bool = False) -> ReplayResult:
     """Run a recording through a headless Reader. log: a csv.writer for the event rows, or None.
-    profile: the deck profile (default: settings.card_profile()). The Reader's printed lines are swallowed."""
+    profile: the deck profile (default: settings.card_profile()). The Reader's printed lines are swallowed.
+    frames: a function giving each RecordedFrame's picture (default: black, as a recording holds no pictures).
+    motion: run motion compensation on those pictures, keeping each frame's registration in the result."""
     header = recording.header
     perturbation = perturbation or Perturbation()
     rng = random.Random(seed)
@@ -115,11 +128,11 @@ def replay(recording: Recording, decks: int | None = None, perturbation: Perturb
     config = TrackerConfig.from_settings(settings, width, profile or settings.card_profile())
     tracker = CardTracker(config, decks=decks or header["decks"], start_confidence=header["conf"])
     layout = SeatLayout(len(header["seats"]) - 1, width, height, header["seats"])
-    traces, detect_ms, skipped = [], [], Counter()
+    traces, detect_ms, skipped, motion_log = [], [], Counter(), []
     with tempfile.TemporaryDirectory() as scratch, contextlib.redirect_stdout(io.StringIO()):
         hud = Hud(start_confidence=header["conf"])
         reader = Reader(tracker, layout, hud, Path(scratch) / "seats.json", Path(scratch) / "frames", log=log,
-                        rotation=header["rotation"], count_system=settings.COUNT_SYSTEM)
+                        rotation=header["rotation"], count_system=settings.COUNT_SYSTEM, motion=motion)
         blank = np.zeros((height, width, 3), np.uint8)
         for item in recording.items:
             if not isinstance(item, RecordedFrame):
@@ -128,13 +141,16 @@ def replay(recording: Recording, decks: int | None = None, perturbation: Perturb
             if blank.shape[:2] != (item.height, item.width):
                 blank = np.zeros((item.height, item.width, 3), np.uint8)
             detections, truth = perturbation.apply(item, rng)
+            picture = frames(item) if frames else blank
             start = time.perf_counter()
-            events = reader.process(blank, detections, item.time)
+            events = reader.process(picture, detections, item.time)
             process_ms = 1000 * (time.perf_counter() - start)
+            if reader.motion is not None:
+                motion_log.append((reader.calibration.registration, replace(reader.motion.stats)))
             traces.append(_trace(item, reader, detections, truth, events, process_ms))
             if item.detect_ms is not None:
                 detect_ms.append(item.detect_ms)
-    return ReplayResult(reader, traces, detect_ms, skipped)
+    return ReplayResult(reader, traces, detect_ms, skipped, motion_log)
 
 
 def _act(reader: Reader, item: int | dict, frame: np.ndarray, skipped: Counter):
@@ -297,6 +313,54 @@ def run_scenarios(names: list[str] | None, decks: int | None, perturbation: Pert
     return runs
 
 
+MOTION_COLUMNS = ["scene", "compensated", "recall", "precision", "merges", "splits", "switches", "wrong_seats",
+                  "seat_changes", "ownership_errors", "duplicates", "missed", "error_mean", "error_max", "held",
+                  "inliers", "models", "motion_ms"]
+
+
+def run_motion_scenes(names: list[str] | None, seed: int = 0) -> list[list]:
+    """Replay each chosen motion scene (all when names is empty) without and with motion compensation, and
+    return one MOTION_COLUMNS row per run. Raises SystemExit for an unknown name."""
+    unknown = set(names or []) - {scene.name for scene in MOTION_SCENES}
+    if unknown:
+        raise SystemExit(f"no motion scene named {', '.join(sorted(unknown))}; "
+                         f"choose from {', '.join(scene.name for scene in MOTION_SCENES)}")
+    rows = []
+    for scene in MOTION_SCENES:
+        if names and scene.name not in names:
+            continue
+        scenario = scene.scenario()
+        recording = scenario.recording(settings.CONFIDENCE)
+        for compensated in (False, True):
+            rng = np.random.default_rng(seed)
+            result = replay(recording, 1, profile=scenario.profile(), motion=compensated,
+                            frames=lambda item, scene=scene, rng=rng: render(scene, item.time, rng))
+            s = score_run(scenario, 1, result.traces, result.reader.counted_cards())
+            row = [scene.name, compensated, round(s.recall, 2), round(s.precision, 2), s.false_merges,
+                   s.false_splits, s.id_switches, s.wrong_seats, s.seat_changes, s.ownership_errors,
+                   s.duplicate_counts, s.missed_counts]
+            rows.append(row + _motion_figures(scene, recording, result))
+    return rows
+
+
+def _motion_figures(scene: MotionScene, recording: Recording, result: ReplayResult) -> list:
+    """Registration error against the true camera (mean, worst), frames held, mean inliers, models, mean ms."""
+    if not result.motion:
+        return ["-"] * 6
+    grid = [(x, y) for x in np.linspace(100, recording.frames[0].width - 100, 5)
+            for y in np.linspace(100, recording.frames[0].height - 100, 5)]
+    errors = []
+    for item, (registration, _) in zip(recording.frames, result.motion, strict=True):
+        truth = true_registration(scene, item.time)
+        errors.append(max(float(np.hypot(*np.subtract(registration.forward(x, y), truth.forward(x, y))))
+                          for x, y in grid))
+    stats = [s for _, s in result.motion]
+    models = sorted({s.model for s in stats if s.model})
+    return [round(statistics.mean(errors), 2), round(max(errors), 1), sum(s.state == "held" for s in stats),
+            round(statistics.mean(s.inliers for s in stats)), "+".join(models) or "-",
+            round(statistics.mean(s.ms for s in stats), 1)]
+
+
 def score_rows(scores: list[Score]) -> list[list]:
     rows = []
     for score in scores:
@@ -306,9 +370,9 @@ def score_rows(scores: list[Score]) -> list[list]:
     return rows
 
 
-def print_table(rows: list[list]):
-    widths = [max(len(str(value)) for value in column) for column in zip(SCORE_COLUMNS, *rows, strict=True)]
-    for row in [SCORE_COLUMNS, *rows]:
+def print_table(rows: list[list], columns: list[str] = SCORE_COLUMNS):
+    widths = [max(len(str(value)) for value in column) for column in zip(columns, *rows, strict=True)]
+    for row in [columns, *rows]:
         print("  ".join(str(value).rjust(width) for value, width in zip(row, widths, strict=True)))
 
 
@@ -316,12 +380,14 @@ def main():
     ap = argparse.ArgumentParser(description="Rerun the reader on recorded detections, without YOLO.")
     ap.add_argument("recording", nargs="?", type=Path, help="JSONL written by read.py --record")
     ap.add_argument("--scenarios", action="store_true", help="replay and score the scripted scenarios instead")
-    ap.add_argument("--only", nargs="+", metavar="NAME", help="with --scenarios: just these scenarios")
+    ap.add_argument("--motion", action="store_true",
+                    help="replay the synthetic moving-camera scenes, without and with motion compensation")
+    ap.add_argument("--only", nargs="+", metavar="NAME", help="with --scenarios or --motion: just these scenes")
     ap.add_argument("--decks", type=int, choices=range(1, 4), help="decks in the shoe (default: as recorded)")
     ap.add_argument("--frames", type=parse_range, help="print the trace of these frames, such as 120-180")
     ap.add_argument("--trace", type=Path, help="write the trace of every frame to this JSONL file")
     ap.add_argument("--log", type=Path, help="write the event CSV (read.py --log format) to this file")
-    ap.add_argument("--csv", type=Path, help="with --scenarios: write the score rows to this CSV file")
+    ap.add_argument("--csv", type=Path, help="with --scenarios or --motion: write the score rows to this CSV file")
     ap.add_argument("--shuffle", action="store_true", help="put each frame's boxes in a random order")
     ap.add_argument("--jitter", type=float, default=0.0, help="add noise of this standard deviation to confidences")
     ap.add_argument("--drop", type=float, default=0.0, help="miss each box with this chance")
@@ -331,6 +397,13 @@ def main():
     args = ap.parse_args()
     perturbation = Perturbation(args.shuffle, args.jitter, args.drop, args.copy)
 
+    if args.motion:
+        rows = run_motion_scenes(args.only, args.seed)
+        print_table(rows, MOTION_COLUMNS)
+        if args.csv:
+            with open(args.csv, "w", newline="") as file:
+                csv.writer(file).writerows([MOTION_COLUMNS, *rows])
+        return
     if args.scenarios:
         runs = run_scenarios(args.only, args.decks, perturbation, args.seed)
         rows = score_rows([score for score, _ in runs])

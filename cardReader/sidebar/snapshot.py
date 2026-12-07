@@ -252,8 +252,10 @@ def _editing(reader: Reader) -> dict | None:
 
 
 def _calibration(reader: Reader) -> dict:
-    """The calibration's "mode" (of "modes"), "locked", "held", "status" for Settings (e.g. "hybrid, locked,
-    2.1 px error, 2 of 2 anchors, good"), "short" for the status bar (e.g. "cal hybrid 2.1 px"), and "session":
+    """The calibration's "mode" (of "modes"), "locked", "held" (hybrid refinement or camera motion held),
+    "status" for Settings (e.g. "hybrid, locked, 2.1 px error, 2 of 2 anchors, good", then how the camera
+    is followed), "short" for the status bar (e.g. "cal hybrid 2.1 px", with " held" while camera motion is
+    held), and "session":
     None, or while calibrating what the page draws the template from: the frame's [width, height], the tool
     (of "tools"), the profile's shape in seed diagonals, the "pose" (centre and span in image pixels, rotation
     in radians), the Perspective "corners", the anchors' "search" radius as a share of the span, which parts
@@ -272,12 +274,19 @@ def _calibration(reader: Reader) -> dict:
         detail, short = ["not calibrated"], f"cal {cal.mode} none"
     flags = ["locked"] if cal.locked else []
     flags += ["held"] if cal.held else []
+    motion = reader.motion.stats if reader.motion is not None else None
+    camera = []
+    if motion is not None and motion.state == "tracking":
+        camera = [f"camera followed by {motion.inliers} points over {motion.coverage:.0%} of the table"]
+    elif motion is not None and motion.state == "held":
+        camera = [f"camera motion held for {motion.held_frames} frames ({motion.inliers} points)"]
+        short += " held"
     return {
         "mode": cal.mode,
         "modes": list(CALIBRATION_MODES),
         "locked": cal.locked,
-        "held": cal.held,
-        "status": ", ".join([cal.mode, *flags, *detail]),
+        "held": cal.held or bool(motion and motion.state == "held"),
+        "status": ", ".join([cal.mode, *flags, *detail, *camera]),
         "short": short,
         "session": _calibration_session(reader),
     }

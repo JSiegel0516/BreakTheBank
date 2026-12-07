@@ -3,8 +3,8 @@
 Three coordinate spaces (cardGeometry has card-local space):
 
     image      pixels of the frame as it arrives (after read.py's turn)
-    reference  pixels of the frame as it was when calibration was applied: the tracker, the seat zones and
-               every pixel threshold work here, so a nudged camera does not move the table under them
+    reference  pixels of the session's keyframe (sceneRegistration.py): the tracker, the seat zones and every
+               pixel threshold work here, so a nudged camera does not move the table under them
     table      the table plane in card units (seed diagonals of the card profile, which holds no physical size),
                centred on the reference card, when a perspective calibration exists
 

@@ -1521,3 +1521,30 @@ def test_calibration_mode_lock_and_reset(tmp_path):
     assert not r.set_calibration_mode("sometimes") and r.calibration.mode == "manual"
     r.reset_calibration()
     assert not r.calibration.calibrated and r.calibration.template is None and r.calibration.last_good is not None
+
+
+def test_motion_compensation_follows_the_camera_unless_locked_and_a_turn_starts_again(tmp_path):
+    from cardReader.sceneVideo import MotionScene, camera_motion, render
+    tracker = CardTracker(confirm_seconds=2 * FRAME, drop_seconds=5 * FRAME, match_dist=20)
+    r = Reader(tracker, SeatLayout(3, 1920, 1080), Hud(), tmp_path / "seats.json", tmp_path / "frames", motion=True)
+    scene = MotionScene("nudge", "", camera_motion(start=0.1, seconds=0.2, shift=(-30, 20)))
+    r.process(render(scene, 0.0), [])
+    r.toggle_calibration_lock()
+    r.process(render(scene, 0.4), [])
+    assert not r.calibration.registered                       # locked: the registration stays
+    r.toggle_calibration_lock()
+    r.process(render(scene, 0.4), [])
+    assert r.calibration.to_reference(1000.0, 500.0) == pytest.approx((1030.0, 480.0), abs=0.5)
+    r.turn(1, 1920, 1080)
+    assert not r.calibration.registered and r.motion.stats.state == "off"
+
+
+def test_apply_maps_the_template_into_the_reference_through_the_registration_at_the_pause(tmp_path):
+    from cardReader.cardGeometry import Similarity
+    r, pose = calibrated_reader(tmp_path)
+    moved = Similarity(1.0, 0.0, 30.0, -20.0)                # image -> reference when paused
+    r.calibrating.registration = moved
+    r.apply_calibration()
+    for (x, y), local in zip(pose.seeds(STANDARD_345), STANDARD_345.anchors, strict=True):
+        reference = moved.forward(x, y)
+        assert r.calibration.perspective.forward(*reference) == pytest.approx(local, abs=1e-6)
