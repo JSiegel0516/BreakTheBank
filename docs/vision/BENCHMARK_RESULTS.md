@@ -661,3 +661,52 @@ Snapping, on synthetic boxes (`tests/test_calibration_template.py`):
 ### Deployment recommendation
 
 - Deploy: calibration is opt-in, tracking is unchanged, and the template was checked in a headless browser.
+
+## B-011: Phase 05 camera motion compensation (2026-12-07)
+
+### Algorithm and configuration
+
+TASK-057:
+
+- `sceneRegistration.py`: keyframe features followed by optical flow each frame, ORB recovery, RANSAC, the
+  model chosen by evidence, and drift guards. On in `read.py` (`MOTION_COMPENSATION = True`).
+- `sceneVideo.py`: a drawn table and card art seen through a known camera, 1920x1080 at 15 frames a second,
+  4 s a scene, with sensor noise. `python replay.py --motion` runs each scene without and with compensation.
+
+### Measurements: synthetic scenes
+
+Registration error is the worst distance, over a 5x5 grid of the frame, between the estimated and the true
+image-to-reference map.
+
+| Scene | Wrong seats without / with | Error mean, px | Error worst, px | Frames held | Inliers | Model | ms per frame |
+|---|---|---|---|---|---|---|---|
+| `still_hand` | 0 / 0 | 0.00 | 0.0 | 0 | 158 | similarity | 5.0 |
+| `nudge_shift` (72 px) | 1 / 0 | 0.01 | 0.1 | 0 | 165 | similarity | 4.4 |
+| `nudge_rotate` (2.5°) | 0 / 0 | 0.07 | 0.2 | 0 | 167 | similarity | 4.3 |
+| `nudge_zoom` (8%) | 0 / 0 | 0.04 | 0.1 | 0 | 164 | similarity | 4.2 |
+| `nudge_tilt` (6%) | 0 / 0 | 0.06 | 0.1 | 0 | 167 | homography | 4.4 |
+| `bump` (92 px, 1.5°, one frame) | 1 / 0 | 3.83 | 113.6 | 2 | 164 | similarity | 4.3 |
+| `bump_under_hand` | 1 / 0 | 3.87 | 113.6 | 2 | 159 | similarity | 4.5 |
+
+- Every run kept recall and precision at 1.0, with no merges, splits or switches, with or without compensation.
+- A knock is held for 2 frames (0.13 s) while it is confirmed; those frames carry its full error.
+- A 300 px, 4 degree knock (`tests/test_scene_registration.py`) is recovered by ORB then optical flow to under
+  1.5 px.
+- A one-frame glitch is never taken, and a black frame holds the last good registration.
+- At 3840x2160 (frames resized from the scenes), registration takes 6.1 ms a frame on average (p95 12.3 ms),
+  beside the detector's 42.5 ms.
+
+### Measurements: `RECORD`
+
+| | main (TASK-056) | TASK-057 |
+|---|---|---|
+| Events, 1 deck | duplicate 52, hidden 109, placed 129, removed 39, renamed 10, returned 11, round_over 11 | identical |
+| Events, 2 decks | counted 1, duplicate 3, held 1, hidden 113, placed 133, removed 41, renamed 10, returned 11, round_over 11 | identical |
+| Process ms per frame, 1 and 2 decks | mean 0.18 and 0.20 | mean 0.19 and 0.20 |
+
+`RECORD` holds detections, not pictures, so it cannot exercise the registration (TD-30).
+
+### Deployment recommendation
+
+- Deploy, on by default: a still camera keeps exactly the identity, and every guard holds rather than guesses.
+- Validate on real video with deliberate nudges before relying on it for plain felt.

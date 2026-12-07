@@ -508,14 +508,16 @@ def round_cards(reader: Reader) -> list[tuple[Card, str]]:
 def game_snapshot(game: GameLog, reader: Reader) -> dict | None:
     """The page's Game bar: None before the first game. Else whether a game runs, its decks, label,
     start (seconds since the epoch), tally, and marks ("current": in this round); while it runs, this
-    round's cards with their seats and positions in frame pixels (to pick one on the video) and the
+    round's cards with their seats and positions in this frame's pixels (to pick one on the video) and the
     frame size; after it ends, the saved summary's PNG address, project path, and accuracy, and the address
     of its results dashboard ("results": None for a summary saved without one)."""
     if not game.running and game.last_summary is None:
         return None
     summary = game.last_summary
-    cards = [{"order": card.order, "label": card.label, "seat": seat, "x": round(card.x), "y": round(card.y)}
-             for card, seat in round_cards(reader)] if game.running else []
+    cards = []
+    for card, seat in round_cards(reader) if game.running else []:
+        x, y = reader.calibration.to_image(card.x, card.y)   # the tracker works in the reference view
+        cards.append({"order": card.order, "label": card.label, "seat": seat, "x": round(x), "y": round(y)})
     return {
         "running": game.running,
         "decks": game.decks,
@@ -882,7 +884,8 @@ def main():
             recorder = DetectionRecorder(cleanup.enter_context(open(args.record, "w")), header)
         hud = Hud(start_confidence=args.conf)
         reader = Reader(tracker, layout, hud, seats_file, settings.PROJECT_ROOT / settings.FRAMES_DIR, log=log,
-                        preprocess=args.preprocess, rotation=rotation, count_system=settings.COUNT_SYSTEM)
+                        preprocess=args.preprocess, rotation=rotation, count_system=settings.COUNT_SYSTEM,
+                        motion=settings.MOTION_COMPENSATION)
         preprocess_config = PreprocessConfig.from_settings(settings)
         models = LiveDetector(load, settings.PROJECT_ROOT / settings.MODELS_DIR, detector,
                               args.model if detector else None)

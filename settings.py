@@ -42,6 +42,8 @@ CAMERA_WIDTH = None        # e.g. 3840. None = whatever the camera gives.
 CAMERA_HEIGHT = None       # e.g. 2160
 CAMERA_ROTATION = 0        # degrees the frame is turned clockwise before anything else: 0, 90, 180, or 270.
                            # For a camera mounted sideways or upside down; keys < and > in read.py turn it live.
+MOTION_COMPENSATION = True # follow a nudged camera from the table's texture, so zones and cards stay put on the
+                           # table (cardReader/sceneRegistration.py). Lock in Settings > Calibration freezes it.
 INPUT_SIZE = 1280          # frame is resized to this width before detection. Bigger = reads smaller indices, slower.
 CONFIDENCE = 0.6           # a detection must score at least this to start a track (a new corner)
 SUSTAIN_CONFIDENCE = 0.4   # weaker detections down to this only keep an existing track seen: they move it and stop

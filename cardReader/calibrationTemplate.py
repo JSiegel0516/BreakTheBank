@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from .cameraModel import Transform, fit_homography, fit_similarity, invert
+from .cameraModel import IDENTITY, Transform, compose, fit_homography, fit_similarity, invert
 from .cardGeometry import CardPose, CardProfile, index_length
 from .cards import Detection
 from .deck import BACK
@@ -119,7 +119,8 @@ class CalibrationSession:
 
     pose: the template (card-local -> image). corners: the outline's four image corners once Perspective mode
     moved one, else None. measured: which parts something on this table measured, drawn solid on the page
-    (the seed rectangle after a snap that fits, the outline once its corners are placed), else dashed."""
+    (the seed rectangle after a snap that fits, the outline once its corners are placed), else dashed.
+    registration: image -> reference when the frame was paused (cameraModel.Calibration.registration)."""
     profile: CardProfile
     frame_size: tuple[int, int]
     detections: list[Detection]
@@ -130,6 +131,7 @@ class CalibrationSession:
     snapped: Snap | None = None
     measured: dict = field(default_factory=lambda: {"seeds": False, "outline": False})
     frame: np.ndarray | None = None
+    registration: Transform = IDENTITY
 
     def __post_init__(self):
         if self.pose is None:
@@ -218,10 +220,15 @@ class CalibrationSession:
                 "checks": self.snapped.checks if self.snapped and self.snapped.pose else {}}
 
     def result(self) -> tuple[Transform, dict, dict]:
-        """What Apply stores: the perspective (reference -> table card units), the template, and the quality."""
+        """What Apply stores: the perspective (reference -> table card units), the template (in pixels of the
+        paused frame), and the quality. The paused frame's pixels reach the reference through the registration,
+        so the perspective is the template's inverse after the registration's inverse."""
         template = {"pose": [self.pose.x, self.pose.y, self.pose.span, self.pose.rotation],
                     "corners": [list(corner) for corner in self.corners] if self.measured["outline"] else None}
-        return invert(self.card_to_image()), template, self.quality()
+        image_to_table = invert(self.card_to_image())
+        if self.registration != IDENTITY:
+            image_to_table = compose(invert(self.registration), image_to_table)
+        return image_to_table, template, self.quality()
 
 
 def _convex(corners: list[tuple[float, float]]) -> bool:

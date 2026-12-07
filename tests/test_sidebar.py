@@ -1412,3 +1412,16 @@ def test_the_page_calibrates_from_settings_with_a_toolbar_and_a_template_over_th
         assert handle in page
     assert 'stroke="#fff"' in page and 'stroke="#ffdc00"' in page and "stroke-dasharray" in page
     assert 'calibration.held ? " class=\\"alert\\"' in page                # amber in the status bar while held
+
+
+def test_the_calibration_status_says_how_the_camera_is_followed_and_turns_amber_when_held(reader):
+    from cardReader.sceneRegistration import MotionStats, SceneRegistration
+    reader.motion = SceneRegistration()
+    reader.motion.stats = MotionStats(state="tracking", inliers=160, coverage=0.75)
+    calibration = snapshot_of(reader)["calibration"]
+    assert calibration["status"] == "hybrid, not calibrated, camera followed by 160 points over 75% of the table"
+    assert not calibration["held"]
+    reader.motion.stats = MotionStats(state="held", inliers=12, held_frames=4)
+    calibration = snapshot_of(reader)["calibration"]
+    assert calibration["held"] and calibration["short"] == "cal hybrid none held"
+    assert calibration["status"].endswith("camera motion held for 4 frames (12 points)")
