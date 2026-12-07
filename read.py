@@ -4,6 +4,7 @@
     python read.py --source 1                        # another camera or a capture card
     python read.py --web-host 0.0.0.0                # a phone on the same network can open the page too
     python read.py --source round1.mp4 --log round1.csv --no-display   # headless: no page
+    python read.py --source round1.mp4 --record round1.jsonl --no-display   # detections for replay.py
     python read.py --list-cameras                    # which number is which camera?
     python read.py --preprocess auto                 # contrast help for a dim or washed-out table
     python read.py --conf 0.7                        # only boxes scoring 0.7 or more start a track
@@ -11,7 +12,9 @@
 Per frame:  camera -> rotate -> preprocess -> detector -> tracker -> table (seats, hands, card count) -> overlay
 
 Every event (placed, hidden, returned, removed, renamed, merged, duplicate, held, counted,
-round over) is printed as it happens, and appended to --log as CSV if given. Without a trained model it runs
+round over) is printed as it happens, and appended to --log as CSV if given. --record writes every frame's
+detections and every key and page action taken to a JSONL file (cardReader/detectionLog.py), which
+replay.py reruns without the model. Without a trained model it runs
 in capture mode: it shows the live feed and lets you press 's' to save frames
 for labelling.
 
@@ -145,6 +148,7 @@ import settings
 from cardReader.blackjack import COUNT_SYSTEMS, MAX_DECKS
 from cardReader.camera import MAX_CAMERA_INDEX, Camera, parse_source, rotate, snapshot_cameras
 from cardReader.cards import Card
+from cardReader.detectionLog import DetectionRecorder, make_header
 from cardReader.gameLog import GameLog, parse_card_name, save_csv
 from cardReader.gameSummary import render_png
 from cardReader.hud import Hud
@@ -602,7 +606,8 @@ def game_action(game: GameLog, reader: Reader, models: LiveDetector, action: dic
 
 
 def page_keys(actions: list[dict[str, str]], reader: Reader, models: LiveDetector, cam: Camera,
-              stream: VideoStream, game: GameLog, queued: int = 0) -> list[int | dict[str, str]]:
+              stream: VideoStream, game: GameLog, queued: int = 0,
+              recorder: DetectionRecorder | None = None) -> list[int | dict[str, str]]:
     """The page's button actions and typed keys, in page order: the key codes to press one per frame,
     and the actions that must wait behind them.
 
@@ -612,7 +617,8 @@ def page_keys(actions: list[dict[str, str]], reader: Reader, models: LiveDetecto
     (observe_now), as after a queued item. queued: keys and actions still waiting from earlier batches.
     An action behind a waiting key (one queued, or one earlier in this batch) is returned in its place in
     the list instead, to be done (do_pending) once everything before it is: so New round, Switch count,
-    End game closes the round in the old system, then switches, then saves."""
+    End game closes the round in the old system, then switches, then saves.
+    recorder: an action done straight away is recorded to it (read.py --record)."""
     keys = []
     for action in actions:
         name = action["action"]
@@ -627,6 +633,8 @@ def page_keys(actions: list[dict[str, str]], reader: Reader, models: LiveDetecto
         elif keys or queued:
             keys.append(action)
         else:
+            if recorder:
+                recorder.action(reader.tracker.frame, action)
             page_action(action, reader, models, cam, stream, game)
             observe_now(game, reader)
     return keys
@@ -678,9 +686,12 @@ def page_action(action: dict[str, str], reader: Reader, models: LiveDetector, ca
 
 
 def do_pending(item: int | dict[str, str], reader: Reader, models: LiveDetector, cam: Camera, stream: VideoStream,
-               game: GameLog, frame: np.ndarray) -> bool:
+               game: GameLog, frame: np.ndarray, recorder: DetectionRecorder | None = None) -> bool:
     """Do one item page_keys queued: an action (page_action) or a key code (press_key, with frame).
-    Returns False when the reader should quit. The game then observes the reader (observe_now)."""
+    Returns False when the reader should quit. The game then observes the reader (observe_now).
+    recorder: the item is recorded to it first (read.py --record)."""
+    if recorder:
+        recorder.action(reader.tracker.frame, item)
     if isinstance(item, dict):
         page_action(item, reader, models, cam, stream, game)
         going = True
@@ -764,6 +775,8 @@ def main():
     ap.add_argument("--preprocess", choices=MODES, default=settings.PREPROCESS,
                     help="contrast help before detection (default: PREPROCESS in settings.py; key P cycles it)")
     ap.add_argument("--log", default=None, help="append every event to this CSV file")
+    ap.add_argument("--record", default=None,
+                    help="write every frame's detections and the keys acted on to this JSONL file, for replay.py")
     ap.add_argument("--no-display", action="store_true",
                     help="run headless: serve no page and draw nothing (for logging a video file)")
     ap.add_argument("--list-cameras", action="store_true", help="show a snapshot from every camera, then exit")
@@ -815,6 +828,11 @@ def main():
 
         tracker = CardTracker(TrackerConfig.from_settings(settings, view_w), decks=settings.DECKS,
                               start_confidence=args.conf)
+        recorder = None
+        if args.record:
+            header = make_header(args.source, args.model if detector else None, args.imgsz, args.conf, settings.DECKS,
+                                 view_w, view_h, rotation, [seat.polygon for seat in layout.seats], settings)
+            recorder = DetectionRecorder(cleanup.enter_context(open(args.record, "w")), header)
         hud = Hud(start_confidence=args.conf)
         reader = Reader(tracker, layout, hud, seats_file, settings.PROJECT_ROOT / settings.FRAMES_DIR, log=log,
                         preprocess=args.preprocess, rotation=rotation, count_system=settings.COUNT_SYSTEM)
@@ -850,9 +868,9 @@ def main():
                     last_actions = server.stop_actions() if server else []
                     if last_raw is not None:   # a recording with no frame at all just stops
                         pending_keys.extend(page_keys(last_actions, reader, models, cam, stream, game,
-                                                      queued=len(pending_keys)))
+                                                      queued=len(pending_keys), recorder=recorder))
                         while pending_keys and do_pending(pending_keys.popleft(), reader, models, cam, stream, game,
-                                                          rotate(last_raw, reader.rotation)):
+                                                          rotate(last_raw, reader.rotation), recorder):
                             pass
                     break
                 if not ok and not cam.stale:
@@ -884,12 +902,16 @@ def main():
                 else:
                     turned = dets_rotation != reader.rotation  # cached dets are in the old frame's coordinates
                     editing_skip = reader.editor.active and frames_processed % EDIT_DETECT_EVERY != 0
+                    detect_ms = None
                     if models.detector and (turned or not editing_skip):
                         start = time.perf_counter()
                         dets = models.detector(enhanced)
                         dets_rotation = reader.rotation
-                        timer.lap("detect", start)
+                        detect_ms = 1000 * (timer.lap("detect", start) - start)
                     reader.process(frame, dets, captured - offline_seconds)
+                    if recorder:
+                        recorder.frame(tracker.frame, captured - offline_seconds, frame.shape[1], frame.shape[0], dets,
+                                       detect_ms)
                     game.observe(reader.counted_cards(), reader.tracker.round, frame, time.monotonic(),
                                  rounds=reader.shoe_log.rounds)
                     frames_processed += 1
@@ -918,12 +940,12 @@ def main():
                                                   camera=camera_snapshot(cam), stream=stream.snapshot(),
                                                   cut_card=settings.CUT_CARD, game=game_snapshot(game, reader)))
                     pending_keys.extend(page_keys(server.drain_actions(), reader, models, cam, stream, game,
-                                                  queued=len(pending_keys)))
+                                                  queued=len(pending_keys), recorder=recorder))
                 # One key per frame: the next one gets the frame a turn leaves behind, and each key's
                 # message is published before the next key can replace it. The frame is turned but
                 # not preprocessed, so S saves what the camera sent. An action behind a key waits its
                 # turn; a run of zone drag events goes together (next_pending), so a drag keeps up.
-                if not all(do_pending(item, reader, models, cam, stream, game, frame)
+                if not all(do_pending(item, reader, models, cam, stream, game, frame, recorder)
                            for item in next_pending(pending_keys)):
                     break
         finally:

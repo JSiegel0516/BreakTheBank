@@ -25,6 +25,8 @@ with each seat's hand and the card count (Hi-Lo, Hi-Opt II, or Uston APC).
 python train.py     # teach the detector what cards look like, using everything in data/raw
 python read.py      # read cards off the table, in placement order
 python evaluate.py --log round1.csv --expected round1Expected.csv   # score a logged run against the real cards
+python replay.py round1.jsonl --frames 120-180   # rerun a read.py --record run without the model, frame by frame
+python replay.py --scenarios     # score the tracker on scripted scenes with known cards
 python benchmark.py --limit 20   # does preprocessing help the model in dim or bright light?
 python benchmark.py --confusions # which names does the model get wrong, and on what boxes?
 python benchmark.py --confusions --focus AD,9S   # and what were these cards read as?
@@ -117,12 +119,13 @@ BreakTheBank/                 (the folder git clone creates)
 ├── train.py                  build the training set from data/raw, then train the detector
 ├── read.py                   the live reader: camera -> detector -> tracker -> ordered cards
 ├── evaluate.py               scores a read.py --log against the cards really dealt
+├── replay.py                 reruns the reader on a read.py --record file, or on scripted scenes: trace, perturb, score
 ├── benchmark.py              accuracy and speed of each preprocess mode on darkened, brightened, overexposed and hazy photos; --confusions lists wrong names and what each focus card was read as
 ├── settings.py               every tunable number and path, with comments
 ├── pyproject.toml            dependencies, pytest and ruff config; uv.lock pins the exact versions
 ├── CONTRIBUTING.md           branch, test, PR: how changes get in
 ├── .github/workflows/        CI: ruff and pytest on every push and pull request
-├── docs/                     reading.md, training.md, results.md (see Documentation below)
+├── docs/                     reading.md, training.md, results.md, vision/ (see Documentation below)
 ├── cardReader/               the library
 │   ├── camera.py             frames from a camera, capture card, or video file
 │   ├── preprocess.py         contrast help before detection: gamma, CLAHE, auto
@@ -135,6 +138,8 @@ BreakTheBank/                 (the folder git clone creates)
 │   ├── tips.py               the page's tips: each play's value against the unseen cards, and bet tips
 │   ├── sidebar/              read.py's browser page: snapshot, server, page.html
 │   ├── tracker.py            detections -> cards in placement order (thresholds: TrackerConfig)
+│   ├── detectionLog.py       the read.py --record format, and replay.py's trace types
+│   ├── scenarios.py          scripted scenes with known physical cards, and their scoring
 │   ├── table.py              cards -> the hand at every seat
 │   ├── reader.py             per frame and per key: what read.py does between camera and page
 │   ├── gameLog.py            the Game bar's marks and score: accuracy, each mistake, the corrected count
@@ -154,6 +159,7 @@ BreakTheBank/                 (the folder git clone creates)
 │   ├── test_camera.py        stale detection, reopening, and switching cameras with a faked capture
 │   ├── test_preprocess.py    the preprocess modes: shape, auto's branches, colour kept
 │   ├── test_evaluate.py      scoring a log: missed, extra, wrong names, the count
+│   ├── test_replay.py        recordings, replay, perturbations, scene scores, and the known defects (xfail)
 │   ├── test_benchmark.py     benchmark scoring, the level x mode loop, and the confusion listing with a faked detector
 │   ├── test_hud.py           the overlay draws
 │   ├── test_game.py          game logging: card names, the score and corrected count, the PNG and CSV
@@ -236,6 +242,7 @@ and check that `which python` ends in `BreakTheBank/.venv/bin/python`.
 - [docs/reading.md](docs/reading.md): running the reader, keys, camera setup, seats and the count, scoring a recorded run, tuning, troubleshooting, known limitations
 - [docs/training.md](docs/training.md): how training works, the step-by-step guide, improving the model, [targeting the most misread cards](docs/training.md#targeting-misread-cards-model-6) for model 6, Colab, glossary
 - [docs/results.md](docs/results.md): every trained model's scores and the comparisons between them, and the preprocessing benchmark
+- [docs/vision/](docs/vision/MASTER_PLAN.md): the physical-card tracking plan, phase findings, benchmark results, and technical debt
 
 Every tunable number is in `settings.py`, with a comment on each. `read.py` and
 `train.py` check them at start-up and stop with a list of any value out of range,

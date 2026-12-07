@@ -119,6 +119,25 @@ def run_reader(monkeypatch, tmp_path, cam, keys, detect, *args, make_detector=No
     return built
 
 
+def test_record_writes_each_frame_and_key_and_replays_to_the_same_count(monkeypatch, tmp_path):
+    from cardReader.detectionLog import read_recording
+    from replay import replay
+
+    def detect(frame):
+        return [Detection("5C", 0.9, 100.0, 200.0, (90.0, 190.0, 110.0, 210.0))]
+
+    keys = [255] * 10 + [ord("r"), 255, ord("q")]
+    run_reader(monkeypatch, tmp_path, FakeCamera(), keys, detect, "--record", str(tmp_path / "run.jsonl"))
+    recording = read_recording(tmp_path / "run.jsonl")
+    assert (recording.header["width"], recording.header["height"], recording.header["decks"]) == (640, 360, 1)
+    assert len(recording.header["seats"]) == 4  # the dealer and --players 3
+    frames = recording.frames
+    assert [frame.frame for frame in frames] == list(range(1, len(frames) + 1))
+    assert all(frame.detections[0].label == "5C" and frame.detect_ms is not None for frame in frames)
+    assert [item for item in recording.items if not hasattr(item, "frame")] == [ord("r"), ord("q")]
+    assert replay(recording).reader.counted_cards() == ["5C"]
+
+
 @pytest.mark.parametrize(("args", "start", "floor"), [((), 0.6, 0.4), (("--conf", "0.7"), 0.7, 0.4),
                                                       (("--conf", "0.3"), 0.3, 0.3)])
 def test_the_detector_keeps_boxes_down_to_the_sustain_floor_and_only_conf_starts_a_track(monkeypatch, tmp_path,
