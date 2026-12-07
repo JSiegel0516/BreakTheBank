@@ -45,12 +45,13 @@ import sys
 import tempfile
 import time
 from collections import Counter
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 
 import numpy as np
 
 import settings
+from cardReader.cardGeometry import CardProfile
 from cardReader.cards import Detection
 from cardReader.detectionLog import RecordedFrame, Recording, TracedBox, TracedCard, TracedFrame, read_recording
 from cardReader.hud import Hud
@@ -100,17 +101,17 @@ class ReplayResult:
 
 
 def replay(recording: Recording, decks: int | None = None, perturbation: Perturbation | None = None,
-           seed: int = 0, log=None) -> ReplayResult:
+           seed: int = 0, log=None, profile: CardProfile | None = None) -> ReplayResult:
     """Run a recording through a headless Reader. log: a csv.writer for the event rows, or None.
-    The Reader's printed lines are swallowed."""
+    profile: the deck profile (default: settings.card_profile()). The Reader's printed lines are swallowed."""
     header = recording.header
     perturbation = perturbation or Perturbation()
     rng = random.Random(seed)
     first = recording.frames[0] if recording.frames else None
     width = first.width if first else header["width"]
     height = first.height if first else header["height"]
-    tracker = CardTracker(TrackerConfig.from_settings(settings, width), decks=decks or header["decks"],
-                          start_confidence=header["conf"])
+    config = TrackerConfig.from_settings(settings, width, profile or settings.card_profile())
+    tracker = CardTracker(config, decks=decks or header["decks"], start_confidence=header["conf"])
     layout = SeatLayout(len(header["seats"]) - 1, width, height, header["seats"])
     traces, detect_ms, skipped = [], [], Counter()
     with tempfile.TemporaryDirectory() as scratch, contextlib.redirect_stdout(io.StringIO()):
@@ -176,20 +177,21 @@ def _trace(frame: RecordedFrame, reader: Reader, detections: list[Detection], tr
         box = None if card.hidden else Hud._card_box(card, detections, tracker.bound)
         tag = next((i for i, det in enumerate(detections) if det.box is box), None)
         centre = None if card.centre is None else (round(card.centre[0], 1), round(card.centre[1], 1))
+        virtual = [(round(seed.x, 1), round(seed.y, 1), round(seed.radius, 1)) for seed in tracker.virtual_seeds(card)]
         cards.append(TracedCard(card.order, card.instance, card.label, round(card.x, 1), round(card.y, 1), centre,
                                 reader.table.seat_of(card), card.hidden, card.held, tag,
-                                None if tag is None else truth[tag]))
+                                None if tag is None else truth[tag], virtual))
     return TracedFrame(frame.frame, frame.time, boxes, cards, [str(event).split("] ", 1)[1] for event in events],
                        round(process_ms, 3))
 
 
 def _moved(det: Detection, dx: float, dy: float) -> Detection:
     x1, y1, x2, y2 = det.box
-    return Detection(det.label, det.conf, det.cx + dx, det.cy + dy, (x1 + dx, y1 + dy, x2 + dx, y2 + dy))
+    return replace(det, cx=det.cx + dx, cy=det.cy + dy, box=(x1 + dx, y1 + dy, x2 + dx, y2 + dy))
 
 
 def _with_conf(det: Detection, conf: float) -> Detection:
-    return Detection(det.label, min(max(conf, 0.0), 1.0), det.cx, det.cy, det.box)
+    return replace(det, conf=min(max(conf, 0.0), 1.0))
 
 
 def peak_memory_mb() -> float | None:
@@ -234,6 +236,7 @@ def describe_frame(trace: TracedFrame) -> str:
         centre = "" if card.centre is None else f", centre ({card.centre[0]:.0f}, {card.centre[1]:.0f})"
         lines.append(f"  card #{card.order} (instance {card.instance}) {card.label} at ({card.x:.0f}, {card.y:.0f})"
                      f"{centre} seat {card.seat}{state}, tag on {tag}")
+        lines += [f"    virtual seed at ({x:.0f}, {y:.0f}) within {r:.0f} px" for x, y, r in card.virtual_seeds]
     lines += [f"  event {event}" for event in trace.events]
     return "\n".join(lines)
 
@@ -275,7 +278,8 @@ def run_scenarios(names: list[str] | None, decks: int | None, perturbation: Pert
         for n in deck_counts:
             if n < scenario.min_decks:
                 continue
-            result = replay(scenario.recording(settings.CONFIDENCE), n, perturbation, seed)
+            result = replay(scenario.recording(settings.CONFIDENCE), n, perturbation, seed,
+                            profile=scenario.profile())
             runs.append((score_run(scenario, n, result.traces, result.reader.counted_cards()), result))
     return runs
 

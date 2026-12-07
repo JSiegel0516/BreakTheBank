@@ -31,7 +31,7 @@ def still_recording(dets, frames, actions=None, decks=1, width=640, height=360):
 
 def run_scenario(name, decks):
     scenario = SCENARIO[name]
-    result = replay.replay(scenario.recording(settings.CONFIDENCE), decks)
+    result = replay.replay(scenario.recording(settings.CONFIDENCE), decks, profile=scenario.profile())
     return score_run(scenario, decks, result.traces, result.reader.counted_cards())
 
 
@@ -166,10 +166,12 @@ def resolved(result):
 
 @pytest.mark.parametrize("name", ["identical_adjacent", "identical_same_zone", "stationary_noisy", "distinct_cards"])
 def test_shuffled_boxes_resolve_to_the_same_cards(name):
-    recording = SCENARIO[name].recording(settings.CONFIDENCE)
-    plain = replay.replay(recording, 2)
+    scenario = SCENARIO[name]
+    recording = scenario.recording(settings.CONFIDENCE)
+    plain = replay.replay(recording, 2, profile=scenario.profile())
     for seed in range(3):
-        assert resolved(replay.replay(recording, 2, replay.Perturbation(shuffle=True), seed)) == resolved(plain)
+        shuffled = replay.replay(recording, 2, replay.Perturbation(shuffle=True), seed, profile=scenario.profile())
+        assert resolved(shuffled) == resolved(plain)
 
 
 def test_large_cards_count_once_with_two_decks_from_the_index_box_size_alone():

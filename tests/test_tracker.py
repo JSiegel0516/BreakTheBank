@@ -1,3 +1,5 @@
+import math
+
 import numpy as np
 import pytest
 
@@ -1715,11 +1717,86 @@ def test_two_decks_a_copy_dealt_while_the_first_is_briefly_missed_is_a_card_of_i
     assert tr.shoe_seen == ["KH", "KH"]
 
 
-def test_two_decks_the_index_box_size_sets_the_card_size_before_any_card_shows_both_corners():
+def test_two_decks_a_lone_pair_measures_the_card_size_before_any_card_shows_both_corners():
     tr = real_tracker()
     tr.cfg.decks = 2
-    assert tr.expected_span is None
+    assert tr.trusted_span is None   # not calibrated: the boxes only bound the span from above
     big = [Detection("QS", 0.9, 300, 300, (285, 280, 315, 320)), Detection("QS", 0.9, 474, 532, (459, 512, 489, 552))]
     run(tr, big, 30)
-    assert tr.expected_span == pytest.approx(290, rel=0.05)   # 7.2 box lengths, then the measured span
+    assert tr.trusted_span == pytest.approx(290, rel=0.05)   # measured from the pair, then the card
     assert len(tr.round) == 1 and tr.shoe_seen == ["QS"]   # 290 px apart, over the fixed 230 px: still one card
+
+
+def sized_corners(label, x, y, span, ratio, conf=0.9, angle=None):
+    """A card's two seeds `span` apart along a 3:4:5 diagonal, with index boxes span / ratio long."""
+    half = span / ratio / 2
+    bx, by = x + 0.6 * span, y + 0.8 * span
+    glyphs = (None, None) if angle is None else (angle, angle + math.pi)
+    return [Detection(label, conf, x, y, (x - 0.7 * half, y - half, x + 0.7 * half, y + half), glyphs[0], True),
+            Detection(label, conf, bx, by, (bx - 0.7 * half, by - half, bx + 0.7 * half, by + half), glyphs[1], True)]
+
+
+@pytest.mark.parametrize("ratio", [4.0, 7.2])
+def test_two_decks_an_uncalibrated_deck_keeps_each_card_whole_whatever_its_index_size(ratio):
+    tr = real_tracker()
+    tr.cfg.decks = 2
+    run(tr, sized_corners("KH", 400, 300, 200, ratio) + sized_corners("5C", 1100, 300, 200, ratio), 30)
+    assert [c.label for c in tr.round] == ["KH", "5C"] and tr.shoe_seen == ["KH", "5C"]
+
+
+def test_two_decks_a_profile_calibrated_for_another_deck_is_overruled_by_the_table():
+    from dataclasses import replace as replaced
+
+    from cardReader.cardGeometry import STANDARD_345
+    tr = real_tracker()
+    tr.cfg = replaced(tr.cfg, decks=2, profile=replaced(STANDARD_345, span_per_index=7.2))
+    run(tr, sized_corners("KH", 400, 300, 200, 4.0), 30)   # a deck whose span is 4 index lengths
+    assert len(tr.round) == 1 and tr.shoe_seen == ["KH"]
+    assert tr.calibration_holds is False and tr.trusted_span == pytest.approx(200)
+
+
+def test_two_decks_a_calibrated_profile_rejects_a_corner_too_far_for_its_boxes():
+    from dataclasses import replace as replaced
+
+    from cardReader.cardGeometry import STANDARD_345
+    tr = real_tracker()
+    tr.cfg = replaced(tr.cfg, decks=2, profile=replaced(STANDARD_345, span_per_index=7.2))
+    first = sized_corners("KH", 400, 300, 200, 7.2)[:1]
+    run(tr, first + sized_corners("QS", 1200, 700, 200, 7.2), 30)       # QS gives the table's span
+    far = Detection("KH", 0.9, 400 + 0.6 * 290, 300 + 0.8 * 290, (580, 510, 600, 550))  # 290 px from KH's corner
+    run(tr, first + sized_corners("QS", 1200, 700, 200, 7.2) + [far], 30)
+    assert [c.label for c in tr.round].count("KH") == 2   # too far to be its other corner: a copy
+
+
+def test_two_decks_glyph_angles_reject_a_pair_turned_the_wrong_way():
+    tr = real_tracker()
+    tr.cfg.decks = 2
+    run(tr, sized_corners("QS", 1200, 700, 200, 7.2, angle=0.0), 20)     # the table's span
+    lone = sized_corners("KH", 400, 300, 200, 7.2, angle=0.0)[0]
+    run(tr, sized_corners("QS", 1200, 700, 200, 7.2, angle=0.0) + [lone], 20)
+    # a KH seed a span away, but on the card's other diagonal: its glyph says it is not this card's corner
+    wrong = replace_det(lone, cx=lone.cx - 0.6 * 200, cy=lone.cy + 0.8 * 200, angle=math.pi)
+    run(tr, sized_corners("QS", 1200, 700, 200, 7.2, angle=0.0) + [lone, wrong], 20)
+    assert [c.label for c in tr.round].count("KH") == 2
+
+
+def test_a_lone_corner_with_a_directed_angle_gets_a_virtual_seed_and_its_centre():
+    tr = real_tracker()
+    run(tr, sized_corners("QS", 1200, 700, 200, 7.2, angle=0.0), 20)
+    lone = sized_corners("KH", 400, 300, 200, 7.2, angle=0.3)[0]
+    run(tr, sized_corners("QS", 1200, 700, 200, 7.2, angle=0.0) + [lone], 20)
+    kh = next(c for c in tr.round if c.label == "KH")
+    (seed,) = tr.virtual_seeds(kh)
+    span = tr.trusted_span
+    expected = (400 + span * (0.6 * math.cos(0.3) - 0.8 * math.sin(0.3)),
+                300 + span * (0.6 * math.sin(0.3) + 0.8 * math.cos(0.3)))
+    assert (seed.x, seed.y) == pytest.approx(expected)
+    assert kh.centre == pytest.approx(((400 + expected[0]) / 2, (300 + expected[1]) / 2))
+    assert tr.shoe_seen.count("KH") == 1   # a virtual seed is never counted
+
+
+def replace_det(det, **changes):
+    from dataclasses import replace as replaced
+    x1, y1, x2, y2 = det.box
+    dx, dy = changes.get("cx", det.cx) - det.cx, changes.get("cy", det.cy) - det.cy
+    return replaced(det, box=(x1 + dx, y1 + dy, x2 + dx, y2 + dy), **changes)

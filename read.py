@@ -826,12 +826,13 @@ def main():
             if new_file:
                 log.writerow(LOG_HEADER)
 
-        tracker = CardTracker(TrackerConfig.from_settings(settings, view_w), decks=settings.DECKS,
-                              start_confidence=args.conf)
+        config = TrackerConfig.from_settings(settings, view_w, settings.card_profile())
+        tracker = CardTracker(config, decks=settings.DECKS, start_confidence=args.conf)
         recorder = None
         if args.record:
             header = make_header(args.source, args.model if detector else None, args.imgsz, args.conf, settings.DECKS,
-                                 view_w, view_h, rotation, [seat.polygon for seat in layout.seats], settings)
+                                 view_w, view_h, rotation, [seat.polygon for seat in layout.seats], settings,
+                                 config.profile)
             recorder = DetectionRecorder(cleanup.enter_context(open(args.record, "w")), header)
         hud = Hud(start_confidence=args.conf)
         reader = Reader(tracker, layout, hud, seats_file, settings.PROJECT_ROOT / settings.FRAMES_DIR, log=log,

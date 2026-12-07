@@ -231,3 +231,68 @@ Deploy:
 - Every defect row is fixed, and every perfect B-001 row stays perfect.
 - Process time stays under 1 ms per frame.
 - The 2-deck count on real detections is now right.
+
+## B-003: Phase 02, profiles and pair validation (2026-12-07)
+
+### Algorithm and configuration
+
+TASK-049:
+
+- **Profiles:** deck profiles in `cardProfiles.yaml`. The active one is `team_deck`, not calibrated.
+- **Spans:** spans are measured from lone pairs. A calibrated `span_per_index` is used only while the table
+  agrees with it.
+- **Pair validation:** distance against an independent span, plus glyph angles when present.
+- **Partners:** corners first seen within 0.3 s pair first.
+- **Card size:** `INDEX_SAMPLES` falls from 12 to 5, so the cards' size is known before a card confirms.
+
+Each scene replays with its own profile: 3:4:5, calibrated at its box ratio (7.2), except
+`uncalibrated_ratio4`. The environment is as in B-000.
+
+### Measurements: new scenes, main (B-002 code) → B-003
+
+| Scene | Decks | Main | B-003 |
+|---|---|---|---|
+| Ratio-4 deck, not calibrated (`uncalibrated_ratio4`) | 2 | **6 cards for 3, 3 duplicate counts** | 3 cards, perfect |
+| `cross_card_pairing` | 2 | **1 merge, 1 split** | perfect |
+| `one_seed_angled` | 1, 2 | **1 wrong seat** (no angles on main) | perfect, seated by its virtual seed |
+| `rotations_a`, `rotations_b` (0–165°) | 1, 2 | perfect | perfect |
+
+On main, the ratio-4 rows were scored with main's scenes and boxes resized to that deck. The other "Main"
+rows were scored with main's scenes rebuilt without angles.
+
+### Measurements: all scenes
+
+- Every one of the 37 scene runs is perfect: recall 1.0, precision 1.0, and 0 merges, splits, switches,
+  duplicate counts, missed counts, wrong seats and tag errors. Seat changes are 0, except `zone_change`'s
+  slide.
+- The same holds with `--shuffle`, with `--drop 0.1`, and with `--drop 0.2 --jitter 0.1 --shuffle` at seeds
+  1–3. The one exception is `straddling_edge`, with 1 seat change under dropped boxes: its seat settles when
+  its second corner confirms a frame later.
+- A profile miscalibrated at 7.2 on a ratio-4 deck (unit tests and a probe) counts one card per card, with
+  one card or three. Three disagreeing spans overrule it before the first card confirms.
+- Process time per frame: 0.02–0.11 ms on scenes; the six-card rotation scenes are the slowest.
+
+### Measurements: real recording `still`
+
+| Run | B-002 | B-003 |
+|---|---|---|
+| 1, 2 and 3 decks | 16 cards, count −3 | 16 cards, count −3 |
+| Process ms per frame, 2 decks | 0.45 | 0.47 (association 0.02, lone-pair spans 0.03) |
+| `calibrate.py --from-recording` | – | `span_per_index` 7.29 from 1,440 pairs (10% 6.87, 90% 7.57) |
+
+### Known limitations
+
+- Glyph angles come only from scripted scenes until TASK-050. On live video, validation uses distances,
+  co-appearance and the measured span.
+- The lone-pair span can be fooled if two copies of a name each show one corner, at a plausible distance,
+  for most of the frames. The median needs most samples to be true.
+- `team_deck` is not calibrated. 7.29 was measured on the playingCards photo, which may not be the team's
+  deck.
+
+### Deployment recommendation
+
+Deploy:
+
+- It removes the Phase 01 risk for two-index decks whose boxes differ from the playingCards style.
+- It fixes cross-card pairing.
+- Every earlier perfect row stays perfect.

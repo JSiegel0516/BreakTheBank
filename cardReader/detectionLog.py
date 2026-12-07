@@ -11,7 +11,8 @@ A recording is JSONL: one JSON object per line, each with a "type".
     frame    one per frame the tracker processed: frame (the tracker's frame number), time (the
              tracker clock in seconds), width and height of the turned frame, detect_ms (None when the
              detections of an earlier frame were reused), and boxes, each [label, conf, x1, y1, x2, y2]
-             in pixels. A scripted frame may also carry truth: the physical card id of each box.
+             in pixels, followed by [angle, directed] when the box carries a glyph angle (radians,
+             Detection.angle). A scripted frame may also carry truth: the physical card id of each box.
     action   a key code or page action the reader acted on after the frame with that number
 
 Boxes are kept exactly as the detector gave them, in its order, so a replay sees what the
@@ -74,6 +75,7 @@ class TracedCard:
     held: bool
     tag_box: int | None        # index of the detection the overlay tag is drawn above, None when none
     tag_truth: int | None = None  # scripted only: the physical card id of that detection
+    virtual_seeds: list[tuple[float, float, float]] = field(default_factory=list)  # (x, y, radius), predicted
 
 
 @dataclass
@@ -97,15 +99,17 @@ class Recording:
 
 
 def make_header(source: str, model: str | None, imgsz: int, conf: float, decks: int, width: int, height: int,
-                rotation: int, seats: list, settings_module=None) -> dict:
-    """The header line. seats: each seat's polygon as pixel corners, dealer first (SeatLayout.seats)."""
+                rotation: int, seats: list, settings_module=None, profile=None) -> dict:
+    """The header line. seats: each seat's polygon as pixel corners, dealer first (SeatLayout.seats).
+    profile: the deck profile the run used (cardGeometry.CardProfile), recorded by name and ratio."""
     tracker_settings = {}
     if settings_module is not None:
         tracker_settings = {name: getattr(settings_module, name) for name in TRACKER_SETTINGS}
     return {"type": "header", "version": FORMAT_VERSION, "source": str(source), "model": model, "imgsz": imgsz,
             "conf": conf, "decks": decks, "width": width, "height": height, "rotation": rotation,
             "seats": [[[round(float(x), 1), round(float(y), 1)] for x, y in polygon] for polygon in seats],
-            "settings": tracker_settings}
+            "settings": tracker_settings,
+            "profile": None if profile is None else {"name": profile.name, "span_per_index": profile.span_per_index}}
 
 
 class DetectionRecorder:
@@ -177,11 +181,14 @@ def _lines(path: Path) -> Iterator[tuple[int, dict]]:
 
 def _box(det: Detection) -> list:
     x1, y1, x2, y2 = det.box
-    return [det.label, round(det.conf, 4), round(x1, 1), round(y1, 1), round(x2, 1), round(y2, 1)]
+    box = [det.label, round(det.conf, 4), round(x1, 1), round(y1, 1), round(x2, 1), round(y2, 1)]
+    return box if det.angle is None else [*box, round(det.angle, 4), det.directed]
 
 
 def _frame(line: dict) -> RecordedFrame:
-    detections = [Detection(label, conf, (x1 + x2) / 2, (y1 + y2) / 2, (x1, y1, x2, y2))
-                  for label, conf, x1, y1, x2, y2 in line["boxes"]]
+    detections = []
+    for label, conf, x1, y1, x2, y2, *angle in line["boxes"]:
+        detections.append(Detection(label, conf, (x1 + x2) / 2, (y1 + y2) / 2, (x1, y1, x2, y2),
+                                    angle[0] if angle else None, bool(angle and angle[1])))
     return RecordedFrame(line["frame"], line["time"], line["width"], line["height"], detections,
                          line.get("detect_ms"), line.get("truth"))
