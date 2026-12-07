@@ -29,6 +29,8 @@ results/
 
 # Zones edited for one camera setup
 data/seats.json
+# Camera and table calibrations saved per setup (read.py's Calibration)
+data/cameras.json
 data.zip
 # The project zipped for Google Colab (docs/training.md)
 BreakTheBank.zip

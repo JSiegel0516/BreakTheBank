@@ -636,6 +636,18 @@ suit in two opposite corners) are supported. A deck printed in all four
 corners shows four corner boxes per card, so with two or three decks each card
 would be read as two.
 
+### Camera calibration
+
+The reader tracks cards in a reference view: the frame as it was when the
+camera was calibrated. Boxes are mapped into it before tracking, so a nudged
+camera leaves seats and cards where they were. Until calibration is applied,
+the reference view is the frame itself and nothing is mapped.
+
+Calibration quality is the reprojection error, in pixels, always shown as a
+number. The word beside it follows fixed thresholds: good up to 3 px, check
+up to 8 px, poor above. Named camera profiles are saved in
+`data/cameras.json`, which is not committed, like `seats.json`.
+
 ### Decks in the shoe
 
 The reader starts with `DECKS` decks in the shoe, from `settings.py`: 1, 2, or

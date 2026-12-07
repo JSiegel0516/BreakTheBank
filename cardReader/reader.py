@@ -82,6 +82,7 @@ import cv2
 import numpy as np
 
 from .blackjack import COUNT_SYSTEMS, DEFAULT_COUNT_SYSTEM, MAX_DECKS, ShoeCount, is_pair, shoe_count
+from .cameraModel import Calibration
 from .cards import Card, Detection, Event
 from .deck import BACK
 from .hud import SPLIT_KEYS, DealtCards, Hud, seat_title
@@ -117,6 +118,9 @@ class Reader:
         self.seat_names = load_seat_names(self.seats_file)  # seat id -> display name, for renamed seats only
         self.merge_typing: list[str] | None = None  # after key M: the card numbers typed so far, else None
         self.shoe_log = ShoeLog()  # this shoe's closed rounds: the count and the hands played in each
+        # the camera layers (cameraModel): boxes reach the tracker in the reference view, so a nudged camera
+        # does not move the table under the cards and zones
+        self.calibration = Calibration(card_profile=tracker.cfg.profile.name)
 
     @property
     def layout(self) -> SeatLayout:
@@ -234,7 +238,7 @@ class Reader:
             # not set_layout: the cards still have the old frame's positions until the tracker updates,
             # and noting hands now could drop a split whose seeds sit near a zone's edge (Table.seeds)
             self._swap_layout(self.layout.resized(w, h))
-        events = self.tracker.update(dets, now)
+        events = self.tracker.update([self.calibration.to_reference_detection(det) for det in dets], now)
         self.count = self._recount()
         for event in events:
             card = event.card
@@ -544,6 +548,7 @@ class Reader:
         An edit that is complete when it lands, a drag's release or a right-click (a corner deleted, a
         zone reset), notes the hands the zones now make (note_hands), so a round closed with no
         detection frame since still counts them."""
+        x, y = (round(v) for v in self.calibration.to_reference(x, y))  # zones live in the reference view
         self.editor.on_mouse(event, x, y)
         if event in (cv2.EVENT_LBUTTONUP, cv2.EVENT_RBUTTONDOWN):
             self.note_hands()

@@ -594,3 +594,34 @@ The scenes, `RECORD` and the environment are as in B-007.
 
 - Keep greedy assignment.
 - Keep the new metrics.
+
+## B-009: Phase 05 table space and transforms (2026-12-07)
+
+### Algorithm and configuration
+
+TASK-055:
+
+- `cardReader/cameraModel.py`: similarity, affine and homography transforms, their estimators, and model
+  choice by evidence.
+- The reader maps every box through the scene registration before tracking, and draws back through its
+  inverse.
+- The registration is the identity until TASK-057.
+
+The scenes, `RECORD` and the environment are as in B-007.
+
+### Measurements
+
+| | main | TASK-055 |
+|---|---|---|
+| `RECORD` events, 1 deck | duplicate 52, hidden 109, placed 129, removed 39, renamed 10, returned 11, round_over 11 | identical |
+| `RECORD` events, 2 decks | counted 1, duplicate 3, held 1, hidden 113, placed 133, removed 41, renamed 10, returned 11, round_over 11 | identical |
+| `RECORD` process ms per frame, 2 decks | mean 0.19, p95 0.39 | mean 0.19, p95 0.39 |
+| Mapping one box, similarity | – | 2.2 µs |
+| Mapping one box, homography | – | 8.7 µs |
+
+With about 10 boxes a frame, a homography registration adds under 0.1 ms per frame.
+
+### Deployment recommendation
+
+- Deploy: with the identity registration, behaviour is unchanged.
+- A camera moved by (30, 15) px keeps the same card at the same seat (`tests/test_reader.py`).
