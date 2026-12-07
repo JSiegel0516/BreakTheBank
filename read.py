@@ -151,6 +151,7 @@ from cardReader.hud import Hud
 from cardReader.preprocess import MODES, PreprocessConfig, enhance
 from cardReader.provenance import available_models, live_model
 from cardReader.reader import BACKSPACE_KEYS, ENTER_KEYS, ESCAPE_KEY, LOG_HEADER, Reader
+from cardReader.resultsDashboard import render_results
 from cardReader.seats import MAX_PLAYERS, SeatLayout
 from cardReader.sidebar.server import STREAM_SCALES, SidebarServer
 from cardReader.sidebar.snapshot import ACTION_KEYS, build_snapshot
@@ -467,7 +468,8 @@ def game_snapshot(game: GameLog, reader: Reader) -> dict | None:
     """The page's Game bar: None before the first game. Else whether a game runs, its decks, label,
     start (seconds since the epoch), tally, and marks ("current": in this round); while it runs, this
     round's cards with their seats and positions in frame pixels (to pick one on the video) and the
-    frame size; after it ends, the saved summary's PNG address, project path, and accuracy."""
+    frame size; after it ends, the saved summary's PNG address, project path, and accuracy, and the address
+    of its results dashboard ("results": None for a summary saved without one)."""
     if not game.running and game.last_summary is None:
         return None
     summary = game.last_summary
@@ -484,22 +486,27 @@ def game_snapshot(game: GameLog, reader: Reader) -> dict | None:
         "cards": cards,
         "frame": [reader.layout.width, reader.layout.height],
         "summary": None if game.running or summary is None else
-        {"png": f"/games/{summary['png']}", "path": summary["path"], "accuracy": summary["accuracy"]},
+        {"png": f"/games/{summary['png']}", "path": summary["path"], "accuracy": summary["accuracy"],
+         "results": f"/games/{summary['results_png']}" if summary.get("results_png") else None},
     }
 
 
 def save_game(game: GameLog, reader: Reader, now: float) -> Path:
     """End the game and save its summary in GAMES_DIR as a PNG and a CSV, named by its start time and
-    label (2026-12-03_214012_dim-lamp.png). The current shoe's rounds and counted cards are read from
-    the reader as they stand, so a round closed, or a card undone, since the last frame the game
-    observed is saved as it now is. Returns the PNG's path."""
+    label (2026-12-03_214012_dim-lamp.png), and its results dashboard beside them (..._results.png:
+    resultsDashboard.render_results, with every game saved in GAMES_DIR, this one included). The
+    current shoe's rounds and counted cards are read from the reader as they stand, so a round closed,
+    or a card undone, since the last frame the game observed is saved as it now is. Returns the
+    summary PNG's path."""
     summary = game.end(now, rounds=reader.shoe_log.rounds, counted=reader.counted_cards())
     stem = time.strftime("%Y-%m-%d_%H%M%S", time.localtime(game.started_wall))
     slug = re.sub(r"[^A-Za-z0-9]+", "-", game.label).strip("-").lower()
     png = settings.PROJECT_ROOT / settings.GAMES_DIR / (f"{stem}_{slug}.png" if slug else f"{stem}.png")
     save_csv(summary, png.with_suffix(".csv"))
     render_png(summary, png)
-    summary["png"], summary["path"] = png.name, _project_path(png)
+    results = png.with_name(f"{png.stem}_results.png")
+    render_results(summary, png.parent, results)
+    summary["png"], summary["path"], summary["results_png"] = png.name, _project_path(png), results.name
     return png
 
 

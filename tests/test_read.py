@@ -1073,6 +1073,8 @@ def test_a_game_logged_on_the_page_is_scored_and_saved(monkeypatch, tmp_path):
     assert final["running"] is False
     (png,) = games.glob("*_dim-lamp.png")
     assert final["summary"]["png"] == f"/games/{png.name}" and png.with_suffix(".csv").exists()
+    results = png.with_name(f"{png.stem}_results.png")                  # the results dashboard beside it
+    assert final["summary"]["results"] == f"/games/{results.name}" and results.exists()
     assert [(m["kind"], m["read"], m["true"], m["order"]) for m in final["marks"]] == [
         ("wrong", "KH", "QH", 1), ("double", "KH", None, 1)]
     flashes = [snapshot["flash"]["text"] for snapshot in server.published if snapshot["flash"]]

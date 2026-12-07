@@ -563,6 +563,26 @@ another blank row comes the results by seat, with the columns
 row and the tip figures as `tips,value` rows: `hands`, `followed`,
 `followed_units`, and `ignored_units`.
 
+End game also saves a **results dashboard** beside them, `<game>_results.png`,
+and the page shows it under the summary. It compares each seat's wins, pushes,
+and losses in this game with its totals over every game saved in
+`results/games/`, this one included, read back from their CSVs. Seats are
+matched by position (`Dealer`, `P1` to `P5`), whatever they were renamed to.
+
+- **Bars:** each seat is a bar split into wins (mint), pushes (grey), and
+  losses (pink), as shares of its settled hands, labelled `50% (4)`. Blackjacks
+  are a darker green slice of the wins, and busts a darker red slice of the
+  losses. At the bar's end: `9 hands · 5-1-3`, any unsettled hands (counted in
+  hands, not in the shares), and the blackjacks and busts.
+- **Dealer:** mirrors the players. Every player loss is a dealer win, with player
+  busts its darker slice. Every player win is a dealer loss, with player
+  blackjacks its darker slice. Pushes are shared.
+- **Win share by game:** a small line per seat of its win share in each saved
+  game, oldest first, between 0% and 100% with a dotted 50% guide. Games with no
+  settled hand are left out, and the seat's latest share sits by its last point.
+- **Older games:** a CSV saved before results were kept counts as a game played
+  but adds no hands; the header says how many there are.
+
 End game keeps page order (see [Browser dashboard](#browser-dashboard)), so a
 New round pressed just before End game is closed and saved with the game, even
 on a recording's last frame. End game takes the cards counted and the rounds
