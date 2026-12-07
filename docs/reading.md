@@ -28,7 +28,9 @@ The number is the placement order within the round: 1 is the first card
 confirmed (seen for `CONFIRM_SECONDS`, about half a second), 2 the next, and so on. A
 card that is covered keeps its number and comes back with it. The tags on the
 video leave the number out until `N` is pressed, so the table stays readable;
-the hands on the page always show it.
+the hands on the page always show it. Cards confirmed on the same frame are
+numbered top to bottom, then left to right. Each tag sits on its own card's
+corner boxes, so two cards of one name each keep their own tag.
 
 ### Cards Left and Hands
 
@@ -813,8 +815,9 @@ instead (see Placement above).
 **Seats.** The layout is fixed and only depends on the number of players: the
 dealer strip across the top of the image and the player seats on an arc below
 it, P1 on the left. Press `1` to `5` to change the number of seats at any time.
-Each card belongs to the seat its corner index lies in; a card outside every
-seat is listed as OTHER. Point the camera so the dealer's side of the table is
+Each card belongs to the seat its centre lies in: the midpoint of its two
+corner indices once both have been seen, else the one corner seen so far. A
+card outside every seat is listed as OTHER. Point the camera so the dealer's side of the table is
 at the top of the image.
 
 **Adjusting the zones.** If the template does not fit your table, press `E`.
@@ -1173,9 +1176,9 @@ doubles in single deck.
   `MATCH_DISTANCE` (about 29 px at 1920 wide) of a card's corner joins that
   card whatever name it reads, with any number of decks.
 - **Two or three decks.** Two sightings of the same face are the same card only
-  within `SAME_CARD_DISTANCE` of each other (12% of the frame width, or 1.2
-  times the diagonal of the face-down cards seen, whichever is more); farther
-  apart they are two copies. A card has two corner indices, so it joins at most
+  within `SAME_CARD_DISTANCE` of each other (12% of the frame width, 1.2
+  times the diagonal of the face-down cards seen, or 1.35 card spans, whichever
+  is more); farther apart they are two copies. A card has two corner indices, so it joins at most
   two such sightings in view: a third one close by is a second copy, and two of
   a card fanned in one hand stay two cards. A hole card turned over still joins
   its own card. These rules keep one physical card from being counted twice:
@@ -1185,15 +1188,18 @@ doubles in single deck.
   | Same corner | the card with a sighting within half a `MATCH_DISTANCE`, whatever name it reads | a second box, or a misread box, on one corner becoming a copy |
   | On the card | a card of its rank showing both corners, when it lies on the card's body: between a quarter and three quarters of the way along the line between the corners and within 15% of that length to either side | a box on a card's pips (a 2's two large pips read as an index) becoming a copy |
   | Stale tracks | a card whose corner was lost: a sighting that missed this frame no longer counts toward the two | a corner picked up again after a nudge becoming a copy |
-  | Out of sight | a card of its name that is covered, or missed on every corner this frame, at any distance | a card slid or moved across the table becoming a copy |
+  | Out of sight | a card of its name that is covered, or missed on every corner this frame, at any distance, if it was last seen before the new sighting first appeared | a card slid or moved across the table becoming a copy |
   | Corner span | a card of its name showing one corner only if it lies at least two thirds of a card's corner span from it; nearer, it is placed as a second copy | a second copy fanned over a card whose far corner is covered being folded into it |
   | Other suit | a card of its rank reading another suit, showing one corner, about a corner span away; the card keeps its name | one corner read as the wrong suit for good being counted as a card of its own |
   | Read twice | on a rename: the card of its new name it would have joined under that name; the card placed later is folded into the first and prints as `merged` | a corner misread for a moment, then corrected, staying a second card |
 
   The corner span is the distance between a card's two corner indices,
   measured from the cards the reader has seen with both corners in view (the
-  median, after about a second of one card). The last two rules wait for it,
-  and allow a third either way for a tilted camera. A revealed hole card is
+  median, after about a second of one card). Until then the reader takes it
+  as 7.2 times the length of the corner-index boxes, the ratio measured on
+  real photos, so it knows how big the cards are from the first frames at any
+  camera height. The corner span rule allows a third either way for a tilted
+  camera. The other-suit rule waits for the measured span. A revealed hole card is
   never folded into a neighbour. The on-the-card rule also works the other
   way round: a card whose every corner lies on the body of a card of its rank
   showing both corners was a box on that card's pips, confirmed before the
@@ -1204,10 +1210,11 @@ doubles in single deck.
   need the card's corners to be about a span apart, so a copy of the same
   rank fanned along a card's diagonal, whose far corner lands well beyond a
   span, stays a card of its own. Copies fanned 50 px apart stay apart. The
-  costs: beside a card already showing both corners, a stray misread of its
-  name can place a phantom copy, once it passes the confirmation checks; and a
-  second copy confirmed while the first is covered joins the first, so it is
-  missed.
+  cost: beside a card already showing both corners, a stray misread of its
+  name can place a phantom copy, once it passes the confirmation checks. A
+  card is never in two places, so a second copy that appeared while the first
+  was still in view stays a card of its own, even if the first is covered the
+  moment the copy is confirmed.
   A second copy within `SAME_CARD_DISTANCE` of a card of its name is held:
   numbered, printed as `held`, tagged with a magenta `?`, and left out of the
   count until both are seen together for `COPY_HOLD_SECONDS` (1.5 s),

@@ -134,7 +134,7 @@ The 2-deck mechanisms disagree in two places:
 
 ## Defect reproduction
 
-Each defect was reproduced with `replay.py` on scripted scenes (`cardReader/scenarios.py`, 1920×1080,
+All four are fixed in [Phase 01](PHASE_01.md). Each defect was reproduced with `replay.py` on scripted scenes (`cardReader/scenarios.py`, 1920×1080,
 15 fps, `settings.py` values). Defect 3 was also reproduced on real detections. Each is pinned as an
 expected failure in `tests/test_replay.py`.
 

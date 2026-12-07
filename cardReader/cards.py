@@ -39,6 +39,15 @@ class Card:
     counted: bool = False           # this card added its label to the shoe count
     held: bool = False              # a copy beside a card of its name: not counted until both are seen together
     held_seconds: float = 0.0       # while held: seconds this card and that card were both seen
+    instance: int = 0               # never reused in a run, unlike order: names the physical card in diagnostics
+    last_seen: float = 0.0          # the tracker's clock when a track of this card was last seen
+    centre: tuple[float, float] | None = None  # midpoint of its two corner indices, once both were seen
+    span: float = 0.0               # pixels between those two corner indices when the centre was set
+
+    @property
+    def seat_point(self) -> tuple[float, float]:
+        """Where the card is for its seat: its centre when known, else its corner index (x, y)."""
+        return self.centre if self.centre is not None else (self.x, self.y)
 
 
 @dataclass

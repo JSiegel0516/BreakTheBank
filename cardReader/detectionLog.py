@@ -56,6 +56,7 @@ class TracedBox:
     conf: float
     track: int                 # track id, 0 for a weak box paired with no track
     card: int | None           # placement number of the confirmed card, None while unconfirmed
+    instance: int | None       # that card's instance id (Card.instance), never reused
     truth: int | None = None   # scripted only: the physical card id
 
 
@@ -63,9 +64,11 @@ class TracedBox:
 class TracedCard:
     """One card of the round after a frame: where it is, its seat, and where its overlay tag sits."""
     order: int
+    instance: int
     label: str
     x: float
     y: float
+    centre: tuple[float, float] | None  # midpoint of its two corners, which places its seat
     seat: str | None
     hidden: bool
     held: bool

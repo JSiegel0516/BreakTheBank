@@ -12,7 +12,8 @@
       its name; otherwise a thin grey box, not matched to a confirmed card yet
       (key G hides these). An unmatched box too weak to start a track (below
       Hud.start_confidence) is not drawn
-    * a tag on each card of the round: its name, the rank followed by the
+    * a tag on each card of the round, above the topmost box bound to that card (the
+      tracker's resolved state, never the card's name): its name, the rank followed by the
       suit's shape, or BACK for a face-down card. Key N (Hud.show_order, off
       at start) puts its placement number in a yellow badge before the name.
       A hidden (covered) card keeps a grey tag where it was last seen. With
@@ -253,7 +254,7 @@ class Hud:
 
         placed: list[tuple] = []
         for card in cards:
-            box = None if card.hidden else self._card_box(card, dets)
+            box = None if card.hidden else self._card_box(card, dets, bound)
             placed.append(self._card_tag(view, card, box, placed))
         if no_signal:
             self._no_signal(view)
@@ -407,17 +408,12 @@ class Hud:
             points = np.array([(cx + dx * r, cy + dy * r) for dx, dy in polygon]).round().astype(np.int32)
             cv2.fillPoly(img, [points], colour, cv2.LINE_AA)
     @staticmethod
-    def _card_box(card: Card, dets: list[Detection]):
-        """The topmost corner index of this card in this frame, or None if none was seen.
-
-        A face card is any detection with its name (one deck, so they are all
-        this card). A face-down card is the BACK detection nearest its position."""
-        if card.label == BACK:
-            mine = [det for det in dets if det.label == BACK]
-            if not mine:
-                return None
-            return min(mine, key=lambda det: (det.cx - card.x) ** 2 + (det.cy - card.y) ** 2).box
-        mine = [det for det in dets if det.label == card.label]
+    def _card_box(card: Card, dets: list[Detection], bound: list[Card | None]):
+        """The box of this frame the card's tag sits on: the topmost of the detections bound to this
+        card (bound, per detection, from CardTracker.bound), whatever name each reads. None when no
+        detection is bound to it, so the tag stays at its last position. A card's name never picks
+        its boxes: two cards of one name each keep their own tag."""
+        mine = [det for det, owner in zip(dets, bound, strict=False) if owner is card]
         if not mine:
             return None
         return min(mine, key=lambda det: det.box[1]).box

@@ -607,7 +607,8 @@ def test_split_seat_makes_two_hands_and_later_cards_go_to_the_nearest_seed(tmp_p
     deal(r, *pair, ("3D", -25, 30), ("KC", 25, -30))
     assert p1_hands(r) == [(1, ["8S", "3D"]), (2, ["8H", "KC"])]
     rows = list(csv.reader(io.StringIO(buf.getvalue())))
-    assert [row[4:6] for row in rows] == [["8H", "P1"], ["8S", "P1"], ["3D", "P1"], ["KC", "P1"]]
+    # cards confirmed on one frame are numbered top to bottom, then left to right
+    assert [row[4:6] for row in rows] == [["8S", "P1"], ["8H", "P1"], ["KC", "P1"], ["3D", "P1"]]
 
 
 def test_split_seat_allows_a_jack_and_a_queen(tmp_path):
@@ -712,11 +713,12 @@ def test_a_merged_card_is_printed_with_the_count_logged_as_a_merge_row_and_flash
 
 
 def show(r, *cards, frames=1):
-    """Show cards (label, seat index, dx, dy) for `frames` frames. Returns the last frame's event kinds."""
+    """Show cards (label, seat index, dx, dy[, confidence]) for `frames` frames. Returns the last frame's
+    event kinds. Cards confirmed together are placed by confidence, then top to bottom, left to right."""
     dets = []
-    for label, seat, dx, dy in cards:
+    for label, seat, dx, dy, *conf in cards:
         cx, cy = r.layout.seats[seat].polygon.mean(axis=0)
-        dets.append(Detection(label, 0.9, float(cx + dx), float(cy + dy)))
+        dets.append(Detection(label, conf[0] if conf else 0.9, float(cx + dx), float(cy + dy)))
     kinds = []
     for _ in range(frames):
         kinds = [e.kind for e in r.process(frame(), dets)]
@@ -759,7 +761,7 @@ def test_a_busted_split_part_collected_mid_round_keeps_its_bust_and_the_collapse
     second = [("3C", 1, 25, 40)]                                                        # part 2: 11
     show(r, *dealer, *pair, *first, *second, frames=2)
     assert [(h.part, h.labels) for h in r.table.hands(r.tracker.round) if h.seat == "P1"] == [
-        (1, ["8S", "KD", "5C"]), (2, ["8H", "3C"])]
+        (1, ["8S", "5C", "KD"]), (2, ["8H", "3C"])]                                     # 5C lies higher
     show(r, *dealer, pair[1], *second, frames=5)                                        # the dealer collects part 1
     assert r.table.splits == {}                                                         # its seed left: one row again
     show(r, *dealer, ("8D", 0, 40, 0), pair[1], *second, ("9S", 1, 45, 20), frames=2)   # the row draws to 20 against 17
@@ -1103,7 +1105,8 @@ def test_a_starting_card_collected_during_a_reread_keeps_its_place_from_a_draw_o
     show(r, *dealer, *pair, *draws, frames=SECOND)
     r.handle_key(ord("x"), frame())
     by_label = {card[0]: card for card in [*pair, *draws]}
-    show(r, *dealer, *[by_label[label] for label in confirmed], frames=SECOND)          # read again in this order
+    ranked = [(*by_label[label], 0.9 - 0.01 * i) for i, label in enumerate(confirmed)]
+    show(r, *dealer, *ranked, frames=SECOND)                                            # read again in this order
     placed = sorted((card for card in r.tracker.round if card.label in by_label), key=lambda card: card.order)
     assert [card.label for card in placed] == confirmed
     show(r, *dealer, pair[0], *draws, frames=7 * SECOND)                                # the 8H collected

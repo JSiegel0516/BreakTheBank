@@ -78,3 +78,13 @@ def test_join_and_clear_splits_make_one_hand_again():
     table.split("P1", cards)
     table.clear_splits()
     assert table.splits == {} and len(table.hands(cards)) == 2
+
+
+def test_a_card_is_seated_by_its_centre_once_both_corners_were_seen():
+    layout = SeatLayout(3, 1920, 1080)
+    table = Table(layout)
+    cx, cy = layout.seats[1].polygon.mean(axis=0)
+    corner_outside = Card(1, "9C", 5, 1075, 1)
+    assert table.seat_of(corner_outside) is None
+    corner_outside.centre = (float(cx), float(cy))
+    assert table.seat_of(corner_outside) == "P1"

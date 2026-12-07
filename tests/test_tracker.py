@@ -572,8 +572,9 @@ def test_cards_on_the_table_come_back_after_a_rescan_numbered_from_1_and_counted
     tr.rescan()
     assert run(tr, [det("6D", 300, 50), det("9C", 50, 50)], 1) == []  # confirmed again from scratch
     ev = run(tr, [det("6D", 300, 50), det("9C", 50, 50)], 1)
-    assert [(e.kind, e.card.order, e.card.label) for e in ev] == [("placed", 1, "6D"), ("placed", 2, "9C")]
-    assert tr.shoe_seen == ["6D", "9C"] and tr.shoe_unrevealed == 0
+    # confirmed together, so numbered by position: left to right
+    assert [(e.kind, e.card.order, e.card.label) for e in ev] == [("placed", 1, "9C"), ("placed", 2, "6D")]
+    assert tr.shoe_seen == ["9C", "6D"] and tr.shoe_unrevealed == 0
 
 
 def test_face_down_card_carried_into_the_round_is_not_dealt_again_after_a_rescan():
@@ -841,10 +842,10 @@ def corners(label, cx, cy):
 def test_hole_card_turned_face_up_with_real_geometry_keeps_its_number():
     tr = real_tracker()
     run(tr, [det("BACK", 900, 300), *corners("7H", 1200, 300)], 30)   # dealer: hole card and up card
-    assert [(c.order, c.label) for c in tr.round] == [(1, "BACK"), (2, "7H")]
+    assert [(c.order, c.label) for c in tr.round] == [(1, "7H"), (2, "BACK")]  # the 7H's top corner lies higher
     ev = run(tr, [*corners("KS", 900, 300), *corners("7H", 1200, 300)], 120)  # hole card turned over
-    assert [(e.kind, e.card.order, e.was) for e in ev] == [("renamed", 1, "BACK")]
-    assert [(c.order, c.label, c.hidden) for c in tr.round] == [(1, "KS", False), (2, "7H", False)]
+    assert [(e.kind, e.card.order, e.was) for e in ev] == [("renamed", 2, "BACK")]
+    assert [(c.order, c.label, c.hidden) for c in tr.round] == [(1, "7H", False), (2, "KS", False)]
     assert tr.shoe_seen == ["7H", "KS"] and tr.shoe_unrevealed == 0
 
 
@@ -1569,17 +1570,20 @@ def test_the_same_card_distance_turns_with_the_frame():
 
 # A box on a card's body: its pips read as an index. Two decks unless said otherwise.
 
+PIP_CONF = 0.85  # a pip read as an index scores below the card's real corners
+
+
 def on_body(label, cx, cy, along=0.5, across=0.0):
     """A box on the body of a card centred on (cx, cy): `along` of the way from its top-left corner index
     to its bottom-right one, and `across` of that distance to the side of the line between them."""
     top, bottom = corners(label, cx, cy)
     dx, dy = bottom.cx - top.cx, bottom.cy - top.cy
-    return det(label, top.cx + along * dx + across * dy, top.cy + along * dy - across * dx)
+    return det(label, top.cx + along * dx + across * dy, top.cy + along * dy - across * dx, PIP_CONF)
 
 
 def pips(label, cx, cy):
     """Boxes on the two pips of a 2 centred on (cx, cy): mid-width, a quarter and three quarters down."""
-    return [det(label, cx, cy - 40), det(label, cx, cy + 40)]
+    return [det(label, cx, cy - 40, PIP_CONF), det(label, cx, cy + 40, PIP_CONF)]
 
 
 @pytest.mark.parametrize("read_as", ["2C", "2S"])
@@ -1687,3 +1691,35 @@ def test_a_card_carrying_a_pip_box_does_not_measure_a_span():
     tr = real_tracker()
     run(tr, [*corners("2C", 900, 500), on_body("2C", 900, 500)], 40)
     assert tr.corner_span is None
+
+
+def test_the_same_frame_seen_again_and_again_places_and_counts_its_card_once():
+    tr = real_tracker()
+    tr.cfg.decks = 2
+    frame_boxes = [Detection("KH", 0.9, 900, 500, (885, 480, 915, 520)),
+                   Detection("KH", 0.9, 1074, 732, (1059, 712, 1089, 752))]
+    events = run(tr, frame_boxes, 300)
+    assert [e.kind for e in events].count("placed") == 1
+    assert tr.shoe_seen == ["KH"] and len(tr.round) == 1
+
+
+def test_two_decks_a_copy_dealt_while_the_first_is_briefly_missed_is_a_card_of_its_own():
+    tr = real_tracker()
+    tr.cfg.decks = 2
+    first, second = corners("KH", 400, 400), corners("KH", 1400, 400)
+    run(tr, first, 20)
+    run(tr, first + second, 5)          # the copy is forming while the first card is in view
+    run(tr, second, 4)                  # then a hand covers the first card as the copy confirms
+    run(tr, first + second, 10)
+    assert [(c.order, c.label) for c in tr.round] == [(1, "KH"), (2, "KH")]
+    assert tr.shoe_seen == ["KH", "KH"]
+
+
+def test_two_decks_the_index_box_size_sets_the_card_size_before_any_card_shows_both_corners():
+    tr = real_tracker()
+    tr.cfg.decks = 2
+    assert tr.expected_span is None
+    big = [Detection("QS", 0.9, 300, 300, (285, 280, 315, 320)), Detection("QS", 0.9, 474, 532, (459, 512, 489, 552))]
+    run(tr, big, 30)
+    assert tr.expected_span == pytest.approx(290, rel=0.05)   # 7.2 box lengths, then the measured span
+    assert len(tr.round) == 1 and tr.shoe_seen == ["QS"]   # 290 px apart, over the fixed 230 px: still one card

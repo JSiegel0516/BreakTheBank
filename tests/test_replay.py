@@ -5,6 +5,7 @@ import pytest
 import replay
 import settings
 from cardReader.cards import Detection
+from cardReader.deck import RANKS
 from cardReader.detectionLog import RecordedFrame, Recording, make_header, read_recording, write_recording
 from cardReader.scenarios import SCENARIOS, PhysicalCard, Scenario, score_run
 from cardReader.seats import SeatLayout
@@ -106,14 +107,23 @@ def test_a_scenario_places_each_seed_on_its_3_4_5_diagonal():
     assert first.truth == [1, 1]
 
 
-@pytest.mark.parametrize("name", ["one_seed", "two_seeds", "distinct_cards", "overlapping_distinct", "rotated",
-                                  "scale_small", "occlusion", "camera_shift", "camera_zoom"])
-@pytest.mark.parametrize("decks", [1, 2])
-def test_the_baseline_reads_these_scenarios_perfectly(name, decks):
-    score = run_scenario(name, decks)
-    assert (score.recall, score.precision) == (1.0, 1.0)
+def assert_perfect(score):
+    assert (score.cards, score.recall, score.precision) == (score.physical, 1.0, 1.0)
     assert (score.false_merges, score.false_splits, score.id_switches) == (0, 0, 0)
     assert (score.duplicate_counts, score.missed_counts, score.wrong_seats, score.tag_errors) == (0, 0, 0, 0)
+
+
+STILL_SCENES = [scenario.name for scenario in SCENARIOS if scenario.name != "zone_change"]
+
+
+@pytest.mark.parametrize("name", STILL_SCENES)
+@pytest.mark.parametrize("decks", [1, 2])
+def test_every_scene_resolves_each_physical_card_to_one_instance(name, decks):
+    if decks < SCENARIO[name].min_decks:
+        pytest.skip("two copies of a name need two decks")
+    score = run_scenario(name, decks)
+    assert_perfect(score)
+    assert score.seat_changes == 0
 
 
 def test_a_card_slid_into_another_zone_ends_in_that_zone():
@@ -121,30 +131,64 @@ def test_a_card_slid_into_another_zone_ends_in_that_zone():
     assert (score.recall, score.wrong_seats, score.seat_changes) == (1.0, 0, 1)
 
 
-# The defects Phase 00 reproduced (docs/vision/PHASE_00.md). Each fails today; Phase 01 fixes them.
+# Phase 01: the four defects Phase 00 reproduced (docs/vision/PHASE_00.md), now fixed.
 
-@pytest.mark.xfail(strict=True, reason="Hud._card_box tags every card of a name on that name's topmost box")
-@pytest.mark.parametrize("name", ["identical_two_zones", "stationary_noisy"])
+@pytest.mark.parametrize("name", ["identical_two_zones", "identical_adjacent", "stationary_noisy"])
 def test_each_tag_sits_on_its_own_card(name):
     assert run_scenario(name, 2).tag_errors == 0
 
 
-@pytest.mark.xfail(strict=True, reason="a card out of sight for one frame takes a new track of its name at any "
-                                       "distance, so a copy confirmed then joins it")
 def test_a_copy_dealt_while_the_first_is_covered_is_a_card_of_its_own():
     score = run_scenario("copy_while_covered", 2)
     assert (score.recall, score.missed_counts, score.false_merges) == (1.0, 0, 0)
 
 
-@pytest.mark.xfail(strict=True, reason="with decks > 1 the same-card distance is a fixed 12% of the frame width "
-                                       "until a face-down card is measured")
 def test_a_large_card_is_one_card_with_two_decks():
     score = run_scenario("scale_large", 2)
     assert (score.cards, score.duplicate_counts, score.false_splits) == (1, 0, 0)
 
 
-@pytest.mark.xfail(strict=True, reason="a fanned copy's near seed is taken as the first card's covered corner "
-                                       "before any corner span is measured")
 def test_two_fanned_copies_keep_their_own_seeds():
     score = run_scenario("identical_same_zone", 2)
     assert (score.false_merges, score.false_splits) == (0, 0)
+
+
+def test_a_card_is_seated_by_its_centre_not_its_first_corner():
+    score = run_scenario("straddling_edge", 1)
+    assert score.wrong_seats == 0
+
+
+def resolved(result):
+    """The cards a replay ends with, by what they are and where, not by box order."""
+    return [(card.instance, card.order, card.label, round(card.x), round(card.y), card.centre, card.held)
+            for card in result.reader.tracker.round], result.reader.counted_cards()
+
+
+@pytest.mark.parametrize("name", ["identical_adjacent", "identical_same_zone", "stationary_noisy", "distinct_cards"])
+def test_shuffled_boxes_resolve_to_the_same_cards(name):
+    recording = SCENARIO[name].recording(settings.CONFIDENCE)
+    plain = replay.replay(recording, 2)
+    for seed in range(3):
+        assert resolved(replay.replay(recording, 2, replay.Perturbation(shuffle=True), seed)) == resolved(plain)
+
+
+def test_large_cards_count_once_with_two_decks_from_the_index_box_size_alone():
+    # As on the real photo (PHASE_00.md, D3): corners 290 px apart, index boxes 40 px long, no face-down card
+    labels = [rank + "H" for rank in RANKS] + ["AS", "2S", "3S"]
+    dets = []
+    for i, label in enumerate(labels):
+        x, y = 200 + (i % 4) * 400, 150 + (i // 4) * 420
+        dets += [Detection(label, 0.85, x, y, (x - 15, y - 20, x + 15, y + 20)),
+                 Detection(label, 0.85, x + 174, y + 232, (x + 159, y + 212, x + 189, y + 252))]
+    result = replay.replay(still_recording(dets, 30, width=1920, height=1920, decks=2))
+    assert len(result.reader.tracker.round) == 16
+    assert sorted(result.reader.counted_cards()) == sorted(labels)
+
+
+def test_a_card_placed_again_after_r_gets_a_new_number_and_a_new_instance():
+    recording = still_recording([box("KH", 100, 200)], 12, {12: [ord("r")]})
+    recording.items += [RecordedFrame(n, (n - 1) / 12, 640, 360, [box("KH", 100, 200)]) for n in range(13, 25)]
+    result = replay.replay(recording)
+    first, again = result.traces[11].cards[0], result.traces[-1].cards[0]
+    assert (first.order, first.instance) == (1, 1)
+    assert (again.order, again.instance) == (1, 2)  # placed again after R: a new number and a new instance

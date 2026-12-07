@@ -165,14 +165,18 @@ def _act(reader: Reader, item: int | dict, frame: np.ndarray, skipped: Counter):
 def _trace(frame: RecordedFrame, reader: Reader, detections: list[Detection], truth: list[int | None],
            events, process_ms: float) -> TracedFrame:
     tracker = reader.tracker
-    boxes = [TracedBox(i, det.label, round(det.conf, 4), tracker.matched[i],
-                       None if tracker.bound[i] is None else tracker.bound[i].order, truth[i])
-             for i, det in enumerate(detections)]
+    boxes = []
+    for i, det in enumerate(detections):
+        card = tracker.bound[i]
+        boxes.append(TracedBox(i, det.label, round(det.conf, 4), tracker.matched[i],
+                               None if card is None else card.order, None if card is None else card.instance,
+                               truth[i]))
     cards = []
     for card in tracker.round:
-        box = None if card.hidden else Hud._card_box(card, detections)
+        box = None if card.hidden else Hud._card_box(card, detections, tracker.bound)
         tag = next((i for i, det in enumerate(detections) if det.box is box), None)
-        cards.append(TracedCard(card.order, card.label, round(card.x, 1), round(card.y, 1),
+        centre = None if card.centre is None else (round(card.centre[0], 1), round(card.centre[1], 1))
+        cards.append(TracedCard(card.order, card.instance, card.label, round(card.x, 1), round(card.y, 1), centre,
                                 reader.table.seat_of(card), card.hidden, card.held, tag,
                                 None if tag is None else truth[tag]))
     return TracedFrame(frame.frame, frame.time, boxes, cards, [str(event).split("] ", 1)[1] for event in events],
@@ -222,13 +226,14 @@ def describe_frame(trace: TracedFrame) -> str:
     lines = [f"frame {trace.frame} at {trace.time:.2f} s, {trace.process_ms:.2f} ms"]
     for box in trace.boxes:
         truth = "" if box.truth is None else f" truth {box.truth}"
-        card = "-" if box.card is None else f"#{box.card}"
+        card = "-" if box.card is None else f"#{box.card} (instance {box.instance})"
         lines.append(f"  box {box.index} {box.label} {box.conf:.2f} -> track {box.track} -> card {card}{truth}")
     for card in trace.cards:
         state = " hidden" if card.hidden else " held" if card.held else ""
         tag = "-" if card.tag_box is None else f"box {card.tag_box}"
-        lines.append(f"  card #{card.order} {card.label} at ({card.x:.0f}, {card.y:.0f}) seat {card.seat}"
-                     f"{state}, tag on {tag}")
+        centre = "" if card.centre is None else f", centre ({card.centre[0]:.0f}, {card.centre[1]:.0f})"
+        lines.append(f"  card #{card.order} (instance {card.instance}) {card.label} at ({card.x:.0f}, {card.y:.0f})"
+                     f"{centre} seat {card.seat}{state}, tag on {tag}")
     lines += [f"  event {event}" for event in trace.events]
     return "\n".join(lines)
 

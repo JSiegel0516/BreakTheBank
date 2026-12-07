@@ -5,8 +5,8 @@ Status, kept current by each phase:
 | Phase | Title | Status |
 |---|---|---|
 | [00](PHASE_00.md) | Repository investigation and baseline | Done: findings, replay, scenarios, baseline |
-| 01 | Physical identity and bug resolution | Next |
-| 02 | Geometric reconstruction | Not started |
+| [01](PHASE_01.md) | Physical identity and bug resolution | Done: D1–D4 fixed, seats by centre, order-independent |
+| 02 | Geometric reconstruction | Next |
 | 03 | Statistical inference and spatial association | Not started |
 | 04 | Temporal tracking and multi-deck support | Not started |
 | 05 | Hybrid calibration and camera support | Not started |
