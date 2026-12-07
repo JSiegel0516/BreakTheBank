@@ -60,27 +60,38 @@ class SpanEstimate:
 class SpanModel:
     def __init__(self, maxlen: int = 600):
         self.samples: deque = deque(maxlen=maxlen)  # (owner, span, x, y, validated), oldest first
+        self._cache: dict = {}  # id of the owner left out (or None) -> its estimate, until the samples change
 
     def __len__(self) -> int:
         return len(self.samples)
 
     def add(self, owner, span: float, x: float, y: float, validated: bool):
         self.samples.append((owner, span, x, y, validated))
+        self._cache.clear()
 
     def forget(self, owner):
         """Drop every sample of one owner (a card whose second corner turned out to be a pip)."""
         self.samples = deque((s for s in self.samples if s[0] is not owner), maxlen=self.samples.maxlen)
+        self._cache.clear()
 
     def turn(self, point):
         """Move every sample's position by point(x, y) -> (x, y), as the frame turns."""
         self.samples = deque(((o, span, *point(x, y), v) for o, span, x, y, v in self.samples),
                              maxlen=self.samples.maxlen)
+        self._cache.clear()
 
     def all_spans(self) -> list[float]:
         return [span for _, span, _, _, _ in self.samples]
 
     def estimate(self, exclude=None) -> SpanEstimate | None:
-        """The span from every sample but `exclude`'s (see the module docstring); None before SPAN_SAMPLES."""
+        """The span from every sample but `exclude`'s (see the module docstring); None before SPAN_SAMPLES.
+        Kept until a sample is added, forgotten or turned, so a frame asks for it as often as it likes."""
+        key = None if exclude is None else id(exclude)
+        if key not in self._cache:
+            self._cache[key] = self._estimate(exclude)
+        return self._cache[key]
+
+    def _estimate(self, exclude) -> SpanEstimate | None:
         pool = [s for s in self.samples if s[0] is not exclude]
         validated = [s for s in pool if s[4]]
         trusted = len(validated) >= SPAN_SAMPLES
@@ -112,16 +123,16 @@ def _plane(pool: list, median: float, mad: float):
     spread = max(np.ptp(points[:, 0]), np.ptp(points[:, 1]))
     if spread < PLANE_SPREAD * median:
         return None
-    best = None
-    for triple in itertools.islice(itertools.combinations(range(len(points)), 3), MAX_TRIPLES):
-        fit = _solve(points[list(triple)])
-        if fit is None:
-            continue
-        predicted = points[:, 0] * fit[1] + points[:, 1] * fit[2] + fit[0]
-        inliers = np.abs(points[:, 2] - predicted) <= PLANE_INLIER * predicted
-        if best is None or inliers.sum() > best.sum():
-            best = inliers
-    if best is None or best.sum() < PLANE_OWNERS:
+    triples = np.array(list(itertools.islice(itertools.combinations(range(len(points)), 3), MAX_TRIPLES)))
+    design = np.concatenate([np.ones((len(triples), 3, 1)), points[triples][:, :, :2]], axis=2)
+    solvable = np.abs(np.linalg.det(design)) > 1e-9 * median ** 2  # three owners in a line fit no plane
+    if not solvable.any():
+        return None
+    fits = np.linalg.solve(design[solvable], points[triples[solvable]][:, :, 2:])[:, :, 0]  # (a, b, c) each
+    predicted = fits[:, :1] + fits[:, 1:2] * points[:, 0] + fits[:, 2:3] * points[:, 1]
+    inliers = np.abs(points[:, 2] - predicted) <= PLANE_INLIER * predicted
+    best = inliers[int(np.argmax(inliers.sum(axis=1)))]
+    if best.sum() < PLANE_OWNERS:
         return None
     fit = _solve(points[best])
     if fit is None:

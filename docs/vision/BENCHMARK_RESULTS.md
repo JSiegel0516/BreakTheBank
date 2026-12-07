@@ -376,7 +376,12 @@ The environment is as in B-000.
 - With `--drop 0.2 --jitter 0.1 --shuffle`, there is one switch and one tag error in `perspective` at seed
   1. Seeds 2–4 are clean.
 - `straddling_edge` still settles its seat once under dropped boxes (TD-19).
-- Process time: 0.02–0.20 ms per frame on scenes.
+- Process time: 0.02–0.22 ms per frame on scenes.
+- On the real `still` recording, 16 cards at 1 and 2 decks, running count −3:
+  - mean 0.54 and 0.61 ms per frame (p95 0.71 and 0.81);
+  - worst frame 5.7 ms, the frame all 32 boxes confirm on.
+- A first version took 640 ms on that frame: it refitted the plane on every call. The estimate is now
+  cached until a sample changes, and the plane's triples are solved in one batch.
 
 ### Measurements: confidence calibration (fitted on 160 photos, scored on the other 160)
 
