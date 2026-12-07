@@ -97,10 +97,15 @@ The tracker smooths that out and remembers the order cards arrived in:
     The cost: beside a card already showing both corners, a stray misread of
     its name can place a phantom copy once it passes the confirmation checks.
   * The corner span: the tracker measures the distance between two corner
-    indices of one card: of the cards it sees with both in view, and of every
-    lone pair, a face name with exactly two strong boxes on a frame, whose
-    distance is a plausible span for their boxes (corner_span, the median, after
-    SPAN_SAMPLES samples). Lone pairs work at any deck count before any card is
+    indices of one card: of the cards it sees with both in view (validated), and
+    of every lone pair, a face name with exactly two strong boxes on a frame,
+    whose distance is a plausible span for their boxes. spanModel.SpanModel keeps
+    the samples with where they were measured: the span is their median, with a
+    robust sigma (1.4826 * MAD, at least SIGMA_FLOOR of the span); validated
+    samples alone count once there are SPAN_SAMPLES of them, so copies faking
+    lone pairs cannot outvote the cards; and for a tilted camera a RANSAC plane
+    of span over the table gives the span where a pair lies (span_estimate).
+    A pair fits within FIT_SIGMAS sigmas (_pair_span). Lone pairs work at any deck count before any card is
     placed. The deck's profile (TrackerConfig.profile, cardProfiles.yaml) may be
     calibrated with span_per_index, the span in index-box lengths for that deck
     and model; then trusted_span is known from the first boxes (span_per_index
@@ -257,14 +262,14 @@ from collections import Counter, deque
 from dataclasses import dataclass, field, replace
 from typing import NamedTuple
 
-from .cardGeometry import STANDARD_345, CardProfile, index_length, lone_pairs, pair_fit, predict_opposite_seed
+from .cardGeometry import STANDARD_345, CardProfile, index_length, lone_pairs, predict_opposite_seed
 from .cards import Card, Detection, Event
 from .deck import BACK, rank_of
+from .spanModel import SpanEstimate, SpanModel
 
 SAME_CARD_MATCH_DISTS = 4  # with decks > 1: match distances within which a face track of a card's name is that card,
                            # when TrackerConfig.same_card_dist is not set (settings.SAME_CARD_DISTANCE sets it)
 SAME_CORNER_MATCH_DISTS = 0.5  # with decks > 1: match distances within which a face track is a bound track's corner
-SPAN_SAMPLES = 12       # frames showing both corners of a card before the measured corner span is trusted
 SPAN_TOLERANCE = 0.35   # share of the corner span a track may be nearer or farther than it from a card's lone corner
                         # and still be the card's other corner. Generous: a tilted camera shows near cards bigger.
 DIAGONAL_SAMPLES = 12   # face-down boxes measured before their diagonal may widen the same-card distance
@@ -283,6 +288,7 @@ INDEX_SAMPLES = 5      # face boxes measured before their size may stand in for 
 CO_APPEAR_SECONDS = 0.3  # with decks > 1: tracks first seen this close together are one card dealt at once
 ANGLE_TOLERANCE = 0.26   # radians (15 degrees) a seed's angle may differ from the card its pair rebuilds
 MISMATCH_SAMPLES = 3     # corner spans that may show a calibrated profile wrong for this table
+FIT_SIGMAS = 3.0         # a pair fits within this many robust sigmas of the span measured on the table
 LONE_PAIR = "lone pair"  # owner of a corner span measured from a lone pair, not from a card (_measure_lone_pairs)
 TIME_TOLERANCE = 1e-9  # seconds a time may fall short of a setting from float rounding in summed frame intervals
 
@@ -370,7 +376,7 @@ class CardTracker:
         self.matched: list[int] = []          # per detection of the last update: its track id, 0 for none
         # The cards' size in this camera's pixels, measured as they are seen (see corner_span, card_diagonal).
         # Kept across rounds and shoes: the camera does not move when the cards do.
-        self._corner_spans: deque = deque(maxlen=600)    # (card, pixels between its two corner indices), per frame
+        self.spans = SpanModel()  # corner spans measured on the table: cards and lone pairs (see spanModel.py)
         self._card_diagonals: deque = deque(maxlen=600)  # pixels corner to corner of a face-down card's box
         self._index_sides: deque = deque(maxlen=600)     # pixels, the longer side of each face box
         self._next_instance = 1  # Card.instance numbers, never reused in the tracker's life
@@ -692,6 +698,7 @@ class CardTracker:
                 if card.centre is not None:
                     card.centre = _quarter_turn(*card.centre, height)
             self._dealt_back_spots = [_quarter_turn(x, y, height) for x, y in self._dealt_back_spots]
+            self.spans.turn(lambda x, y, height=height: _quarter_turn(x, y, height))
             self._carried_back_spots = [_quarter_turn(x, y, height) for x, y in self._carried_back_spots]
             self._back_spot_holders = {index: _quarter_turn(x, y, height)
                                        for index, (x, y) in self._back_spot_holders.items()}
@@ -744,7 +751,7 @@ class CardTracker:
                       if self._out_of_sight(card) and card.last_seen < track.first_seen]
             if unseen:
                 return unseen[0]
-            limit = self.same_card_dist()
+            limit = self.same_card_dist((track.cx, track.cy))
             named = [card for dist, _, card in by_distance if dist <= limit and self._takes_corner(card, track)]
             if named and self._fresh_partner(track) is not None:
                 named = [card for card in named if self._co_appeared(card, track)]
@@ -756,18 +763,22 @@ class CardTracker:
             return other_suit
         return self._back_card_near(track.cx, track.cy, include_unseen=True)
 
-    def same_card_dist(self) -> float:
+    def same_card_dist(self, at: tuple[float, float] | None = None) -> float:
         """Pixels within which a face track of a card's name is that card's other corner: the config's
         same_card_dist, else SAME_CARD_MATCH_DISTS match distances; and at least DIAGONAL_SLACK times
         the measured card diagonal, so cards bigger than the setting allows for, a camera close to the
         table, still join their own corners once a face-down card has shown how big they are; and at
-        least 1 + SPAN_TOLERANCE times reach_span, which face boxes give from the first frames."""
+        least 1 + SPAN_TOLERANCE times reach_span, which face boxes give from the first frames. at: the
+        point it is asked for, where a tilted camera's span plane (spanModel) may say the cards are bigger."""
         cfg = self.cfg
         limit = cfg.same_card_dist if cfg.same_card_dist is not None else SAME_CARD_MATCH_DISTS * cfg.match_dist
         diagonal = self.card_diagonal
         if diagonal is not None:
             limit = max(limit, DIAGONAL_SLACK * diagonal)
         span = self.reach_span
+        estimate = self.span_estimate if at is not None else None
+        if estimate is not None:
+            span = max(span, estimate.at(*at))
         return limit if span is None else max(limit, (1 + SPAN_TOLERANCE) * span)
 
     @property
@@ -780,8 +791,8 @@ class CardTracker:
     def _span_excluding(self, card: Card | None) -> float | None:
         """The corner span measured from every card but `card` (see corner_span). A rule deciding
         whether one of a card's own tracks is a pip must not lean on spans measured from that pip."""
-        spans = [span for owner, span in self._corner_spans if owner is not card]
-        return _median(spans) if len(spans) >= SPAN_SAMPLES else None
+        estimate = self.spans.estimate(exclude=card)
+        return None if estimate is None else estimate.median
 
     @property
     def card_diagonal(self) -> float | None:
@@ -826,27 +837,39 @@ class CardTracker:
         calibrated for another deck). A disagreement needs only MISMATCH_SAMPLES spans, fewer than a card
         takes to confirm, so a wrong profile is caught before the first card. True without a measurement."""
         ratio, size = self.cfg.profile.span_per_index, self.index_size
-        spans = [span for _, span in self._corner_spans]
+        spans = self.spans.all_spans()
         if ratio is None or size is None or len(spans) < MISMATCH_SAMPLES:
             return True
         measured = _median(spans)
         return abs(ratio * size - measured) <= self.cfg.profile.tolerance * measured
 
-    def _pair_span(self, a: Track, b: Track) -> float | None:
-        """The span two tracks should lie apart if they are one card's corners: from their own box sizes
-        with a calibrated profile that holds on this table, so a card nearer a tilted camera is allowed its
-        bigger span, else the table's trusted_span."""
+    def _pair_span(self, a: Track, b: Track) -> tuple[float, float] | None:
+        """The span two tracks should lie apart if they are one card's corners, and the pixels it may be
+        off by: from their own box sizes with a calibrated profile that holds on this table (off by the
+        profile's tolerance), so a card nearer a tilted camera is allowed its bigger span; else the span
+        measured on the table at their midpoint, with its robust sigma times FIT_SIGMAS (see spanModel.py).
+        None when neither is known."""
         ratio = self.cfg.profile.span_per_index
         if ratio is not None and a.size and b.size and self.calibration_holds:
-            return ratio * (a.size + b.size) / 2
-        return self.trusted_span
+            span = ratio * (a.size + b.size) / 2
+            return span, self.cfg.profile.tolerance * span
+        estimate = self.span_estimate
+        if estimate is not None:
+            return estimate.at((a.cx + b.cx) / 2, (a.cy + b.cy) / 2), FIT_SIGMAS * estimate.sigma
+        span = self.trusted_span
+        return None if span is None else (span, self.cfg.profile.tolerance * span)
+
+    @property
+    def span_estimate(self) -> SpanEstimate | None:
+        """The table's measured span, robust spread and, for a tilted camera, plane (spanModel.estimate)."""
+        return self.spans.estimate()
 
     def _pair_fits(self, a: Track, b: Track) -> bool:
         """Whether two tracks of one name can be one card's two corners, on independent evidence: their
         distance against the span expected (see _pair_span), and, when both carry a glyph angle, the card
         their pair rebuilds turned as each glyph says. Without either there is no evidence against."""
-        fit = pair_fit((a.cx, a.cy), (b.cx, b.cy), self.cfg.profile, self._pair_span(a, b))
-        if fit.fits is False:
+        expected = self._pair_span(a, b)
+        if expected is not None and abs(_distance(a, b) - expected[0]) > expected[1]:
             return False
         if a.angle is None or b.angle is None:
             return True
@@ -862,14 +885,14 @@ class CardTracker:
         """Record the corner span from every face name with exactly two strong boxes on this frame (see
         cardGeometry.lone_pairs), whatever the deck count and before any card is placed, so the cards'
         size is measured within a second of play. A pair is kept only if its distance is a plausible span
-        for its boxes (1.5 to MAX_SPAN_PER_INDEX index lengths, within SPAN_TOLERANCE): two copies far
-        apart, each showing one corner, are not."""
+        for its boxes (1.5 to MAX_SPAN_PER_INDEX index lengths): two copies far apart, each showing one
+        corner, are not. Lone pairs are not validated: once the cards give SPAN_SAMPLES spans of their own,
+        lone pairs no longer count (spanModel), so copies faking pairs cannot outvote the cards."""
         for a, b in lone_pairs(detections, self.cfg.start_confidence):
             length = (index_length(a) + index_length(b)) / 2
             span = math.dist((a.cx, a.cy), (b.cx, b.cy))
-            if length > 0 and span > self.cfg.match_dist and \
-                    1.5 * length <= span <= (1 + SPAN_TOLERANCE) * MAX_SPAN_PER_INDEX * length:
-                self._corner_spans.append((LONE_PAIR, span))
+            if length > 0 and span > self.cfg.match_dist and 1.5 * length <= span <= MAX_SPAN_PER_INDEX * length:
+                self.spans.add((LONE_PAIR, a.label), span, (a.cx + b.cx) / 2, (a.cy + b.cy) / 2, validated=False)
 
     def _co_appeared(self, card: Card, track: Track) -> bool:
         """Whether one of the card's face tracks was first seen within CO_APPEAR_SECONDS of the track:
@@ -931,8 +954,7 @@ class CardTracker:
     def _forget_spans(self, card: Card):
         """Drop the corner span samples measured from `card`: one of its two tracks has turned out to
         be a pip on the card, not its corner (see _takes_corner)."""
-        kept = [(owner, span) for owner, span in self._corner_spans if owner is not card]
-        self._corner_spans = deque(kept, maxlen=self._corner_spans.maxlen)
+        self.spans.forget(card)
 
     def _corners_of(self, card: Card) -> tuple[Track, Track] | None:
         """The card's two corner indices in view: of its face tracks seen this frame, the two farthest
@@ -950,7 +972,8 @@ class CardTracker:
         if len(faces) == 2:
             span = _distance(faces[0], faces[1])
             if span > self.cfg.match_dist:
-                self._corner_spans.append((card, span))
+                x, y = (faces[0].cx + faces[1].cx) / 2, (faces[0].cy + faces[1].cy) / 2
+                self.spans.add(card, span, x, y, validated=True)
 
     def _card_under(self, track: Track) -> Card | None:
         """The card the track lies on the body of: a face card of the track's rank with two face tracks
@@ -1040,7 +1063,7 @@ class CardTracker:
         hidden = [other for _, _, other in candidates if other.hidden]
         if hidden:
             return hidden[0]
-        limit = self.same_card_dist()
+        limit = self.same_card_dist((card.x, card.y))
         in_view = len(self._face_tracks_in_view(card))
         for dist, _, other in candidates:
             if dist <= limit and len(self._face_tracks_in_view(other)) + in_view <= 2:
@@ -1259,7 +1282,7 @@ class CardTracker:
             return False
         if self.shoe_seen.count(card.label) >= cfg.decks:
             return False  # nothing left to count: the duplicate check reports it at once
-        limit = self.same_card_dist()
+        limit = self.same_card_dist((card.x, card.y))
         near = []
         for other in self.round:
             if other is card or other.label != card.label or self._holds_locked_copy(other):

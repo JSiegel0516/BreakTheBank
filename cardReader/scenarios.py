@@ -73,6 +73,7 @@ class Scenario:
     index_ratio: float = 7.2    # the deck's seed diagonal in index-box lengths: 7.2 as measured on the live model
     calibrated: bool = True     # whether the tracker's profile knows index_ratio (else span_per_index is None)
     angles: bool = False        # boxes carry their glyph's true angle, directed, as an orientation estimator would
+    perspective: float = 0.0    # a tilted camera: cards this share bigger at the frame's bottom edge than its top
 
     def profile(self) -> CardProfile:
         """The profile the tracker replays this scene with: 3:4:5 seeds, calibrated or not."""
@@ -116,15 +117,16 @@ class Scenario:
         if t < card.appear or number in card.missed_frames or any(a <= t < b for a, b in card.away):
             return []
         cx, cy = self.centre(card, t)
+        diag = card.diag * (1 + self.perspective * cy / HEIGHT)
         turn = math.radians(card.angle)
         boxes = []
         for seed, sign in enumerate((-1, 1)):
             if seed in card.covered:
                 continue
-            ox, oy = sign * SEED_HALF[0] * card.diag, sign * SEED_HALF[1] * card.diag
+            ox, oy = sign * SEED_HALF[0] * diag, sign * SEED_HALF[1] * diag
             x = cx + ox * math.cos(turn) - oy * math.sin(turn)
             y = cy + ox * math.sin(turn) + oy * math.cos(turn)
-            half_h = card.diag / self.index_ratio / 2
+            half_h = diag / self.index_ratio / 2
             half_w = INDEX_ASPECT * half_h
             hw = abs(half_w * math.cos(turn)) + abs(half_h * math.sin(turn))  # the turned index's upright box
             hh = abs(half_w * math.sin(turn)) + abs(half_h * math.cos(turn))
@@ -211,6 +213,23 @@ SCENARIOS = [
               PhysicalCard(2, "KH", "P3", offset=(-90, 0), diag=150, appear=2.0)], seconds=6.0, min_decks=2),
     Scenario("one_seed_angled", "one card in P3, its seed outside every zone and the other covered; angles known",
              [PhysicalCard(1, "9C", "P3", offset=(0, -90), covered=(1,))], angles=True),
+    Scenario("perspective", "a tilted camera: cards 2.4 times as big at the bottom; two KH fanned in P3",
+             [PhysicalCard(1, "QS", "dealer", diag=120), PhysicalCard(2, "7H", "P1", diag=120),
+              PhysicalCard(3, "4C", "P5", diag=120), PhysicalCard(4, "KH", "P3", diag=120, offset=(-25, 0),
+                                                                    covered=(1,), appear=1.0),
+              PhysicalCard(5, "KH", "P3", diag=120, offset=(25, 0), appear=3.0)],
+             seconds=6.0, min_decks=2, perspective=1.4, calibrated=False),
+    Scenario("contaminated_spans", "a QS, then three pairs of copies dealt apart, one corner each, 1.55 spans "
+             "apart (false lone pairs) for ten seconds; then a 5C",
+             [PhysicalCard(1, "QS", "P1"),
+              PhysicalCard(2, "KH", "P3", offset=(-70, -62), covered=(1,), appear=0.5),
+              PhysicalCard(3, "KH", "P3", offset=(70, -52), covered=(0,), appear=1.5),
+              PhysicalCard(4, "7D", "dealer", offset=(-250, 13), covered=(1,), appear=0.7),
+              PhysicalCard(5, "7D", "dealer", offset=(-70, -67), covered=(0,), appear=1.7),
+              PhysicalCard(6, "9S", "P2", offset=(-140, 80), covered=(1,), appear=0.9),
+              PhysicalCard(7, "9S", "P2", offset=(-30, 130), covered=(0,), appear=1.9),
+              PhysicalCard(8, "5C", "P5", appear=12.0)],
+             seconds=14.0, min_decks=2, calibrated=False),
     Scenario("zone_change", "6D slid from P2 to P3", [PhysicalCard(1, "6D", "P3", offset=(-463, -133),
                                                                    slides=((2.0, 3.0, 463, 133),))]),
     Scenario("camera_shift", "three cards, the camera shifts 30 px", _three_cards(), camera=_shift(2.0, 30, 20)),

@@ -45,6 +45,7 @@ extend-ignore-names = ["W", "H"]  # frame or image width and height in pixels
 "cardReader/gameSummary.py" = ["N999"]
 "cardReader/resultsDashboard.py" = ["N999"]
 "cardReader/seedOrientation.py" = ["N999"]
+"cardReader/spanModel.py" = ["N999"]
 
 [tool.uv]
 package = false      # scripts and a library folder, not an installable package

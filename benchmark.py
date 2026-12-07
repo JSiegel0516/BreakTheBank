@@ -10,6 +10,8 @@
     python benchmark.py --confusions --focus AD,9S   # the focus table for these cards only
     python benchmark.py --orientation                # which way each corner index faces: every method scored
     python benchmark.py --orientation --limit 100 --synthetic 300
+    python benchmark.py --calibration                # is the model's confidence a probability? does fusing reads help?
+    python benchmark.py --nms                        # which non-maximum suppression keeps one box per corner?
 
 Runs the live model (MODEL_PATH, at --imgsz and CONFIDENCE from settings.py) over
 the real validation photos listed in data/dataset/realVal.yaml (written by
@@ -58,6 +60,20 @@ the detector, on two sets of index boxes:
 It prints per method and set: boxes, estimates made, the axis error at 50% and 90% (degrees, either
 way round), the share facing the right way (synthetic) or predicting the other corner (real), and the
 milliseconds per box.
+
+--calibration runs the model on the validation photos at CALIBRATION_LEVELS (the photo itself and
+relit copies, like the frames of a video in changing light), keeping every class score of each box
+(Detector.scored). On the unchanged photos it reports whether the top score is a calibrated probability
+of being right: accuracy, ECE (expected calibration error, 15 equal bins), Brier score and NLL (negative
+log-likelihood), raw and after Platt scaling and isotonic regression fitted on the first half of the
+photos and scored on the second. Then it fuses each labelled corner's reads across levels: the tracker's
+count vote, the sum of the reads' log scores (naive Bayes), and the sum of scores, giving the fused
+name's accuracy and, for the log-score fusion at full and half weight (tempered), its NLL.
+
+--nms reruns the model's raw predictions through non-maximum suppression variants (NMS_VARIANTS: IoU
+thresholds, class-agnostic or class-aware, Gaussian soft-NMS) and scores each like the brightness
+table, adding the labelled corners holding two boxes or more and the corners left without one. The
+detector keeps boxes down to SUSTAIN_CONFIDENCE, as read.py does.
 """
 from __future__ import annotations
 
@@ -563,6 +579,208 @@ def orientation_report(args: argparse.Namespace):
             csv.writer(f).writerows(lines)
 
 
+CALIBRATION_LEVELS = ("1", "0.6", "1.8", "gain1.6", "flat0.55")
+ECE_BINS = 15
+SCORE_FLOOR = 1e-4  # a class score below this counts as this, so no read rules a name out for good
+
+
+@dataclass
+class Read:
+    """One box matched to one labelled corner, at one level."""
+    image: int
+    corner: int        # the labelled corner's index in its image
+    truth: str
+    level: str
+    label: str
+    conf: float
+    scores: np.ndarray  # every class score, in CLASSES order
+
+
+def scored_reads(detector, data_yaml: Path, limit: int | None, levels=CALIBRATION_LEVELS) -> list[Read]:
+    """Every validation box matched to a labelled corner, with its class scores, at each level."""
+    reads = []
+    for image_index, (_, image, labels) in enumerate(val_samples(data_yaml, limit)):
+        for level in levels:
+            boxes = detector.scored(relight(image, level))
+            for label_index, box_index in match(labels, [det for det, _ in boxes]):
+                det, scores = boxes[box_index]
+                reads.append(Read(image_index, label_index, labels[label_index].name, level, det.label, det.conf,
+                                  scores))
+    return reads
+
+
+def calibration_metrics(conf: np.ndarray, right: np.ndarray) -> dict[str, float]:
+    """Accuracy, ECE over ECE_BINS equal bins, Brier score, and NLL of probabilities conf of being right."""
+    conf = np.clip(conf, 1e-6, 1 - 1e-6)
+    bins = np.minimum((conf * ECE_BINS).astype(int), ECE_BINS - 1)
+    ece = sum(abs(conf[bins == b].mean() - right[bins == b].mean()) * (bins == b).mean()
+              for b in range(ECE_BINS) if (bins == b).any())
+    return {"accuracy": float(right.mean()), "ECE": float(ece), "Brier": float(np.mean((conf - right) ** 2)),
+            "NLL": float(-np.mean(right * np.log(conf) + (1 - right) * np.log(1 - conf)))}
+
+
+def _logit(conf: np.ndarray) -> np.ndarray:
+    conf = np.clip(conf, 1e-6, 1 - 1e-6)
+    return np.log(conf / (1 - conf))
+
+
+def fit_platt(conf: np.ndarray, right: np.ndarray, steps: int = 50):
+    """Platt scaling: sigmoid(a * logit(conf) + b), fitted by Newton's method. Returns the mapping."""
+    x = _logit(conf)
+    a, b = 1.0, 0.0
+    for _ in range(steps):
+        p = 1 / (1 + np.exp(-(a * x + b)))
+        gradient = np.array([np.sum((p - right) * x), np.sum(p - right)])
+        w = p * (1 - p) + 1e-9
+        hessian = np.array([[np.sum(w * x * x), np.sum(w * x)], [np.sum(w * x), np.sum(w)]]) + 1e-6 * np.eye(2)
+        a, b = np.array([a, b]) - np.linalg.solve(hessian, gradient)
+    return lambda c: 1 / (1 + np.exp(-(a * _logit(c) + b)))
+
+
+def fit_isotonic(conf: np.ndarray, right: np.ndarray):
+    """Isotonic regression by pooling adjacent violators: the non-decreasing step function of conf nearest
+    the outcomes. Returns the mapping, interpolated between steps."""
+    order = np.argsort(conf)
+    blocks = []  # [mean, weight, first x]
+    for x, y in zip(conf[order], right[order].astype(float), strict=True):
+        blocks.append([y, 1.0, x])
+        while len(blocks) > 1 and blocks[-2][0] > blocks[-1][0]:
+            m2, w2, _ = blocks.pop()
+            m1, w1, x1 = blocks.pop()
+            blocks.append([(m1 * w1 + m2 * w2) / (w1 + w2), w1 + w2, x1])
+    knots, values = np.array([b[2] for b in blocks]), np.array([b[0] for b in blocks])
+    return lambda c: np.interp(c, knots, values)
+
+
+def fuse(reads: list[Read], method: str, weight: float = 1.0) -> tuple[str, np.ndarray | None]:
+    """The fused name of reads of one corner, and for log-score fusion the fused distribution.
+    vote: the most read name (the tracker's way), ties to the higher summed confidence. log: the sum of
+    weight times each read's log score, normalised (naive Bayes from a flat prior). sum: the summed scores."""
+    if method == "vote":
+        counts = Counter(read.label for read in reads)
+        best = max(counts, key=lambda name: (counts[name], sum(r.conf for r in reads if r.label == name)))
+        return best, None
+    stacked = np.vstack([read.scores for read in reads])
+    if method == "sum":
+        return CLASSES[int(np.argmax(stacked.sum(axis=0)))], None
+    logs = weight * np.log(np.clip(stacked, SCORE_FLOOR, 1)).sum(axis=0)
+    posterior = np.exp(logs - logs.max())
+    posterior /= posterior.sum()
+    return CLASSES[int(np.argmax(posterior))], posterior
+
+
+def calibration_report(reads: list[Read]) -> str:
+    """The calibration and fusion tables (see the module docstring)."""
+    plain = [read for read in reads if read.level == "1"]
+    lines = [f"{len(plain)} boxes on corners of {len({r.image for r in plain})} photos; mean sum of a box's "
+             f"class scores {np.mean([r.scores.sum() for r in plain]):.3f}", ""]
+    half = max(r.image for r in plain) // 2
+    fit = [r for r in plain if r.image <= half]
+    test = [r for r in plain if r.image > half]
+    conf_fit, right_fit = np.array([r.conf for r in fit]), np.array([r.label == r.truth for r in fit], float)
+    conf_test, right_test = np.array([r.conf for r in test]), np.array([r.label == r.truth for r in test], float)
+    table = [["confidence, second half", "accuracy", "ECE", "Brier", "NLL"]]
+    for name, mapping in (("raw", lambda c: c), ("Platt", fit_platt(conf_fit, right_fit)),
+                          ("isotonic", fit_isotonic(conf_fit, right_fit))):
+        m = calibration_metrics(mapping(conf_test), right_test)
+        table.append([name, f"{m['accuracy']:.3f}", f"{m['ECE']:.4f}", f"{m['Brier']:.4f}", f"{m['NLL']:.4f}"])
+    lines += [_aligned(table), ""]
+    reliability = [["raw confidence", "boxes", "right"]]
+    for low in (0.4, 0.5, 0.6, 0.7, 0.8, 0.9):
+        inside = [r for r in plain if low <= r.conf < low + 0.1]
+        if inside:
+            reliability.append([f"{low:.1f}-{low + 0.1:.1f}", str(len(inside)),
+                                f"{np.mean([r.label == r.truth for r in inside]):.3f}"])
+    lines += [_aligned(reliability), ""]
+    groups: dict = {}
+    for read in reads:
+        groups.setdefault((read.image, read.corner), []).append(read)
+    fused = [["fusion over levels", "corners", "accuracy", "NLL"]]
+    for name, method, weight in (("vote", "vote", 1.0), ("log scores", "log", 1.0),
+                                 ("log scores, tempered 0.5", "log", 0.5), ("sum of scores", "sum", 1.0)):
+        right, nll = [], []
+        for group in groups.values():
+            label, posterior = fuse(group, method, weight)
+            right.append(label == group[0].truth)
+            if posterior is not None:
+                nll.append(-math.log(max(posterior[CLASSES.index(group[0].truth)], 1e-12)))
+        fused.append([name, str(len(groups)), f"{np.mean(right):.4f}", f"{np.mean(nll):.3f}" if nll else "-"])
+    lines.append(_aligned(fused))
+    disagree = [g for g in groups.values() if len({r.label for r in g}) > 1]
+    lines.append(f"corners whose reads disagree: {len(disagree)} of {len(groups)}")
+    return "\n".join(lines)
+
+
+NMS_VARIANTS = (("agnostic", 0.3), ("agnostic", 0.5), ("agnostic", 0.7), ("agnostic", 0.9), ("class-aware", 0.7),
+                ("soft", 0.5))  # (kind, IoU threshold; for soft-NMS the Gaussian's sigma)
+
+
+def soft_nms(boxes: np.ndarray, scores: np.ndarray, sigma: float, floor: float) -> list[int]:
+    """Gaussian soft-NMS: take the best box, lower every other box's score by exp(-IoU^2 / sigma) with it,
+    and repeat; boxes whose score falls below floor are dropped. Returns the kept indices, best first."""
+    scores = scores.copy()
+    alive = list(np.nonzero(scores >= floor)[0])
+    kept = []
+    while alive:
+        best = max(alive, key=lambda i: scores[i])
+        kept.append(best)
+        alive.remove(best)
+        for i in alive:
+            scores[i] *= math.exp(-_iou(boxes[best], boxes[i]) ** 2 / sigma)
+        alive = [i for i in alive if scores[i] >= floor]
+    return kept
+
+
+def _iou(a: np.ndarray, b: np.ndarray) -> float:
+    w = max(0.0, min(a[2], b[2]) - max(a[0], b[0]))
+    h = max(0.0, min(a[3], b[3]) - max(a[1], b[1]))
+    inter = w * h
+    union = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter
+    return inter / union if union > 0 else 0.0
+
+
+def nms_variant(detector, raw, input_shape, frame_shape, kind: str, threshold: float) -> list[Detection]:
+    """The boxes one suppression variant keeps from a frame's raw predictions, in frame pixels."""
+    from ultralytics.utils import nms, ops
+    if kind == "soft":
+        rows = raw[0].T.float().cpu()
+        scores, classes = rows[:, 4:].max(dim=1)
+        boxes = ops.xywh2xyxy(rows[:, :4])
+        candidates = np.nonzero((scores >= detector.conf).numpy())[0]
+        kept = soft_nms(boxes[candidates].numpy(), scores[candidates].numpy(), threshold, detector.conf)
+        picked = candidates[kept]
+        xyxy, conf, cls = boxes[picked], scores[picked].numpy(), classes[picked].numpy()
+    else:
+        out = nms.non_max_suppression(raw, detector.conf, threshold, agnostic=kind == "agnostic", max_det=300)[0]
+        xyxy, conf, cls = out[:, :4], out[:, 4].cpu().numpy(), out[:, 5].cpu().numpy()
+    if len(conf) == 0:
+        return []
+    frame_boxes = detector.to_frame(xyxy, input_shape, frame_shape)
+    return [Detection(detector.model.names[int(c)], float(p), (x1 + x2) / 2, (y1 + y2) / 2, (x1, y1, x2, y2))
+            for (x1, y1, x2, y2), p, c in zip(frame_boxes, conf, cls, strict=True)]
+
+
+def nms_report(detector, data_yaml: Path, limit: int | None) -> str:
+    """Found, right, extra boxes, corners holding two boxes or more, and corners left without a box,
+    per suppression variant, over the validation photos."""
+    totals = {variant: Counter() for variant in NMS_VARIANTS}
+    for _, image, labels in val_samples(data_yaml, limit):
+        raw, input_shape = detector.raw_predictions(image)
+        for variant in NMS_VARIANTS:
+            dets = nms_variant(detector, raw, input_shape, image.shape, *variant)
+            found, right, extra = score(labels, dets)
+            doubled = sum(1 for label in labels
+                          if sum(math.dist((d.cx, d.cy), (label.cx, label.cy)) <= MATCH_FRACTION * max(label.w, label.h)
+                                 for d in dets) >= 2)
+            totals[variant].update(labelled=len(labels), found=found, right=right, extra=extra, doubled=doubled)
+    lines = [["NMS", "threshold", "labelled", "found %", "right %", "extra", "corners with 2+ boxes", "missed"]]
+    for (kind, threshold), t in totals.items():
+        lines.append([kind, f"{threshold:g}", str(t["labelled"]), f"{100 * t['found'] / t['labelled']:.2f}",
+                      f"{100 * t['right'] / t['labelled']:.2f}", str(t["extra"]), str(t["doubled"]),
+                      str(t["labelled"] - t["found"])])
+    return _aligned(lines)
+
+
 def _level_arg(text: str) -> str:
     try:
         parse_level(text)
@@ -591,6 +809,10 @@ def main():
     ap.add_argument("--orientation", action="store_true",
                     help="score the seed orientation methods instead (no detector): synthetic and real index boxes")
     ap.add_argument("--synthetic", type=int, default=400, help="with --orientation: synthetic index boxes to make")
+    ap.add_argument("--nms", action="store_true",
+                    help="score non-maximum suppression variants on the validation photos")
+    ap.add_argument("--calibration", action="store_true",
+                    help="score the model's confidence as a probability, and fusing reads across relit copies")
     args = ap.parse_args()
     try:
         settings.validate(settings)
@@ -602,6 +824,14 @@ def main():
 
     from cardReader.detector import Detector
     detector = Detector(args.model, args.imgsz, settings.CONFIDENCE, args.device, iou=settings.NMS_IOU)
+    if args.calibration:
+        print(calibration_report(scored_reads(detector, Path(args.data), args.limit)))
+        return
+    if args.nms:
+        live = Detector(args.model, args.imgsz, min(settings.SUSTAIN_CONFIDENCE, settings.CONFIDENCE), args.device,
+                        iou=settings.NMS_IOU)
+        print(nms_report(live, Path(args.data), args.limit))
+        return
     if args.confusions:
         list_confusions(args, detector)
         return
