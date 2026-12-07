@@ -643,9 +643,38 @@ camera was calibrated. Boxes are mapped into it before tracking, so a nudged
 camera leaves seats and cards where they were. Until calibration is applied,
 the reference view is the frame itself and nothing is mapped.
 
+To calibrate, open Settings and press Calibrate. The video pauses, a card
+template appears over it, and a toolbar opens under the video:
+
+1. Lay one card face up in view, with both corner indices showing.
+2. Drag the template over it. Turn it with the round knob above, and size it
+   with the corner squares, or type x, y, angle and scale.
+3. Press Snap. The template jumps onto the card's two corner boxes when they
+   fit; the seed rectangle turns solid.
+4. For a tilted camera, choose Perspective and drag each outline corner onto
+   the card's corners.
+5. Press Apply. Cancel leaves the calibration as it was.
+
+White is the card outline and yellow the corner rectangle. A solid line was
+measured on this table; a dashed one is assumed from the deck profile. Last
+good puts back the template last applied, even from an earlier session, and
+warns when the frame size or the cards' size no longer match.
+
+The modes in Settings:
+
+| Mode | What changes the calibration |
+|---|---|
+| Auto | The cards' measured size and tilt only |
+| Hybrid | The template is the base; the cards' size refines it by up to 10%. A bigger change holds it, shown amber in the status bar. |
+| Manual | Only the template |
+
+Lock stops every change, Apply included. Reset forgets the calibration.
+
 Calibration quality is the reprojection error, in pixels, always shown as a
 number. The word beside it follows fixed thresholds: good up to 3 px, check
-up to 8 px, poor above. Named camera profiles are saved in
+up to 8 px, poor above. A snap fits the two corners exactly, so its checks
+are shown instead: the two boxes' size ratio, the span against the deck
+profile, and how far the snap moved. The applied calibration is saved in
 `data/cameras.json`, which is not committed, like `seats.json`.
 
 ### Decks in the shoe

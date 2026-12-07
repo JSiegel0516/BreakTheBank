@@ -1380,3 +1380,35 @@ def test_a_one_deck_game_offers_no_double_count_in_the_mistake_popup():
     assert 'class="hint"' not in page.split("function openCardPopup")[1].split("function choose")[0]   # not a tip pill
     assert 'if (kind === "double" && oneDeckGame()) showFlash({ text: ONE_DECK_HINT, seconds: 2.5 });' in page
     assert 'const double = game.decks === 1 ? "\\u2013" : t.double;' in page          # the Game bar's tally
+
+
+def test_the_snapshot_gives_the_calibration_status_and_while_calibrating_the_template(reader):
+    calibration = snapshot_of(reader)["calibration"]
+    assert calibration["status"] == "hybrid, not calibrated" and calibration["short"] == "cal hybrid none"
+    assert calibration["modes"] == ["auto", "hybrid", "manual"] and calibration["session"] is None
+    reader.start_calibration()
+    session = snapshot_of(reader)["calibration"]["session"]
+    assert session["frame"] == [W, H] and session["tool"] == "editable" and session["tools"][0] == "locked"
+    assert session["pose"]["x"] == W / 2 and session["measured"] == {"seeds": False, "outline": False}
+    assert session["quality"] == {"rms": None, "anchors": 0, "of": 2, "model": "similarity", "checks": {},
+                                  "word": None}
+    json.dumps(session)
+    reader.calibration.base = reader.calibration.perspective = reader.calibrating.result()[0]
+    reader.calibration.quality, reader.calibration.locked = {"rms": 2.14, "anchors": 2, "of": 2}, True
+    calibration = snapshot_of(reader)["calibration"]
+    assert calibration["status"] == "hybrid, locked, 2.1 px error, 2 of 2 anchors, good"
+    assert calibration["short"] == "cal hybrid 2.1 px"
+
+
+def test_the_page_calibrates_from_settings_with_a_toolbar_and_a_template_over_the_video():
+    page = server_module.PAGE.read_text()
+    assert '<svg id="calibrationLayer"' in page and '<div id="calibrationBar" class="calbar"></div>' in page
+    assert 'data-calmode="${mode}"' in page and 'data-calibrate="start"' in page
+    assert 'data-action="calibration_lock"' in page and 'data-action="calibration_reset"' in page
+    for step in ("snap", "reset", "last_good", "cancel", "apply"):
+        assert f'data-calibrate="{step}"' in page
+    assert 'data-caltool="${tool}"' in page and 'do: "corners"' in page and 'do: "pose"' in page
+    for handle in ('data-handle="rotate"', "`scale-${i}`", "`corner-${i}`"):
+        assert handle in page
+    assert 'stroke="#fff"' in page and 'stroke="#ffdc00"' in page and "stroke-dasharray" in page
+    assert 'calibration.held ? " class=\\"alert\\"' in page                # amber in the status bar while held

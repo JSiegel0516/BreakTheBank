@@ -625,3 +625,39 @@ With about 10 boxes a frame, a homography registration adds under 0.1 ms per fra
 
 - Deploy: with the identity registration, behaviour is unchanged.
 - A camera moved by (30, 15) px keeps the same card at the same seat (`tests/test_reader.py`).
+
+## B-010: Phase 05 calibration template and automatic calibration (2026-12-07)
+
+### Algorithm and configuration
+
+TASK-056:
+
+- The calibration template, snapping by weighted Umeyama, and Perspective corners (`calibrationTemplate.py`).
+- Automatic and hybrid refinement from validated spans every 30 frames (`cameraModel.refine`).
+
+The scenes, `RECORD` and the environment are as in B-007.
+
+### Measurements
+
+| | main (TASK-055) | TASK-056 |
+|---|---|---|
+| `RECORD` events, 1 deck | duplicate 52, hidden 109, placed 129, removed 39, renamed 10, returned 11, round_over 11 | identical |
+| `RECORD` events, 2 decks | counted 1, duplicate 3, held 1, hidden 113, placed 133, removed 41, renamed 10, returned 11, round_over 11 | identical |
+| `RECORD` process ms per frame, 1 and 2 decks | mean 0.19, p95 0.39 | mean 0.18 and 0.20, p95 0.38 and 0.42 |
+
+Automatic calibration on `RECORD` (2 decks, Auto mode forced in a scratch replay):
+
+- 285 refinements; the last used a median span of 284.9 px and the plane 277.1 + 0.0045 x px.
+- The perspective is a homography. Its span matches the plane to 0.1 px at 10%, 50% and 90% of the width
+  (278.7, 285.7 and 292.7 px).
+- A first-order version (w equal to the span) was off by up to 3% at the edges and was replaced.
+
+Snapping, on synthetic boxes (`tests/test_calibration_template.py`):
+
+- A template laid 15 px and 5° off, 10% too big, snaps to the card's pose exactly.
+- An identical card outside the search circles is never used.
+- Boxes of different sizes, or too far apart for a calibrated `span_per_index`, are refused.
+
+### Deployment recommendation
+
+- Deploy: calibration is opt-in, tracking is unchanged, and the template was checked in a headless browser.

@@ -5,12 +5,14 @@ Three coordinate spaces (cardGeometry has card-local space):
     image      pixels of the frame as it arrives (after read.py's turn)
     reference  pixels of the frame as it was when calibration was applied: the tracker, the seat zones and
                every pixel threshold work here, so a nudged camera does not move the table under them
-    table      the table plane in millimetres, when a perspective calibration exists
+    table      the table plane in card units (seed diagonals of the card profile, which holds no physical size),
+               centred on the reference card, when a perspective calibration exists
 
 and two transforms between them, each a Similarity, Affine or Homography:
 
     registration  image -> reference (identity until camera motion is measured, see sceneRegistration.py)
-    perspective   reference -> table (from the template on a reference card, or a larger known rectangle)
+    perspective   reference -> table (from the template on a reference card, see calibrationTemplate.py, or
+                  automatically from the cards' validated spans, see refine)
 
     fit = choose_model(src, dst)            # the simplest model the points support (see choose_model)
     calibration = Calibration()             # uncalibrated: identity registration, no perspective
@@ -41,6 +43,8 @@ MODEL_GAIN = 0.7      # a more general model is chosen only if its RMS error is 
 MODEL_GAIN_PX = 0.5   # ... and lower by at least this many pixels
 SPARE_POINTS = 2      # points beyond a model's minimum before choose_model may pick it: an exact fit proves nothing
 QUALITY_PX = {"good": 3.0, "check": 8.0}  # RMS reprojection error at or under these is good, else check, else poor
+CALIBRATION_MODES = ("auto", "hybrid", "manual")
+REFINE_LIMIT = 0.10   # hybrid: how far the measured span may differ from the manual base's before refining is held
 
 
 @dataclass(frozen=True)
@@ -82,6 +86,31 @@ def as_matrix(transform: Transform) -> np.ndarray:
     c, s = math.cos(transform.rotation), math.sin(transform.rotation)
     k = transform.scale
     return np.array([[k * c, -k * s, transform.tx], [k * s, k * c, transform.ty], [0.0, 0.0, 1.0]])
+
+
+def invert(transform: Transform) -> Transform:
+    """The inverse transform, of the same kind."""
+    if isinstance(transform, Similarity):
+        scale, rotation = 1 / transform.scale, -transform.rotation
+        c, s = math.cos(rotation), math.sin(rotation)
+        tx, ty = transform.tx, transform.ty
+        return Similarity(scale, rotation, -scale * (c * tx - s * ty), -scale * (s * tx + c * ty))
+    return _of_kind(transform, np.linalg.inv(as_matrix(transform)))
+
+
+def scaled(transform: Transform, factor: float) -> Transform:
+    """The transform followed by a uniform scale about the origin, of the same kind."""
+    matrix = as_matrix(transform)
+    matrix[:2] *= factor
+    return _of_kind(transform, matrix)
+
+
+def units_per_pixel(transform: Transform, x: float, y: float) -> float:
+    """The transform's local scale at (x, y): the mean length one pixel along x and along y maps to."""
+    origin = np.array(transform.forward(x, y))
+    along_x = np.linalg.norm(np.array(transform.forward(x + 1, y)) - origin)
+    along_y = np.linalg.norm(np.array(transform.forward(x, y + 1)) - origin)
+    return float((along_x + along_y) / 2)
 
 
 def model_of(transform: Transform) -> str:
@@ -190,15 +219,22 @@ def quality_word(rms_px: float) -> str:
 class Calibration:
     """The camera layers of a session (card geometry stays in cardProfiles.yaml, named here).
 
-    mode: auto, hybrid or manual. locked: no automatic change. registration: image -> reference.
-    perspective: reference -> table millimetres, or None. last_good: the last applied state, for recovery."""
+    mode: auto, hybrid or manual (CALIBRATION_MODES). locked: no automatic change. registration: image -> reference.
+    perspective: reference -> table card units, or None. base: the manual perspective hybrid refines from,
+    or None. template: the template's pose ([x, y, span, rotation]) and Perspective corners when applied.
+    quality: the applied template's measured error (see calibrationTemplate.CalibrationSession.quality).
+    held: hybrid refinement was refused by its gate (REFINE_LIMIT). last_good: the last applied state, as
+    to_dict gives it, for recovery."""
     mode: str = "hybrid"
     locked: bool = False
     card_profile: str = ""
     reference_size: tuple[int, int] | None = None
     registration: Transform = IDENTITY
     perspective: Transform | None = None
+    base: Transform | None = None
+    template: dict | None = None
     quality: dict = field(default_factory=dict)
+    held: bool = False
     last_good: dict | None = None
 
     @property
@@ -223,17 +259,62 @@ class Calibration:
         box = (min(xs), min(ys), max(xs), max(ys)) if any(det.box) else det.box
         return replace(det, cx=cx, cy=cy, box=box)
 
+    @property
+    def calibrated(self) -> bool:
+        return self.perspective is not None
+
     def to_dict(self) -> dict:
         return {"mode": self.mode, "locked": self.locked, "card_profile": self.card_profile,
                 "reference_size": list(self.reference_size) if self.reference_size else None,
-                "perspective": transform_to_dict(self.perspective), "quality": self.quality}
+                "perspective": transform_to_dict(self.perspective), "base": transform_to_dict(self.base),
+                "template": self.template, "quality": self.quality}
 
     @classmethod
     def from_dict(cls, data: dict) -> Calibration:
         size = data.get("reference_size")
         return cls(mode=data.get("mode", "hybrid"), locked=bool(data.get("locked", False)),
                    card_profile=data.get("card_profile", ""), reference_size=tuple(size) if size else None,
-                   perspective=transform_from_dict(data.get("perspective")), quality=dict(data.get("quality", {})))
+                   perspective=transform_from_dict(data.get("perspective")), base=transform_from_dict(data.get("base")),
+                   template=data.get("template"), quality=dict(data.get("quality", {})))
+
+
+def refine(calibration: Calibration, estimate, centre: tuple[float, float]) -> str | None:
+    """Update the perspective from the cards' span on the table (a spanModel.SpanEstimate), by mode.
+
+    Only validated spans (from the tracker's own cards, never unvalidated same-name pairs) count, and a locked
+    or manual calibration never changes. auto, or hybrid with no manual base: the perspective becomes
+    auto_perspective. hybrid with a manual base: the base is rescaled to the span measured at `centre` when
+    that is within REFINE_LIMIT of the base's, else the calibration is held (unchanged, `held` set).
+    Returns "auto", "refined", "held", or None when nothing was done."""
+    if calibration.locked or calibration.mode == "manual" or estimate is None or not estimate.validated:
+        return None
+    if calibration.mode == "auto" or calibration.base is None:
+        calibration.perspective, calibration.held = auto_perspective(estimate, centre), False
+        return "auto"
+    expected = 1 / units_per_pixel(calibration.base, *centre)
+    ratio = estimate.at(*centre) / expected
+    if abs(ratio - 1) > REFINE_LIMIT:
+        calibration.held = True
+        return "held"
+    calibration.perspective, calibration.held = scaled(calibration.base, 1 / ratio), False
+    return "refined"
+
+
+def auto_perspective(estimate, centre: tuple[float, float]) -> Transform:
+    """Reference -> table from the measured span alone, centred on `centre`, where 1 table unit is the span there.
+
+    With the span model's tilt plane (span = a + b x + c y) it is the homography q = k (p - centre) / w,
+    w = 1 + g . (p - centre). Its linear scale is k / w^1.5 (the Jacobian's determinant is k^2 / w^3), so
+    span(p) = w^1.5 / k: k = 1 / span(centre) and, to first order, g = (2/3) (b, c) / span(centre). Without a
+    plane it is a similarity of scale 1 / median. Rotation is unknown, so the table axes follow the image's."""
+    cx, cy = centre
+    if estimate.plane is None:
+        k = 1 / estimate.median
+        return Similarity(k, 0.0, -k * cx, -k * cy)
+    _, b, c = estimate.plane
+    span = estimate.at(cx, cy)
+    k, g1, g2 = 1 / span, 2 * b / (3 * span), 2 * c / (3 * span)
+    return Homography(((k, 0.0, -k * cx), (0.0, k, -k * cy), (g1, g2, 1 - g1 * cx - g2 * cy)))
 
 
 def transform_to_dict(transform: Transform | None) -> dict | None:
@@ -324,6 +405,15 @@ def _normaliser(points: np.ndarray) -> np.ndarray:
         raise ValueError("the points coincide")
     k = math.sqrt(2) / spread
     return np.array([[k, 0, -k * centre[0]], [0, k, -k * centre[1]], [0, 0, 1]])
+
+
+def _of_kind(transform: Transform, matrix: np.ndarray) -> Transform:
+    """matrix as a transform of the same kind as `transform`."""
+    if isinstance(transform, Homography):
+        return Homography(tuple(tuple(float(v) for v in row) for row in matrix / matrix[2, 2]))
+    if isinstance(transform, Affine):
+        return Affine(tuple(tuple(float(v) for v in row) for row in matrix[:2]))
+    return transform_from_dict({"model": "similarity", "matrix": matrix.tolist()})
 
 
 def _apply(matrix: np.ndarray, x: float, y: float) -> tuple[float, float]:

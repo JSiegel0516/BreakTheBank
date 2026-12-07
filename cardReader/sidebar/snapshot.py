@@ -28,6 +28,9 @@ Reader.merge_cards instead of pressing M, which starts typing the numbers.
 A key typed on the page posts "key" with the key's name (its KeyboardEvent.key), which
 read.page_key_code turns into a key code. The video's size buttons post
 "stream_scale" with a STREAM_SCALES name, for read.VideoStream.
+The Calibration row and the toolbar under the video post "calibrate" with "do" (start, pose, corners,
+tool, snap, reset, last_good, cancel, apply), "calibration_mode" with "mode", "calibration_lock",
+and "calibration_reset", for read.calibrate and the Reader's calibration methods.
 
 Each entry of the keys list names its group (KEY_GROUPS): table, overlay, image,
 camera, or more (E, S). The page shows each group's keys side by side on one row.
@@ -51,6 +54,8 @@ from ..blackjack import (
     stand_odds,
     stood_odds,
 )
+from ..calibrationTemplate import SEARCH_SHARE, TOOLS
+from ..cameraModel import CALIBRATION_MODES, quality_word
 from ..deck import SUITS
 from ..hud import EDIT_HELP, GRID_RANKS, KEY_LIST, DealtCards, count_cue, seat_title
 from ..reader import Reader
@@ -133,6 +138,7 @@ def build_snapshot(reader: Reader, *, fps: float, stage_ms: dict[str, float], no
     editing: None, or while zones are edited (key E) what the page needs to send drags and preview them
     (_editing): the frame's [width, height], the editor's handle radius, and each zone's corners, all
     in pixels of the turned frame.
+    calibration: the Settings row and status-bar item, and while calibrating the template (_calibration).
     """
     count = reader.count
     dealt = DealtCards.from_tracker(reader.tracker)
@@ -161,6 +167,7 @@ def build_snapshot(reader: Reader, *, fps: float, stage_ms: dict[str, float], no
         "portrait": reader.layout.height > reader.layout.width,
         "edit_help": EDIT_HELP if reader.editor.active else [],
         "editing": _editing(reader),
+        "calibration": _calibration(reader),
         "keys": [_key(key, label) for key, label in KEY_LIST],
         "preprocess": reader.preprocess,
         "showing_raw": showing_raw,
@@ -241,6 +248,63 @@ def _editing(reader: Reader) -> dict | None:
         "radius": editor.handle_radius(),
         "zones": [{"seat": seat.name, "points": [[round(v, 1) for v in reader.calibration.to_image(x, y)]
                                                  for x, y in seat.polygon.tolist()]} for seat in layout.seats],
+    }
+
+
+def _calibration(reader: Reader) -> dict:
+    """The calibration's "mode" (of "modes"), "locked", "held", "status" for Settings (e.g. "hybrid, locked,
+    2.1 px error, 2 of 2 anchors, good"), "short" for the status bar (e.g. "cal hybrid 2.1 px"), and "session":
+    None, or while calibrating what the page draws the template from: the frame's [width, height], the tool
+    (of "tools"), the profile's shape in seed diagonals, the "pose" (centre and span in image pixels, rotation
+    in radians), the Perspective "corners", the anchors' "search" radius as a share of the span, which parts
+    are "measured" (drawn solid), the template's "quality", and the last "snap"."""
+    cal = reader.calibration
+    rms = cal.quality.get("rms")
+    if cal.base is not None:
+        error = f"{rms:.1f} px error" if rms is not None else "error not measured"
+        anchors = f"{cal.quality.get('anchors', 0)} of {cal.quality.get('of', 2)} anchors"
+        word = [quality_word(rms)] if rms is not None else []
+        detail = [error, anchors, *word]
+        short = f"cal {cal.mode} {rms:.1f} px" if rms is not None else f"cal {cal.mode}"
+    elif cal.calibrated:
+        detail, short = ["from card spans"], f"cal {cal.mode} spans"
+    else:
+        detail, short = ["not calibrated"], f"cal {cal.mode} none"
+    flags = ["locked"] if cal.locked else []
+    flags += ["held"] if cal.held else []
+    return {
+        "mode": cal.mode,
+        "modes": list(CALIBRATION_MODES),
+        "locked": cal.locked,
+        "held": cal.held,
+        "status": ", ".join([cal.mode, *flags, *detail]),
+        "short": short,
+        "session": _calibration_session(reader),
+    }
+
+
+def _calibration_session(reader: Reader) -> dict | None:
+    session = reader.calibrating
+    if session is None:
+        return None
+    profile, pose = session.profile, session.pose
+    quality = session.quality()
+    quality["word"] = quality_word(quality["rms"]) if quality["rms"] is not None else None
+    snapped = session.snapped
+    return {
+        "frame": list(session.frame_size),
+        "tool": session.tool,
+        "tools": list(TOOLS),
+        "profile": {"name": profile.name, "seed_width": profile.seed_width, "seed_height": profile.seed_height,
+                    "card_width": profile.card_width, "card_height": profile.card_height},
+        "pose": {"x": round(pose.x, 1), "y": round(pose.y, 1), "span": round(pose.span, 1),
+                 "rotation": round(pose.rotation, 4)},
+        "corners": [[round(v, 1) for v in corner] for corner in session.corners] if session.corners else None,
+        "search": SEARCH_SHARE,
+        "measured": dict(session.measured),
+        "quality": quality,
+        "snap": None if snapped is None else {"label": snapped.label, "fits": snapped.fits,
+                                              "reason": snapped.reason, "checks": snapped.checks},
     }
 
 

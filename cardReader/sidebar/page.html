@@ -98,6 +98,22 @@
   }
   .edithelp:empty { display: none; }
   .edithelp b { margin-right: .6rem; color: var(--badge); }
+  /* calibration: the template over the paused frame, and its toolbar under the video */
+  #calibrationLayer { position: absolute; left: 0; top: 0; width: 0; height: 0; pointer-events: none; overflow: visible; }
+  #calibrationLayer [data-handle] { pointer-events: all; cursor: grab; }
+  #calibrationLayer [data-handle="move"] { cursor: move; }
+  .app.calibrating #videoFeed { outline: 3px solid #fff; }
+  .calbar {
+    display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .8rem;
+    margin-top: .6rem; padding: .4rem .8rem; border: 2px solid #fff; border-radius: .5rem; background: var(--panel);
+  }
+  .calbar:empty { display: none; }
+  .calbar b { color: #fff; }
+  .calbar .group { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem; }
+  .calbar input { width: 4.6rem; font: inherit; color: var(--text); background: var(--well);
+    border: 1px solid var(--line); border-radius: .3rem; padding: .15rem .3rem; }
+  .calbar .quality { color: var(--grey); font-variant-numeric: tabular-nums; }
+  .calbar .apply { background: var(--badge); border-color: var(--badge); color: #000; font-weight: 700; }
   /* The Stream bar: the video's size, Edit zones, and the turn arrows, then the View row of toggles */
   .streambar {
     grid-area: stream; display: flex; flex-direction: column; gap: .4rem;
@@ -114,7 +130,7 @@
   }
   .picks button, #settingsPanel .picks button { min-width: 2.2rem; }
   .streambar button:hover, .toolbar button:hover, #settingsPanel button:hover { border-color: var(--badge); }
-  .streambar button.current, .toolbar button.current, #settingsPanel button.current {
+  .streambar button.current, .toolbar button.current, #settingsPanel button.current, .calbar button.current {
     background: var(--badge); border-color: var(--badge); color: #000; font-weight: 700;
   }
   .streambar button:disabled, #settingsPanel button:disabled { opacity: .45; cursor: default; border-color: var(--line); }
@@ -562,8 +578,9 @@
 <div class="app">
 <div class="stage">
   <div id="video">
-    <div class="picture"><img id="videoFeed" alt="Live camera view" draggable="false"><svg id="zonePreview" aria-hidden="true"></svg></div>
+    <div class="picture"><img id="videoFeed" alt="Live camera view" draggable="false"><svg id="zonePreview" aria-hidden="true"></svg><svg id="calibrationLayer" aria-label="Calibration template"></svg></div>
     <div id="editHelp" class="edithelp"></div>
+    <div id="calibrationBar" class="calbar"></div>
   </div>
   <div id="streamBody" class="streambar"></div>
   <section id="deck"><h2>CARDS LEFT</h2><div id="deckBody"></div></section>
@@ -1108,7 +1125,26 @@
       + `<div class="row"><span class="lbl">Camera</span>${source}<span class="picks">${cameras.join("")}</span>`
       + `<button data-action="reconnect" title="Reopen this camera (C)">Retry</button>`
       + `<button data-action="next_camera" title="The next camera that opens (Shift+C)">Next</button></div>`
+      + renderCalibrationRow(snapshot.calibration)
       + `<div class="row"><button data-action="quit" title="Quit the reader (Q)">Quit reader</button></div>`;
+  }
+
+  // The Calibration row: the mode (Auto, Hybrid, Manual; the current one lit), Calibrate, Lock (lit while
+  // locked) and Reset, then the status in measured numbers.
+  const CAL_MODE_TIPS = {
+    auto: "Scale and tilt from the cards' validated spans only",
+    hybrid: "A manual calibration as the base, refined only within limits",
+    manual: "Only the template: never changed automatically",
+  };
+  function renderCalibrationRow(calibration) {
+    const modes = calibration.modes.map((mode) => `<button data-calmode="${mode}"`
+      + `${mode === calibration.mode ? " class=\"current\"" : ""} title="${CAL_MODE_TIPS[mode]}">${sentence(mode)}</button>`);
+    return `<div class="row"><span class="lbl">Calibration</span><span class="picks">${modes.join("")}</span>`
+      + `<button data-calibrate="start" title="Lay a card template over one card on a paused frame">Calibrate</button>`
+      + `<button data-action="calibration_lock"${calibration.locked ? " class=\"current\"" : ""}`
+      + ` aria-pressed="${calibration.locked}" title="Locked: nothing changes the calibration automatically">Lock</button>`
+      + `<button data-action="calibration_reset" title="Forget the calibration">Reset</button></div>`
+      + `<div class="row"><span class="lbl"></span><span class="${calibration.held ? "alert" : "lbl"}">${esc(calibration.status)}</span></div>`;
   }
 
   // The key cheat sheet: every key by group, then the page's own keys.
@@ -1220,6 +1256,9 @@
       parts.push(`<span>Prep ${esc(snapshot.preprocess)} ${t.preprocess_ms.toFixed(1)} ms</span>`);
       if (snapshot.stream.size) parts.push(`<span>Stream ${t.stream_ms.toFixed(1)} ms</span>`);
       if (snapshot.showing_raw) parts.push(`<span>Showing raw</span>`);
+      const calibration = snapshot.calibration;
+      parts.push(`<span${calibration.held ? " class=\"alert\" title=\"Calibration held: the cards no longer match it\"" : ""}>`
+        + `${esc(calibration.short)}</span>`);
     }
     if (flash) parts.push(`<span class="flash">${esc(flash)}</span>`);
     return parts.join("");
@@ -1242,6 +1281,10 @@
     setHtml("streamBody", `<div class="barrow">${renderStream(latest.stream, Boolean(latest.editing))}</div>`
       + `<div class="barrow">${renderView(latest)}</div>`);
     setHtml("editHelp", renderEditHelp(latest));
+    const session = latest.calibration.session;
+    if (!calibrationBar.contains(document.activeElement)) setHtml("calibrationBar", renderCalibrationBar(session));
+    document.querySelector(".app").classList.toggle("calibrating", Boolean(session));
+    drawTemplate();
     document.querySelector(".app").classList.toggle("editing", Boolean(latest.editing));
     document.querySelector(".app").classList.toggle("gaming", gameRunning());
     if (!startingGame) setHtml("gameBody", renderGame(latest.game));
@@ -1576,6 +1619,220 @@
     if (latest && latest.editing) event.preventDefault();   // a right-click edits instead
   });
 
+  // Calibration (latest.calibration.session, snapshot._calibration). While calibrating, the video holds the
+  // frame calibration started on and the template is drawn over it from the card profile (in seed diagonals)
+  // and its pose: the card outline in white, the seed rectangle and its diagonal in yellow, each solid where
+  // measured on this table and dashed where assumed; round anchor handles with their search circles; in
+  // Editable mode a rotate knob above and scale squares at the outline's corners, in Perspective mode a square
+  // on each corner to move on its own. A drag is drawn at once and sent on release (calibrate, do=pose or
+  // do=corners); the drawn draft stays until the reader's snapshot matches it, or a second.
+  const calibrationBar = document.getElementById("calibrationBar");
+  const calLayer = document.getElementById("calibrationLayer");
+  let calDrag = null;    // {handle, start: [x, y], pose, corners}
+  let calDraft = null;   // {pose, corners, releasedAt}: the template being dragged, until the reader catches up
+
+  const QUALITY_WORDS = { good: "good", check: "check", poor: "poor" };
+  function renderCalibrationBar(session) {
+    if (!session) return "";
+    const tools = session.tools.map((tool) => `<button data-caltool="${tool}"`
+      + `${tool === session.tool ? " class=\"current\"" : ""}>${sentence(tool)}</button>`);
+    const pose = session.pose;
+    const field = (name, label, value, title) => `<label title="${title}">${label} <input data-pose="${name}"`
+      + ` type="number" step="any" value="${value}"${session.tool === "editable" ? "" : " disabled"}></label>`;
+    const quality = session.quality;
+    const measured = quality.rms === null ? `${quality.anchors} of ${quality.of} anchors found`
+      : `${quality.rms.toFixed(1)} px error, ${quality.anchors} of ${quality.of} anchors, ${QUALITY_WORDS[quality.word]}`;
+    const snap = session.snap;
+    let snapText = "";
+    if (snap && !snap.label) snapText = ` · snap: ${esc(snap.reason)}`;
+    else if (snap) {
+      const c = snap.checks;
+      const span = c.span_ratio === null ? "span unmeasured" : `span ratio ${c.span_ratio.toFixed(2)}`;
+      snapText = ` · snap ${esc(snap.label)}: size ratio ${c.size_ratio.toFixed(2)}, ${span},`
+        + ` moved ${c.moved_px.toFixed(0)} px${snap.fits ? "" : ` (${esc(snap.reason)})`}`;
+    }
+    return `<b>CALIBRATE</b><span class="group">${tools.join("")}</span>`
+      + `<span class="group"><button data-calibrate="snap" title="Fit the template to the card's two corner boxes">Snap</button>`
+      + `<button data-calibrate="reset" title="Back to the default template">Reset</button>`
+      + `<button data-calibrate="last_good" title="The last calibration applied">Last good</button></span>`
+      + `<span class="group">${field("x", "x", pose.x, "Centre, pixels")}${field("y", "y", pose.y, "Centre, pixels")}`
+      + `${field("angle", "angle", (pose.rotation * 180 / Math.PI).toFixed(1), "Degrees, clockwise")}`
+      + `${field("span", "scale", pose.span, "The seed diagonal in pixels")}</span>`
+      + `<span class="quality">${measured}${snapText}</span>`
+      + `<span class="group"><button data-calibrate="cancel">Cancel</button>`
+      + `<button class="apply" data-calibrate="apply" title="Use this calibration">Apply</button></span>`;
+  }
+  calibrationBar.addEventListener("click", (event) => {
+    const button = event.target.closest("button");
+    if (!button) return;
+    if (button.dataset.caltool) postAction({ action: "calibrate", do: "tool", tool: button.dataset.caltool });
+    else if (button.dataset.calibrate) postAction({ action: "calibrate", do: button.dataset.calibrate });
+  });
+  calibrationBar.addEventListener("change", (event) => {
+    if (!event.target.dataset.pose) return;
+    const value = (name) => Number(calibrationBar.querySelector(`[data-pose="${name}"]`).value);
+    const pose = { x: value("x"), y: value("y"), span: value("span"), rotation: value("angle") * Math.PI / 180 };
+    if (Object.values(pose).every(Number.isFinite) && pose.span > 0) sendPose(pose);
+  });
+
+  function sendPose(pose) {
+    postAction({ action: "calibrate", do: "pose", x: String(pose.x), y: String(pose.y), span: String(pose.span),
+                 rotation: String(pose.rotation) });
+  }
+
+  // Card-local (seed diagonals) -> frame pixels: the pose's similarity, or the homography through the corners.
+  function cardMap(pose) {
+    const c = Math.cos(pose.rotation), s = Math.sin(pose.rotation);
+    return ([x, y]) => [pose.x + pose.span * (c * x - s * y), pose.y + pose.span * (s * x + c * y)];
+  }
+  function outlineLocal(profile) {
+    const w = profile.card_width / 2, h = profile.card_height / 2;
+    return [[-w, -h], [w, -h], [w, h], [-w, h]];
+  }
+  // The homography taking four points onto four others (h33 = 1), or null when they are degenerate.
+  function homography(src, dst) {
+    const rows = [];
+    src.forEach(([x, y], i) => {
+      const [u, v] = dst[i];
+      rows.push([x, y, 1, 0, 0, 0, -u * x, -u * y, u]);
+      rows.push([0, 0, 0, x, y, 1, -v * x, -v * y, v]);
+    });
+    for (let col = 0; col < 8; col++) {   // Gaussian elimination with partial pivoting
+      let pivot = col;
+      for (let r = col + 1; r < 8; r++) if (Math.abs(rows[r][col]) > Math.abs(rows[pivot][col])) pivot = r;
+      if (Math.abs(rows[pivot][col]) < 1e-12) return null;
+      [rows[col], rows[pivot]] = [rows[pivot], rows[col]];
+      for (let r = 0; r < 8; r++) {
+        if (r === col) continue;
+        const k = rows[r][col] / rows[col][col];
+        for (let c = col; c < 9; c++) rows[r][c] -= k * rows[col][c];
+      }
+    }
+    const h = rows.map((row, i) => row[8] / row[i]);
+    return ([x, y]) => {
+      const w = h[6] * x + h[7] * y + 1;
+      return [(h[0] * x + h[1] * y + h[2]) / w, (h[3] * x + h[4] * y + h[5]) / w];
+    };
+  }
+  function templateMap(session, draft) {
+    const map = draft.corners ? homography(outlineLocal(session.profile), draft.corners) : null;
+    return map || cardMap(draft.pose);
+  }
+
+  function drawTemplate() {
+    const session = latest && latest.calibration.session;
+    const rect = session ? pictureRect() : null;
+    if (!rect) {
+      calLayer.innerHTML = "";
+      return;
+    }
+    const holder = picture.getBoundingClientRect();
+    Object.assign(calLayer.style, {
+      left: `${rect.left - holder.left}px`, top: `${rect.top - holder.top}px`,
+      width: `${rect.width}px`, height: `${rect.height}px`,
+    });
+    const width = session.frame[0];
+    const perPixel = width / rect.width;   // frame pixels per page pixel: handles keep their page size
+    calLayer.setAttribute("viewBox", `0 0 ${width} ${width * rect.height / rect.width}`);
+    const draft = calDraft || { pose: session.pose, corners: session.corners };
+    const map = templateMap(session, draft);
+    const profile = session.profile;
+    const sw = profile.seed_width / 2, sh = profile.seed_height / 2;
+    const outline = outlineLocal(profile).map(map);
+    const seeds = [[-sw, -sh], [sw, -sh], [sw, sh], [-sw, sh]].map(map);
+    const anchors = [seeds[0], seeds[2]];
+    const span = Math.hypot(anchors[1][0] - anchors[0][0], anchors[1][1] - anchors[0][1]);
+    const dash = (measured) => (measured ? "" : ` stroke-dasharray="${8 * perPixel} ${6 * perPixel}"`);
+    const points = (list) => list.map((point) => point.join(",")).join(" ");
+    const line = `vector-effect="non-scaling-stroke" fill="none"`;
+    const editable = session.tool === "editable", perspective = session.tool === "perspective";
+    const handle = (session.tool === "locked") ? "" : " data-handle=\"move\"";
+    let svg = `<polygon points="${points(outline)}" fill="rgba(255, 255, 255, .06)" stroke="#fff" stroke-width="2.5"`
+      + ` vector-effect="non-scaling-stroke"${dash(session.measured.outline)}${perspective ? "" : handle}/>`
+      + `<polygon points="${points(seeds)}" stroke="#ffdc00" stroke-width="2.5" ${line}${dash(session.measured.seeds)}/>`
+      + `<line x1="${anchors[0][0]}" y1="${anchors[0][1]}" x2="${anchors[1][0]}" y2="${anchors[1][1]}"`
+      + ` stroke="#ffdc00" stroke-width="1.5" ${line}${dash(session.measured.seeds)}/>`;
+    for (const [x, y] of anchors) {
+      svg += `<circle cx="${x}" cy="${y}" r="${session.search * span}" stroke="#fff" stroke-opacity=".5"`
+        + ` stroke-width="1" ${line} stroke-dasharray="${3 * perPixel} ${4 * perPixel}"/>`
+        + `<circle cx="${x}" cy="${y}" r="${6 * perPixel}" fill="#ffdc00" stroke="#000" stroke-width="1.5"`
+        + ` vector-effect="non-scaling-stroke"${editable ? " data-handle=\"move\"" : ""}/>`;
+    }
+    const square = (x, y, name) => `<rect x="${x - 6 * perPixel}" y="${y - 6 * perPixel}" width="${12 * perPixel}"`
+      + ` height="${12 * perPixel}" fill="#fff" stroke="#000" stroke-width="1.5" vector-effect="non-scaling-stroke"`
+      + ` data-handle="${name}"/>`;
+    if (editable) {
+      outline.forEach(([x, y], i) => { svg += square(x, y, `scale-${i}`); });
+      const top = map([0, -profile.card_height / 2]);
+      const knob = map([0, -profile.card_height / 2 - 0.3]);
+      svg += `<line x1="${top[0]}" y1="${top[1]}" x2="${knob[0]}" y2="${knob[1]}" stroke="#fff" stroke-width="1.5" ${line}/>`
+        + `<circle cx="${knob[0]}" cy="${knob[1]}" r="${8 * perPixel}" fill="#fff" stroke="#000" stroke-width="1.5"`
+        + ` vector-effect="non-scaling-stroke" data-handle="rotate"><title>Rotate</title></circle>`;
+    }
+    if (perspective) outline.forEach(([x, y], i) => { svg += square(x, y, `corner-${i}`); });
+    calLayer.innerHTML = svg;
+  }
+
+  // A released draft stays until the reader's template matches it, so the snapshot has caught up, or a second.
+  function settleTemplate() {
+    if (!calDraft || !calDraft.releasedAt) return;
+    const session = latest.calibration.session;
+    const near = (a, b) => Math.abs(a - b) < 0.5;
+    const caughtUp = session && (calDraft.corners
+      ? JSON.stringify(session.corners) === JSON.stringify(calDraft.corners.map((p) => p.map((v) => Math.round(v * 10) / 10)))
+      : near(session.pose.x, calDraft.pose.x) && near(session.pose.y, calDraft.pose.y)
+        && near(session.pose.span, calDraft.pose.span) && Math.abs(session.pose.rotation - calDraft.pose.rotation) < 1e-3);
+    if (!session || caughtUp || performance.now() - calDraft.releasedAt > 1000) calDraft = null;
+  }
+
+  calLayer.addEventListener("pointerdown", (event) => {
+    const session = latest && latest.calibration.session;
+    const name = event.target.dataset && event.target.dataset.handle;
+    const rect = session && name ? pictureRect() : null;
+    if (!rect || event.button !== 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    calLayer.setPointerCapture(event.pointerId);
+    const pose = { ...session.pose };
+    const corners = session.corners && session.corners.map((point) => point.slice());
+    calDrag = { handle: name, start: calPoint(event, rect, session), pose, corners };
+    calDraft = { pose: { ...pose }, corners: corners && corners.map((point) => point.slice()) };
+  });
+  calLayer.addEventListener("pointermove", (event) => {
+    const session = latest && latest.calibration.session;
+    const rect = calDrag && session ? pictureRect() : null;
+    if (!rect) return;
+    const [x, y] = calPoint(event, rect, session);
+    const { handle, start, pose } = calDrag;
+    const angle = (px, py) => Math.atan2(py - pose.y, px - pose.x);
+    if (handle === "move") {
+      calDraft.pose = { ...pose, x: pose.x + x - start[0], y: pose.y + y - start[1] };
+    } else if (handle === "rotate") {
+      calDraft.pose = { ...pose, rotation: pose.rotation + angle(x, y) - angle(...start) };
+    } else if (handle.startsWith("scale-")) {
+      const ratio = Math.hypot(x - pose.x, y - pose.y) / Math.max(Math.hypot(start[0] - pose.x, start[1] - pose.y), 1);
+      calDraft.pose = { ...pose, span: Math.max(pose.span * ratio, 10) };
+    } else if (handle.startsWith("corner-")) {
+      calDraft.corners[Number(handle.slice(7))] = [x, y];
+    }
+    drawTemplate();
+  });
+  function releaseTemplate() {
+    if (!calDrag) return;
+    const corner = calDrag.handle.startsWith("corner-");
+    calDrag = null;
+    calDraft.releasedAt = performance.now();
+    if (corner) postAction({ action: "calibrate", do: "corners", points: calDraft.corners.flat().map(String).join(",") });
+    else sendPose(calDraft.pose);
+  }
+  calLayer.addEventListener("pointerup", releaseTemplate);
+  calLayer.addEventListener("pointercancel", releaseTemplate);
+  calLayer.addEventListener("click", (event) => event.stopPropagation());   // not a card click during a game
+  function calPoint(event, rect, session) {
+    const perPixel = session.frame[0] / rect.width;
+    return [(event.clientX - rect.left) * perPixel, (event.clientY - rect.top) * perPixel];
+  }
+
   // Game logging (latest.game, read.game_snapshot). Start game opens a small form for the decks and
   // an optional lighting label. During a game a click on a card - on the video, its chip under Hands,
   // or its Cards Left tile - opens a popup to log a mistake: W wrong card (then its real name), D
@@ -1831,7 +2088,7 @@
   // reach of its corner; a click on empty felt logs a missed card instead. Zone editing takes clicks first.
   picture.addEventListener("click", (event) => {
     const game = latest && latest.game;
-    const rect = gameRunning() && !latest.editing ? pictureRect() : null;
+    const rect = gameRunning() && !latest.editing && !latest.calibration.session ? pictureRect() : null;
     if (!rect) return;
     const perPixel = game.frame[0] / rect.width;
     const x = (event.clientX - rect.left) * perPixel, y = (event.clientY - rect.top) * perPixel;
@@ -1937,6 +2194,7 @@
     latest = JSON.parse(event.data);
     connected = true;
     settlePreview();
+    settleTemplate();
     if (latest.flash) showFlash(latest.flash);
     celebrate(latest.hands);
     render();
@@ -2015,7 +2273,11 @@
     if (!button || button.disabled) return;
     if (button.dataset.system) postAction({ action: "switch_count", system: button.dataset.system });
     else if (button.dataset.camera) postAction({ action: "switch_camera", index: button.dataset.camera });
-    else postAction({ action: button.dataset.action });
+    else if (button.dataset.calmode) postAction({ action: "calibration_mode", mode: button.dataset.calmode });
+    else if (button.dataset.calibrate) {
+      postAction({ action: "calibrate", do: button.dataset.calibrate });
+      closeSettings();
+    } else postAction({ action: button.dataset.action });
   });
   settingsPanel.addEventListener("change", (event) => {
     if (event.target.id !== "modelSelect") return;

@@ -1341,3 +1341,27 @@ def test_the_page_sets_the_decks_and_its_view_toggles_follow_the_keys(monkeypatc
     assert views[-1] == {"grey_boxes": False, "numbers": True}         # lit and unlit as the keys toggle them
     flashes = [snapshot["flash"]["text"] for snapshot in server.published if snapshot["flash"]]
     assert "2 decks" in flashes and "decks are 1 to 3, not '9'" in flashes
+
+
+def test_calibration_steps_from_the_page_move_the_template_and_bad_ones_are_refused(tmp_path, capsys):
+    reader = read.Reader(read.CardTracker(), read.SeatLayout(3, 640, 360), Hud(), tmp_path / "seats.json",
+                         tmp_path / "frames")
+    assert not read.calibrate(reader, {"action": "calibrate", "do": "snap"})        # nothing open yet
+    read.page_action({"action": "calibrate", "do": "start"}, reader, None, None, None, None)
+    session = reader.calibrating
+    assert read.calibrate(reader, {"action": "calibrate", "do": "pose", "x": "300", "y": "170", "span": "90",
+                                   "rotation": "0.1"})
+    assert (session.pose.x, session.pose.y, session.pose.span, session.pose.rotation) == (300, 170, 90, 0.1)
+    assert not read.calibrate(reader, {"action": "calibrate", "do": "pose", "x": "left"})
+    assert read.calibrate(reader, {"action": "calibrate", "do": "tool", "tool": "perspective"})
+    corners = "250,120,350,120,355,230,245,230"
+    assert read.calibrate(reader, {"action": "calibrate", "do": "corners", "points": corners})
+    assert session.corners[2] == (355.0, 230.0) and session.measured["outline"]
+    assert not read.calibrate(reader, {"action": "calibrate", "do": "corners", "points": "1,2,3"})
+    assert not read.calibrate(reader, {"action": "calibrate", "do": "wiggle"})
+    read.page_action({"action": "calibration_mode", "mode": "manual"}, reader, None, None, None, None)
+    read.page_action({"action": "calibration_lock"}, reader, None, None, None, None)
+    assert reader.calibration.mode == "manual" and reader.calibration.locked
+    read.page_action({"action": "calibrate", "do": "cancel"}, reader, None, None, None, None)
+    assert reader.calibrating is None
+    assert "ignored calibration step 'wiggle'" in capsys.readouterr().out
