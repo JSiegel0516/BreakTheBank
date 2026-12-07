@@ -505,7 +505,8 @@ class Reader:
         flashes which. part: "1" or "2" for a hand of a split seat, "" for a seat that is one hand.
 
         Returns False, with a message and nothing changed, unless the hand is a player hand on the
-        table holding two or three cards. The mark clears when the round closes, on rescan, and on join."""
+        table holding two or three cards. The mark clears when the round closes, on rescan, and on join, and
+        goes off once the cards it was set on leave the table (ShoeLog.doubled)."""
         label = f"{seat} {part}" if part else seat
         if seat not in self.layout.names():
             self.hud.flash(f"no seat {seat} at a {self.layout.players}-player table", 2.5)

@@ -8,6 +8,7 @@ one and drives it:
     log.show_tip("P1", None, "hit", [2, 3])   # the tip play the page shows for the hand's cards (Reader.note_tips)
     log.freeze(card.order)                    # the tracker's removed event, before the frame's hands are observed
     log.double_hand("P1", None)               # the page's Double toggle on a hand; doubled() reads it back
+    log.clear_doubled()                       # End game: every Double mark goes off
     log.join("P1")                            # the seat's split parts are dropped with their results
     log.rescan()                              # key X: the open round's results and flags are dropped, its hands kept
     log.close(reader.count)                   # the tracker's round_over event, or key R
@@ -33,8 +34,13 @@ cards, or any dealer card, since the hand is then being collected: later frames 
 result. Undo and Merge remove nothing, so they re-settle the hand. A hand that never settled is
 recorded with no result. Units assume a flat bet of one (UNITS), twice for a hand marked doubled.
 
+The Double mark belongs to the hand's cards, not its seat: it is set on the cards the hand holds and is
+live (doubled) only while one of them is still on the table. Once the tracker removes them all, the
+seat's next hand starts unmarked, even when no round end was seen between the two hands. The hand's
+record still says doubled, as the mark was set during the round.
+
 Each hand's decisions are scored against the tip the page last showed for its cards (show_tip):
-another card means hit, or double when the hand of two cards is marked doubled (a mark set or
+another card means hit, or double when the hand of two cards has a live Double mark (a mark set or
 cleared once the third card lies there rescores it); the seat being split means split, which each
 part inherits; the hand holding the same cards when it freezes or the round closes means stand.
 A hand that is bust, blackjack, or 21 decides nothing more, and a decision with no tip shown is not
@@ -188,7 +194,7 @@ class ShoeLog:
     rounds: list[ShoeRound] = field(default_factory=list)
     _dealt: bool = False                                              # a card was placed in the open round
     _hands: dict[HandKey, _OpenHand] = field(default_factory=dict)    # hands that held two cards this round
-    _doubled: set[HandKey] = field(default_factory=set)               # hands marked doubled this round
+    _doubled: dict[HandKey, set[int]] = field(default_factory=dict)   # hand -> the card numbers its Double mark is on
     _split_seats: set[str] = field(default_factory=set)               # seats seen split this round
     _hand_of: dict[int, HandKey] = field(default_factory=dict)        # card order -> the hand it was last seen in
     # seat -> each part's labels, the seed first, when last seen split with a part that had drawn
@@ -257,7 +263,7 @@ class ShoeLog:
             orders = tuple(card.order for card in hand.cards)
             if orders != open_hand.cards:
                 if open_hand.cards and set(open_hand.cards) < set(orders):
-                    doubled = key in self._doubled and len(open_hand.cards) == 2
+                    doubled = self.doubled(*key) and len(open_hand.cards) == 2
                     open_hand.decide("double" if doubled else "hit")
                 open_hand.cards, open_hand.tip = orders, None
             open_hand.done = milestone(hand.labels) is not None
@@ -448,10 +454,15 @@ class ShoeLog:
             self._hands[self._seed_of[order]].seed_gone = True
 
     def double_hand(self, seat: str, part: int | None) -> bool:
-        """Toggle the hand's doubled mark (the caller checks the hand holds cards). Returns the new state.
-        On a hand of three cards the card that arrived is rescored as a double, or a hit again."""
+        """Toggle the hand's Double mark (the caller checks the hand holds cards). Returns the new state.
+        A live mark is cleared; otherwise the mark is set on the cards the hand holds now, replacing a mark
+        whose cards have all left the table. On a hand of three cards the card that arrived is rescored as
+        a double, or a hit again."""
         key = (seat, part)
-        self._doubled.symmetric_difference_update({key})
+        if self.doubled(seat, part):
+            del self._doubled[key]
+        else:
+            self._doubled[key] = self._cards_in(key)
         doubled = key in self._doubled
         open_hand = self._hands.get(key)
         if open_hand is not None and len(open_hand.cards) == 3:
@@ -460,14 +471,24 @@ class ShoeLog:
                                    for play, tip in open_hand.decisions]
         return doubled
 
+    def clear_doubled(self):
+        """Turn off every Double mark (End game): the hands still on the table record as not doubled."""
+        self._doubled = {}
+
     def doubled(self, seat: str, part: int | None) -> bool:
-        return (seat, part) in self._doubled
+        """The hand's Double mark is live: set, with one of the cards it was set on still on the table."""
+        key = (seat, part)
+        return key in self._doubled and bool(self._doubled[key] & self._cards_in(key))
+
+    def _cards_in(self, key: HandKey) -> set[int]:
+        """The numbers of the cards last observed in the hand and not removed by the tracker since."""
+        return {order for order, hand in self._hand_of.items() if hand == key and order not in self._removed}
 
     def join(self, seat: str):
         """The seat was joined: drop its split parts, their results, and its doubled marks, so it records
         as one hand again from the hands observed next."""
         self._hands = {key: open_hand for key, open_hand in self._hands.items() if key[0] != seat}
-        self._doubled = {key for key in self._doubled if key[0] != seat}
+        self._doubled = {key: cards for key, cards in self._doubled.items() if key[0] != seat}
         self._split_seats.discard(seat)
         self._split_parts.pop(seat, None)
         self._reread_seats.discard(seat)
@@ -484,12 +505,12 @@ class ShoeLog:
         self._hands = {key: _OpenHand(kept=True, collected=hand.collected or hand.hidden,
                                       seed_gone=hand.seed_gone or hand.hidden, draws_hidden=hand.draws_hidden)
                        for key, hand in self._hands.items()}
-        self._doubled, self._split_seats, self._hand_of = set(), set(), {}
+        self._doubled, self._split_seats, self._hand_of = {}, set(), {}
         self._reread_seats, self._reread_cards, self._removed, self._seed_of = set(), {}, set(), {}   # numbers restart
 
     def _start_round(self):
         """Forget the open round's hands, results, and marks: the next round starts empty."""
-        self._dealt, self._hands, self._doubled, self._split_seats, self._hand_of = False, {}, set(), set(), {}
+        self._dealt, self._hands, self._doubled, self._split_seats, self._hand_of = False, {}, {}, set(), {}
         self._split_parts, self._reread_seats, self._reread_cards, self._removed = {}, set(), {}, set()
         self._seed_of = {}
 

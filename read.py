@@ -557,9 +557,9 @@ def mark_card(game: GameLog, reader: Reader, action: dict[str, str], now: float)
 
 def game_action(game: GameLog, reader: Reader, models: LiveDetector, action: dict[str, str]):
     """Do one of the Game bar's GAME_ACTIONS: start_game ("decks" 1 or 2, optional "label"; starts a new
-    shoe), end_game (saves the summary, save_game), mark (mark_card), missed ("name" of a card never
-    counted), clear_mark ("id"), and undo_mark. Anything but start_game needs a running game. A bad
-    action flashes why and changes nothing."""
+    shoe), end_game (saves the summary, save_game, and turns off every Double mark), mark (mark_card),
+    missed ("name" of a card never counted), clear_mark ("id"), and undo_mark. Anything but start_game
+    needs a running game. A bad action flashes why and changes nothing."""
     name, hud, now = action["action"], reader.hud, time.monotonic()
     if name == "start_game":
         decks = action.get("decks", "")
@@ -577,6 +577,7 @@ def game_action(game: GameLog, reader: Reader, models: LiveDetector, action: dic
         hud.flash("start a game first", 2.5)
         return
     if name == "end_game":
+        reader.shoe_log.clear_doubled()   # the game is over: no hand on the table stays marked doubled
         png = save_game(game, reader, now)
         print(f"--- game saved: {_project_path(png)} and its .csv ---")
         hud.flash(f"game saved: {png.name}", 3.0)

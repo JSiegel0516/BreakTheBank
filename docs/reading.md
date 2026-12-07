@@ -426,8 +426,13 @@ stand, so you mark doubles. A `Double` toggle sits beside `Split` on a player
 hand holding two or three cards. Click it when the player doubles: it lights
 yellow, the message says `P1 doubled` (`P1 2 doubled` on a split line), and the
 hand counts twice in the seat's results (see [Hand results](#seats-hands-and-the-count)).
-Click again to unmark it. The mark clears when the round closes, on `Rescan`, and
-on `Join`. There is no key for it: `D` belongs to the mistake popup.
+Click again to unmark it. The mark belongs to the hand's cards, not the seat: it
+goes off once those cards are collected, so the seat's next hand starts unmarked
+even when the reader missed the round's end (the next hand dealt within
+`ROUND_END_SECONDS` of clearing, or a card left in view). A doubled hand that was
+collected still counts twice. The mark also clears when the round closes, on
+`Rescan`, on `Join`, and at `End game`. There is no key for it: `D` belongs to the
+mistake popup.
 
 **Switching models.** The `Model` dropdown in Settings lists every trained run in `models/`
 that has `weights/best.pt`, by folder name, with the live model first as
