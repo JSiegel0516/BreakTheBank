@@ -147,6 +147,7 @@ import numpy as np
 import settings
 from cardReader.blackjack import COUNT_SYSTEMS, MAX_DECKS
 from cardReader.camera import MAX_CAMERA_INDEX, Camera, parse_source, rotate, snapshot_cameras
+from cardReader.cardGeometry import CardPose
 from cardReader.cards import Card
 from cardReader.detectionLog import DetectionRecorder, make_header
 from cardReader.gameLog import GameLog, parse_card_name, save_csv
@@ -425,6 +426,42 @@ def zone_mouse(reader: Reader, action: dict[str, str]) -> bool:
     return True
 
 
+def calibrate(reader: Reader, action: dict[str, str]) -> bool:
+    """Do one step of the calibration template, from the page's "calibrate" action and its "do": start,
+    pose ("x", "y", "span", "rotation": the template in image pixels and radians), corners ("points": eight
+    comma-separated numbers, the outline's corners clockwise from its top-left), tool ("tool", a
+    calibrationTemplate.TOOLS name), snap, reset, last_good, cancel, or apply. Returns False, after
+    printing it, for a bad one or a step with no calibration open."""
+    step = action.get("do", "")
+    if step == "start":
+        reader.start_calibration()
+        return True
+    session = reader.calibrating
+    if session is None:
+        print(f"ignored calibration step {step!r}: not calibrating")
+        return False
+    try:
+        if step == "pose":
+            fields = (float(action.get(name, "")) for name in ("x", "y", "span", "rotation"))
+            return session.move(CardPose(*fields))
+        if step == "corners":
+            values = [float(v) for v in action.get("points", "").split(",")]
+            if len(values) != 8:
+                raise ValueError("eight numbers")
+            return session.set_corners(list(zip(values[::2], values[1::2], strict=True)))
+    except ValueError:
+        print(f"ignored calibration step {action!r}")
+        return False
+    steps = {"tool": lambda: session.set_tool(action.get("tool", "")), "snap": session.snap, "reset": session.reset,
+             "last_good": reader.last_good_calibration, "cancel": reader.cancel_calibration,
+             "apply": reader.apply_calibration}
+    if step not in steps:
+        print(f"ignored calibration step {step!r}")
+        return False
+    steps[step]()
+    return True
+
+
 def note_shown_tips(reader: Reader, text: str) -> bool:
     """Pass the tips a page drew to Reader.note_tips. text: the tips_shown action's "tips", a JSON list
     of [seat, part (1, 2, or null), play (a tips.Tip.play, or null for no tip), [card numbers]] per player
@@ -647,8 +684,9 @@ def page_action(action: dict[str, str], reader: Reader, models: LiveDetector, ca
     double_hand (with "seat" and, on a split seat's line, "part"), tips_shown (with "tips", see note_shown_tips),
     switch_model (with "path"), switch_count (with "system", a COUNT_SYSTEMS id), switch_camera (with
     "index", a camera number), stream_scale (with "scale", a STREAM_SCALES name), cycle_decks, set_decks
-    (with "decks", 1 to MAX_DECKS), and the Game bar's GAME_ACTIONS (game_action). An unknown action
-    name is printed and skipped."""
+    (with "decks", 1 to MAX_DECKS), calibrate (see calibrate), calibration_mode (with "mode", a
+    cameraModel.CALIBRATION_MODES name), calibration_lock, calibration_reset, and the Game bar's
+    GAME_ACTIONS (game_action). An unknown action name is printed and skipped."""
     name = action["action"]
     if name == "merge":  # its button stands for M, which as a key starts typing the numbers instead
         reader.merge_cards(action.get("from", ""), action.get("to", ""))
@@ -672,6 +710,14 @@ def page_action(action: dict[str, str], reader: Reader, models: LiveDetector, ca
         stream.set_scale(action.get("scale", ""))
     elif name == "zone_mouse":
         zone_mouse(reader, action)
+    elif name == "calibrate":
+        calibrate(reader, action)
+    elif name == "calibration_mode":
+        reader.set_calibration_mode(action.get("mode", ""))
+    elif name == "calibration_lock":
+        reader.toggle_calibration_lock()
+    elif name == "calibration_reset":
+        reader.reset_calibration()
     elif name == "cycle_decks":
         reader.cycle_decks()
     elif name == "set_decks":
@@ -922,9 +968,14 @@ def main():
                 t_last = now
                 shown = enhanced if reader.show_enhanced else frame
                 showing_raw = shown is not enhanced  # the video shows something other than what was detected
+                drawn_dets = dets
+                if reader.calibrating is not None:  # the video holds the frame calibration started on
+                    if reader.calibrating.frame is None:
+                        reader.calibrating.frame = shown.copy()
+                    shown, drawn_dets = reader.calibrating.frame, reader.calibrating.detections
                 if server is not None and server.watching:
                     start = time.perf_counter()
-                    drawn = hud.draw(shown, dets, tracker.round, fps, reader.layout,
+                    drawn = hud.draw(shown, drawn_dets, tracker.round, fps, reader.layout,
                                      bound=tracker.bound, capture_mode=models.detector is None,
                                      editor=reader.editor, stage_ms=timer.smoothed, no_signal=no_signal,
                                      preprocess=reader.preprocess, showing_raw=showing_raw,

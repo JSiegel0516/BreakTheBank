@@ -1,10 +1,13 @@
 import csv
 import io
+import json
+from dataclasses import replace
 
 import numpy as np
 import pytest
 
 import settings
+from cardReader.cardGeometry import STANDARD_345
 from cardReader.cards import Detection
 from cardReader.hud import GRID_RANKS, DealtCards, Hud
 from cardReader.reader import LOG_HEADER, Reader
@@ -1456,3 +1459,65 @@ def test_the_overlay_draws_a_covered_card_where_the_moved_camera_shows_it(tmp_pa
     r.hud.draw(frame(), [], [card], 12.0, r.layout, to_image=lambda px, py: (px + 30.0, py + 15.0))
     still, moved = tags
     assert (moved[0] - still[0], moved[1] - still[1]) == (30, 15)
+
+
+def calibration_card():
+    """A KH's two corner boxes in the middle of the frame, and its pose."""
+    from cardReader.cardGeometry import CardPose
+    pose = CardPose(320.0, 180.0, 100.0, 0.2)
+    boxes = [Detection("KH", 0.9, x, y, (x - 5, y - 7.5, x + 5, y + 7.5)) for x, y in pose.seeds(STANDARD_345)]
+    return pose, boxes
+
+
+def calibrated_reader(tmp_path):
+    r = make_reader(tmp_path)
+    r.tracker.cfg = replace(r.tracker.cfg, profile=STANDARD_345)
+    pose, boxes = calibration_card()
+    r.process(frame(), boxes)
+    r.start_calibration()
+    r.calibrating.move(replace(pose, x=pose.x + 6, rotation=0.25, span=95.0))
+    assert r.calibrating.snap().fits
+    return r, pose
+
+
+def test_a_snapped_template_applied_becomes_the_perspective_and_the_saved_last_good(tmp_path):
+    r, pose = calibrated_reader(tmp_path)
+    assert r.apply_calibration() and r.calibrating is None
+    cal = r.calibration
+    assert cal.calibrated and cal.base == cal.perspective and cal.reference_size == (W, H)
+    for (x, y), local in zip(pose.seeds(STANDARD_345), STANDARD_345.anchors, strict=True):
+        assert cal.perspective.forward(x, y) == pytest.approx(local, abs=1e-6)
+    assert cal.quality["anchors"] == 2 and cal.quality["rms"] == pytest.approx(0.0, abs=1e-6)
+    saved = json.loads((tmp_path / "cameras.json").read_text())
+    assert saved["last good"]["template"]["pose"] == pytest.approx([pose.x, pose.y, pose.span, pose.rotation])
+
+
+def test_a_locked_calibration_refuses_apply_and_cancel_leaves_it_as_it_was(tmp_path):
+    r, _ = calibrated_reader(tmp_path)
+    r.toggle_calibration_lock()
+    assert not r.apply_calibration() and not r.calibration.calibrated
+    r.cancel_calibration()
+    assert r.calibrating is None and not r.calibration.calibrated
+
+
+def test_last_good_restores_the_saved_template_and_warns_when_the_camera_changed(tmp_path):
+    r, pose = calibrated_reader(tmp_path)
+    r.apply_calibration()
+    fresh = make_reader(tmp_path)                       # a new session: uncalibrated, the file kept
+    assert not fresh.calibration.calibrated
+    fresh.start_calibration()
+    assert fresh.last_good_calibration() == []
+    assert (fresh.calibrating.pose.x, fresh.calibrating.pose.span) == pytest.approx((pose.x, pose.span))
+    bigger = make_reader(tmp_path)
+    bigger.process(np.zeros((720, 1280, 3), np.uint8), [])
+    bigger.start_calibration()
+    assert bigger.last_good_calibration() == ["saved for 640x360 frames, now 1280x720"]
+
+
+def test_calibration_mode_lock_and_reset(tmp_path):
+    r, _ = calibrated_reader(tmp_path)
+    r.apply_calibration()
+    assert r.set_calibration_mode("manual") and r.calibration.mode == "manual"
+    assert not r.set_calibration_mode("sometimes") and r.calibration.mode == "manual"
+    r.reset_calibration()
+    assert not r.calibration.calibrated and r.calibration.template is None and r.calibration.last_good is not None

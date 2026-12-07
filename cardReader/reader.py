@@ -82,7 +82,16 @@ import cv2
 import numpy as np
 
 from .blackjack import COUNT_SYSTEMS, DEFAULT_COUNT_SYSTEM, MAX_DECKS, ShoeCount, is_pair, shoe_count
-from .cameraModel import Calibration
+from .calibrationTemplate import CalibrationSession
+from .cameraModel import (
+    CALIBRATION_MODES,
+    Calibration,
+    incompatibilities,
+    load_camera_profile,
+    refine,
+    save_camera_profile,
+)
+from .cardGeometry import CardPose
 from .cards import Card, Detection, Event
 from .deck import BACK
 from .hud import SPLIT_KEYS, DealtCards, Hud, seat_title
@@ -97,6 +106,8 @@ MAX_NAME_LENGTH = 16  # characters in a seat's display name
 ENTER_KEYS = (13, 10, 32)  # cv2.waitKey codes that end a typed merge number: Enter (macOS, Linux) and space
 BACKSPACE_KEYS = (8, 127)
 ESCAPE_KEY = 27
+REFINE_EVERY = 30        # frames between automatic calibration refinements (cameraModel.refine)
+LAST_GOOD = "last good"  # the camera profile Apply saves and Last good restores
 
 
 class Reader:
@@ -121,6 +132,9 @@ class Reader:
         # the camera layers (cameraModel): boxes reach the tracker in the reference view, so a nudged camera
         # does not move the table under the cards and zones
         self.calibration = Calibration(card_profile=tracker.cfg.profile.name)
+        self.calibrating: CalibrationSession | None = None  # the template on a paused frame, while calibrating
+        self.last_detections: list[Detection] = []          # the last frame's boxes, in image pixels
+        self.cameras_file = self.seats_file.with_name("cameras.json")  # named camera profiles, beside the zones
 
     @property
     def layout(self) -> SeatLayout:
@@ -238,7 +252,10 @@ class Reader:
             # not set_layout: the cards still have the old frame's positions until the tracker updates,
             # and noting hands now could drop a split whose seeds sit near a zone's edge (Table.seeds)
             self._swap_layout(self.layout.resized(w, h))
+        self.last_detections = dets
         events = self.tracker.update([self.calibration.to_reference_detection(det) for det in dets], now)
+        if self.tracker.frame % REFINE_EVERY == 0:
+            refine(self.calibration, self.tracker.span_estimate, (w / 2, h / 2))
         self.count = self._recount()
         for event in events:
             card = event.card
@@ -564,6 +581,90 @@ class Reader:
         self.note_hands()
         print(f"{self.layout.players}-player zones saved to {self.seats_file}")
         self.hud.flash(f"{self.layout.players}-player zones saved")
+
+    def start_calibration(self):
+        """Open the template on the last frame's boxes (read.py pauses the video on that frame): at the applied
+        template when there is one, else upright mid-frame at the measured span."""
+        estimate = self.tracker.span_estimate
+        session = CalibrationSession(self.tracker.cfg.profile, (self.layout.width, self.layout.height),
+                                     list(self.last_detections), span=estimate.median if estimate else None)
+        template = self.calibration.template
+        if template:
+            session.pose = CardPose(*template["pose"])
+            if template.get("corners"):
+                session.corners, session.measured["outline"] = [tuple(c) for c in template["corners"]], True
+        self.calibrating = session
+        self.hud.flash("calibrate: lay the template over one card, then Snap", 3)
+
+    def apply_calibration(self) -> bool:
+        """Make the template the camera perspective, as the manual base hybrid refines, and save it to
+        cameras_file as the last good calibration. The reference view becomes the paused frame. Refused,
+        with a flash, while locked."""
+        if self.calibrating is None:
+            return False
+        if self.calibration.locked:
+            self.hud.flash("calibration is locked: unlock it to apply", 2.5)
+            return False
+        perspective, template, quality = self.calibrating.result()
+        cal = self.calibration
+        cal.perspective = cal.base = perspective
+        cal.template, cal.quality, cal.held = template, quality, False
+        cal.reference_size = self.calibrating.frame_size
+        cal.card_profile = self.calibrating.profile.name
+        cal.last_good = cal.to_dict()
+        estimate = self.tracker.span_estimate
+        save_camera_profile(self.cameras_file, LAST_GOOD, cal, estimate.median if estimate else None)
+        self.calibrating = None
+        self.hud.flash("calibration applied")
+        return True
+
+    def cancel_calibration(self):
+        self.calibrating = None
+
+    def last_good_calibration(self) -> list[str]:
+        """Put the template where the last good calibration had it (this session's, else the one saved in
+        cameras_file). Returns, and flashes, why the saved one may not fit this camera (incompatibilities)."""
+        if self.calibrating is None:
+            return []
+        saved = self.calibration.last_good
+        span = None
+        if saved is None:
+            try:
+                loaded, span = load_camera_profile(self.cameras_file, LAST_GOOD)
+            except ValueError:
+                self.hud.flash("no last good calibration yet", 2.5)
+                return []
+            saved = loaded.to_dict()
+        restored = Calibration.from_dict(saved)
+        estimate = self.tracker.span_estimate
+        problems = incompatibilities(restored, self.calibrating.frame_size, span, estimate.median if estimate else None)
+        if restored.template:
+            self.calibrating.reset()
+            self.calibrating.pose = CardPose(*restored.template["pose"])
+            if restored.template.get("corners"):
+                self.calibrating.corners = [tuple(c) for c in restored.template["corners"]]
+                self.calibrating.measured["outline"] = True
+        self.hud.flash("; ".join(problems) if problems else "last good calibration restored", 3)
+        return problems
+
+    def set_calibration_mode(self, mode: str) -> bool:
+        if mode not in CALIBRATION_MODES:
+            self.hud.flash(f"no calibration mode {mode!r}", 2.5)
+            return False
+        self.calibration.mode = mode
+        self.calibration.held = False
+        return True
+
+    def toggle_calibration_lock(self):
+        self.calibration.locked = not self.calibration.locked
+        self.hud.flash("calibration locked" if self.calibration.locked else "calibration unlocked")
+
+    def reset_calibration(self):
+        """Forget the perspective and the applied template (the last good one is kept for Last good)."""
+        cal = self.calibration
+        cal.perspective = cal.base = cal.template = None
+        cal.quality, cal.held = {}, False
+        self.hud.flash("calibration reset")
 
     def save_frame(self, frame: np.ndarray) -> Path:
         """Write the raw frame, without the overlay, to frames_dir as frame_<ms>.jpg. Returns its path."""

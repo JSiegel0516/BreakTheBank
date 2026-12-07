@@ -40,6 +40,7 @@ extend-ignore-names = ["W", "H"]  # frame or image width and height in pixels
 [tool.ruff.lint.per-file-ignores]
 "cardReader/__init__.py" = ["N999"]
 "cardReader/cameraModel.py" = ["N999"]
+"cardReader/calibrationTemplate.py" = ["N999"]
 "cardReader/cardArt.py" = ["N999"]
 "cardReader/cardGeometry.py" = ["N999"]
 "cardReader/detectionLog.py" = ["N999"]
