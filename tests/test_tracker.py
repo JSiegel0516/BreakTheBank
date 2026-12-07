@@ -1858,3 +1858,33 @@ def test_two_decks_a_corner_reading_another_suit_pairs_only_once_the_span_is_kno
     run(tr2, sized_corners("QS", 1200, 700, 200, 7.2), 20)
     run(tr2, sized_corners("QS", 1200, 700, 200, 7.2) + [sized[0], misread], 20)
     assert [c.label for c in tr2.round if c.label != "QS"] == ["2S"]          # a span known: one 2S misread
+
+
+def test_a_cards_state_follows_it_from_confirmed_through_occluded_and_recovered_to_retired():
+    tr = real_tracker()
+    tr.cfg.hidden_seconds = 1.0
+    card_boxes = sized_corners("KH", 400, 300, 200, 7.2)
+    run(tr, card_boxes, 12)
+    card = tr.round[0]
+    assert tr.state(card) == "confirmed"
+    run(tr, [], 15)                                   # covered: hidden, kept
+    assert tr.state(card) == "occluded"
+    run(tr, card_boxes, 9)                            # back where it was: confirmed again, then returned
+    assert tr.round[0] is card and tr.state(card) == "recovered"
+    run(tr, card_boxes, 15)
+    assert tr.state(card) == "confirmed"
+    run(tr, [], 40)                                   # gone long enough to be picked up
+    assert tr.state(card) == "retired" and card not in tr.round and tr.shoe_seen == ["KH"]
+
+
+def test_the_inventory_counts_the_shoe_and_reports_names_over_their_copies():
+    tr = real_tracker()
+    tr.cfg.decks = 2
+    run(tr, sized_corners("KH", 300, 300, 200, 7.2) + sized_corners("KH", 900, 300, 200, 7.2)
+        + [det("BACK", 1500, 300)], 20)
+    inventory = tr.inventory()
+    assert (inventory["size"], inventory["counted"], inventory["face_down"], inventory["visible"]) == (104, 2, 1, 3)
+    assert inventory["remaining"] == 104 - 3 and inventory["over"] == []
+    run(tr, sized_corners("KH", 300, 300, 200, 7.2) + sized_corners("KH", 900, 300, 200, 7.2)
+        + sized_corners("KH", 600, 700, 200, 7.2) + [det("BACK", 1500, 300)], 30)   # a third KH in two decks
+    assert tr.inventory()["over"] == ["KH"] and tr.inventory()["counted"] == 2      # reported, not counted

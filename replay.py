@@ -66,7 +66,8 @@ COPY_TRUTH_OFFSET = 1000  # a box copied by --copy is truth id + this: a physica
 MAX_DECKS_SCORED = 2
 SCORE_COLUMNS = ["scenario", "decks", "frames", "cards", "physical", "recall", "precision", "false_merges",
                  "false_splits", "id_switches", "duplicate_counts", "missed_counts", "wrong_seats",
-                 "seat_changes", "tag_errors", "process_ms"]
+                 "seat_changes", "tag_errors", "idf1", "fragments", "false_creations", "false_retirements",
+                 "ownership_errors", "unobserved", "process_ms"]
 
 
 @dataclass
@@ -180,12 +181,13 @@ def _trace(frame: RecordedFrame, reader: Reader, detections: list[Detection], tr
         virtual = [(round(seed.x, 1), round(seed.y, 1), round(seed.radius, 1)) for seed in tracker.virtual_seeds(card)]
         cards.append(TracedCard(card.order, card.instance, card.label, round(card.x, 1), round(card.y, 1), centre,
                                 reader.table.seat_of(card), card.hidden, card.held, tag,
-                                None if tag is None else truth[tag], virtual))
+                                None if tag is None else truth[tag], virtual, tracker.state(card)))
     pairings = [f"{_vertex(a)} + {_vertex(b)}: weight {weight:.2f}, margin {margin:.2f}"
                 for a, b, weight, margin in tracker.association]
     pairings += [f"track {track_id} waits: its pairing is in doubt" for track_id in sorted(tracker._delayed)]
+    retired = [event.card.instance for event in events if event.kind == "removed"]
     return TracedFrame(frame.frame, frame.time, boxes, cards, [str(event).split("] ", 1)[1] for event in events],
-                       round(process_ms, 3), pairings)
+                       round(process_ms, 3), pairings, retired)
 
 
 def _vertex(vertex) -> str:
@@ -239,7 +241,7 @@ def describe_frame(trace: TracedFrame) -> str:
         card = "-" if box.card is None else f"#{box.card} (instance {box.instance})"
         lines.append(f"  box {box.index} {box.label} {box.conf:.2f} -> track {box.track} -> card {card}{truth}")
     for card in trace.cards:
-        state = " hidden" if card.hidden else " held" if card.held else ""
+        state = f" {card.state}" if card.state and card.state != "confirmed" else ""
         tag = "-" if card.tag_box is None else f"box {card.tag_box}"
         centre = "" if card.centre is None else f", centre ({card.centre[0]:.0f}, {card.centre[1]:.0f})"
         lines.append(f"  card #{card.order} (instance {card.instance}) {card.label} at ({card.x:.0f}, {card.y:.0f})"
@@ -257,6 +259,7 @@ def summary(result: ReplayResult) -> str:
     lines = [f"frames {len(result.traces)}, decks {reader.decks}",
              "events " + (", ".join(f"{kind} {n}" for kind, n in sorted(events.items())) or "none"),
              f"counted {' '.join(reader.counted_cards()) or '-'}",
+             "inventory " + ", ".join(f"{key} {value}" for key, value in reader.tracker.inventory().items()),
              f"running count {reader.count.running:+d}"]
     if process:
         p95 = statistics.quantiles(process, n=20)[-1] if len(process) > 1 else process[0]

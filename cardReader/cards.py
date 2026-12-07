@@ -45,6 +45,8 @@ class Card:
     last_seen: float = 0.0          # the tracker's clock when a track of this card was last seen
     centre: tuple[float, float] | None = None  # midpoint of its two corner indices, once both were seen
     span: float = 0.0               # pixels between those two corner indices when the centre was set
+    returned_at: float | None = None  # the tracker's clock when it last came back into view
+    retired: bool = False           # picked up (removed) or left behind by the end of its round
 
     @property
     def seat_point(self) -> tuple[float, float]:

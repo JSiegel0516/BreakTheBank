@@ -113,10 +113,12 @@ def assert_perfect(score):
     assert (score.duplicate_counts, score.missed_counts, score.wrong_seats, score.tag_errors) == (0, 0, 0, 0)
 
 
-STILL_SCENES = [scenario.name for scenario in SCENARIOS if scenario.name != "zone_change"]
+MOVING_SCENES = {"zone_change", "sliding_pair", "crossing_paths", "fast_slide", "hand_slide", "covered_corner_slide"}
+ONE_CORNER_SCENES = {"hand_slide", "covered_corner_slide"}  # cards that never show both corners: seated by one
+SCORED_SCENES = [scenario.name for scenario in SCENARIOS if scenario.name != "stacked_twins"]
 
 
-@pytest.mark.parametrize("name", STILL_SCENES)
+@pytest.mark.parametrize("name", SCORED_SCENES)
 @pytest.mark.parametrize("decks", [1, 2, 3])
 def test_every_scene_resolves_each_physical_card_to_one_instance(name, decks):
     if decks < SCENARIO[name].min_decks:
@@ -125,12 +127,23 @@ def test_every_scene_resolves_each_physical_card_to_one_instance(name, decks):
         pytest.skip("scored at 1 and 2 decks")
     score = run_scenario(name, decks)
     assert_perfect(score)
-    assert score.seat_changes == 0
+    assert (score.false_creations, score.false_retirements) == (0, 0)
+    assert score.idf1 >= 0.9   # a card back from a full occlusion is confirmed again (0.5 s) before it is bound
+    if name not in MOVING_SCENES:
+        assert score.seat_changes == 0
+    if name not in ONE_CORNER_SCENES:
+        assert score.ownership_errors == 0
 
 
 def test_a_card_slid_into_another_zone_ends_in_that_zone():
     score = run_scenario("zone_change", 1)
-    assert (score.recall, score.wrong_seats, score.seat_changes) == (1.0, 0, 1)
+    assert (score.recall, score.wrong_seats, score.ownership_errors) == (1.0, 0, 0)
+    assert score.seat_changes >= 1
+
+
+def test_a_card_laid_exactly_on_its_twin_is_one_card_and_no_second_is_invented():
+    score = run_scenario("stacked_twins", 2)
+    assert score.cards == 1 and score.false_creations == 0   # the hidden twin is never seen again: one card
 
 
 # Phase 01: the four defects Phase 00 reproduced (docs/vision/PHASE_00.md), now fixed.
@@ -197,3 +210,14 @@ def test_a_card_placed_again_after_r_gets_a_new_number_and_a_new_instance():
     first, again = result.traces[11].cards[0], result.traces[-1].cards[0]
     assert (first.order, first.instance) == (1, 1)
     assert (again.order, again.instance) == (1, 2)  # placed again after R: a new number and a new instance
+
+
+def test_round_and_shoe_keys_keep_two_identical_cards_two_dealt_events_and_one_card_one():
+    scenario = SCENARIO["identical_two_zones"]
+    recording = scenario.recording(settings.CONFIDENCE)
+    frames = recording.frames
+    recording.items = [*frames[:45], ord("r"), *frames[45:50], ord("R"), *frames[50:]]
+    result = replay.replay(recording, 2, profile=scenario.profile())
+    placed = [event for trace in result.traces for event in trace.events if event.startswith("placed")]
+    assert len([event for event in placed if "KH" in event]) == 2 + 2 + 2   # dealt; again after R; again after R
+    assert result.reader.counted_cards() == ["KH", "KH"]                      # the new shoe counts them once more

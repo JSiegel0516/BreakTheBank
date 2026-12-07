@@ -29,7 +29,8 @@ confirmed (seen for `CONFIRM_SECONDS`, about half a second), 2 the next, and so 
 card that is covered keeps its number and comes back with it. The tags on the
 video leave the number out until `N` is pressed, so the table stays readable;
 the hands on the page always show it. Cards confirmed on the same frame are
-numbered top to bottom, then left to right. Each tag sits on its own card's
+numbered top to bottom, then left to right. A card slid across the table keeps
+its number: the reader follows its speed and looks for it where it is going. Each tag sits on its own card's
 corner boxes, so two cards of one name each keep their own tag.
 
 ### Cards Left and Hands
