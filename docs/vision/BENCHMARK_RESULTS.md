@@ -351,3 +351,82 @@ Do not deploy image angles:
 
 The tracker is unchanged by TASK-050, apart from `team_deck`'s recalibrated shape. That shape is used only
 with angles.
+
+## B-005: Phase 03, robust spans, class evidence, NMS (2026-12-07)
+
+### Algorithm and configuration
+
+TASK-051:
+
+- `SpanModel`: median, MAD and a sigma floor of 10%; validated-first; the RANSAC span plane.
+- Lone pairs are capped at 8.5 index lengths.
+- `same_card_dist` and the pair check use the local span.
+- Class-score and NMS measurements use the live model (model 5) on the 320 validation photos.
+
+The environment is as in B-000.
+
+### Measurements: new scenes, main → B-005
+
+| Scene | Decks | Main | B-005 |
+|---|---|---|---|
+| `perspective` (cards 2.4× bigger at the bottom; two fanned KH in P3) | 2 | **6 cards for 5, 1 split** | perfect |
+| `contaminated_spans` (three pairs of copies faking lone pairs for 10 s, then a 5C) | 2 | **9 cards for 8, 1 split, 1 duplicate count** | perfect |
+
+- All 41 scene runs are perfect, also under `--shuffle` and `--drop 0.1`.
+- With `--drop 0.2 --jitter 0.1 --shuffle`, there is one switch and one tag error in `perspective` at seed
+  1. Seeds 2–4 are clean.
+- `straddling_edge` still settles its seat once under dropped boxes (TD-19).
+- Process time: 0.02–0.22 ms per frame on scenes.
+- On the real `still` recording, 16 cards at 1 and 2 decks, running count −3:
+  - mean 0.54 and 0.61 ms per frame (p95 0.71 and 0.81);
+  - worst frame 5.7 ms, the frame all 32 boxes confirm on.
+- A first version took 640 ms on that frame: it refitted the plane on every call. The estimate is now
+  cached until a sample changes, and the plane's triples are solved in one batch.
+
+### Measurements: confidence calibration (fitted on 160 photos, scored on the other 160)
+
+| Confidence | Accuracy | ECE | Brier | NLL |
+|---|---|---|---|---|
+| Raw | 0.991 | 0.1684 | 0.0387 | 0.2076 |
+| Platt | 0.991 | 0.0063 | 0.0086 | 0.0510 |
+| Isotonic | 0.991 | 0.0089 | 0.0089 | 0.0708 |
+
+Reliability of the raw confidence, on 3,386 boxes:
+
+| Raw confidence | Right |
+|---|---|
+| 0.6–0.7 | 96.6% (88 boxes) |
+| 0.7–0.8 | 99.5% (1,712) |
+| 0.8–0.9 | 99.7% (1,539) |
+| 0.9–1.0 | 100% (47) |
+
+### Measurements: fusion over 5 light levels (3,406 corners)
+
+| Method | Accuracy | NLL |
+|---|---|---|
+| Vote | 0.9950 | – |
+| Log scores | 0.9950 | 0.122 |
+| Log scores, tempered 0.5 | 0.9950 | 0.080 |
+| Sum of scores | 0.9950 | – |
+
+### Measurements: NMS at the live floor of 0.4 (3,449 corners)
+
+| Variant | Found | Right | Extra | Corners with 2+ boxes | Missed |
+|---|---|---|---|---|---|
+| Agnostic 0.3 / 0.5 / 0.7 | 99.33% | 98.70% | 64 | 10 | 23 |
+| Agnostic 0.9 | 99.33% | 98.67% | 121 | 57 | 23 |
+| Class-aware 0.7 | 99.33% | 98.64% | 70 | 16 | 23 |
+| Soft-NMS 0.5 | 99.33% | 98.70% | 63 | 10 | 23 |
+
+### Known limitations
+
+- The validation photos are stills. The light levels stand in for frames, but real frames can also differ
+  in blur and angle.
+- `data/dataset/realVal.yaml` still names the project's old folder (TD-22), so these runs used a corrected
+  copy.
+
+### Deployment recommendation
+
+- Deploy the span model: it fixes two scenes and keeps every other scene perfect.
+- Do not wire class scores or calibration into the reader: fusion matches the vote exactly.
+- Keep NMS as it is.

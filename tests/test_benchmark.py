@@ -8,6 +8,7 @@ import cv2
 import numpy as np
 import pytest
 
+import benchmark
 import settings
 from benchmark import (
     CONFUSION_COLUMNS,
@@ -245,3 +246,36 @@ def test_the_focus_option_takes_comma_separated_card_names():
 def test_confusions_csv_defaults_to_the_models_run_folder():
     assert default_confusions_csv("models/cards/weights/best.pt") == Path("models/cards/confusions.csv")
     assert default_confusions_csv("yolo11n.pt") == Path("confusions.csv")
+
+
+def test_platt_and_isotonic_calibrate_an_underconfident_score_on_held_out_data():
+    rng = np.random.default_rng(0)
+    conf = rng.uniform(0.6, 0.9, 4000)
+    right = (rng.uniform(size=4000) < 0.95).astype(float)   # right 95% of the time whatever the score says
+    fit, test = slice(0, 2000), slice(2000, 4000)
+    raw = benchmark.calibration_metrics(conf[test], right[test])
+    for fitter in (benchmark.fit_platt, benchmark.fit_isotonic):
+        calibrated = benchmark.calibration_metrics(fitter(conf[fit], right[fit])(conf[test]), right[test])
+        assert calibrated["ECE"] < 0.03 < 0.1 < raw["ECE"]
+        assert calibrated["Brier"] < raw["Brier"]
+
+
+def test_fusing_reads_votes_or_sums_log_scores_and_tempering_softens_the_posterior():
+    def read(label, scores):
+        row = np.full(len(benchmark.CLASSES), 1e-3)
+        for name, value in scores.items():
+            row[benchmark.CLASSES.index(name)] = value
+        return benchmark.Read(0, 0, "6H", "1", label, max(scores.values()), row)
+    reads = [read("6H", {"6H": 0.6, "9H": 0.3}), read("6H", {"6H": 0.55, "9H": 0.4}),
+             read("9H", {"9H": 0.95, "6H": 0.02})]
+    assert benchmark.fuse(reads, "vote")[0] == "6H"
+    assert benchmark.fuse(reads, "log")[0] == "9H"          # one confident read outweighs two weak ones
+    full, half = benchmark.fuse(reads, "log", 1.0)[1], benchmark.fuse(reads, "log", 0.5)[1]
+    assert half.max() < full.max()                          # tempered: less sure
+
+
+def test_soft_nms_lowers_overlapping_boxes_instead_of_dropping_them_all():
+    boxes = np.array([[0, 0, 10, 10], [1, 0, 11, 10], [30, 30, 40, 40]], float)
+    scores = np.array([0.9, 0.85, 0.7])
+    assert benchmark.soft_nms(boxes, scores, sigma=0.5, floor=0.4) == [0, 2]   # the near copy falls below 0.4
+    assert benchmark.soft_nms(boxes, scores, sigma=5.0, floor=0.4) == [0, 1, 2]   # a gentle decay keeps it

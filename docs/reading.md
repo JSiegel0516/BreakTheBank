@@ -1225,7 +1225,11 @@ doubles in single deck.
   The corner span is the distance between a card's two corner indices. The
   reader measures it from cards seen with both corners in view, and from any
   name that shows exactly two boxes on a frame, which is nearly always one
-  card's two corners. That takes under a second of play at any deck count. A
+  card's two corners. Once the cards themselves have given enough spans, the
+  two-box names no longer count, so two copies of a card each showing one
+  corner cannot mislead it. With a tilted camera the cards nearer it look
+  bigger; when the spans measured across the table say so, the reader expects
+  bigger cards there. That takes under a second of play at any deck count. A
   deck profile calibrated for your deck (see [Deck profiles](#deck-profiles))
   knows it from the first boxes; spans measured on the table overrule a profile
   that does not fit. The corner span rule allows a third either way for a
