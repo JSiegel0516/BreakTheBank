@@ -86,6 +86,7 @@ class TracedFrame:
     cards: list[TracedCard]
     events: list[str]
     process_ms: float
+    pairings: list[str] = field(default_factory=list)  # the corner matching's pairs, weights and margins
 
 
 @dataclass

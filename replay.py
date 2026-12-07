@@ -29,8 +29,8 @@ detect ms is what the live run recorded for the detector. Peak memory comes from
 resource module: macOS and Linux only.
 
 --scenarios replays cardReader/scenarios.py's scripted scenes, at each deck count from the
-scene's least up to 2 (or --decks alone), and prints one score row per run (see that module
-for the columns).
+scene's least up to 2, or at its least when that is 3 (or at --decks alone), and prints one score
+row per run (see that module for the columns).
 """
 from __future__ import annotations
 
@@ -181,8 +181,16 @@ def _trace(frame: RecordedFrame, reader: Reader, detections: list[Detection], tr
         cards.append(TracedCard(card.order, card.instance, card.label, round(card.x, 1), round(card.y, 1), centre,
                                 reader.table.seat_of(card), card.hidden, card.held, tag,
                                 None if tag is None else truth[tag], virtual))
+    pairings = [f"{_vertex(a)} + {_vertex(b)}: weight {weight:.2f}, margin {margin:.2f}"
+                for a, b, weight, margin in tracker.association]
+    pairings += [f"track {track_id} waits: its pairing is in doubt" for track_id in sorted(tracker._delayed)]
     return TracedFrame(frame.frame, frame.time, boxes, cards, [str(event).split("] ", 1)[1] for event in events],
-                       round(process_ms, 3))
+                       round(process_ms, 3), pairings)
+
+
+def _vertex(vertex) -> str:
+    kind, key = vertex
+    return f"track {key}" if kind == "track" else f"card #{key.order}"
 
 
 def _moved(det: Detection, dx: float, dy: float) -> Detection:
@@ -237,6 +245,7 @@ def describe_frame(trace: TracedFrame) -> str:
         lines.append(f"  card #{card.order} (instance {card.instance}) {card.label} at ({card.x:.0f}, {card.y:.0f})"
                      f"{centre} seat {card.seat}{state}, tag on {tag}")
         lines += [f"    virtual seed at ({x:.0f}, {y:.0f}) within {r:.0f} px" for x, y, r in card.virtual_seeds]
+    lines += [f"  pairing {pairing}" for pairing in trace.pairings]
     lines += [f"  event {event}" for event in trace.events]
     return "\n".join(lines)
 
@@ -274,7 +283,7 @@ def run_scenarios(names: list[str] | None, decks: int | None, perturbation: Pert
     for scenario in SCENARIOS:
         if names and scenario.name not in names:
             continue
-        deck_counts = [decks] if decks else range(scenario.min_decks, MAX_DECKS_SCORED + 1)
+        deck_counts = [decks] if decks else range(scenario.min_decks, max(MAX_DECKS_SCORED, scenario.min_decks) + 1)
         for n in deck_counts:
             if n < scenario.min_decks:
                 continue

@@ -90,6 +90,14 @@ PLAYERS = 5                # player seats when nothing is saved yet; change live
 SEATS_FILE = "data/seats.json"  # zones edited with the mouse (key E in read.py), one layout per player count
 COUNT_SYSTEM = "hi_lo"     # card count read.py starts with: "hi_lo", "hi_opt_ii", or "uston_apc" (Uston APC).
                            # The browser page's dropdown switches it live.
+ASSOCIATION_WEIGHTS = {     # with 2 or 3 decks, how much each piece of evidence counts when the tracker pairs a
+    "geometry": 1.0,         # card's two corners: span residual (in sigmas, squared, halved)
+    "scale": 1.0,            # the two boxes' size ratio
+    "co_appear": 3.0,        # a bonus when both corners came into view together (a card being dealt)
+    "other_suit": 3.0,       # a cost when they read one rank in two suits (one corner misread)
+    "confidence": 1.0,       # the weaker corner's mean score above or below 0.8
+}
+ASSOCIATION_THRESHOLD = 4.5  # pairs scoring below minus this are never paired (4.5 = three sigmas off the span)
 CARD_PROFILES_FILE = "cardProfiles.yaml"  # deck profiles: each deck's corner-index geometry (calibrate.py)
 CARD_PROFILE = "team_deck" # the profile in CARD_PROFILES_FILE for the deck in play
 DECKS = 1                  # decks in the shoe, 1 to 3. Each card may be seen once per deck before a duplicate.
@@ -173,6 +181,14 @@ def validate(config) -> None:
     dark, bright = config.PREPROCESS_DARK_BELOW, config.PREPROCESS_BRIGHT_ABOVE
     if _is_number(dark) and _is_number(bright) and dark >= bright:
         problems.append(f"PREPROCESS_DARK_BELOW = {dark} must be below PREPROCESS_BRIGHT_ABOVE = {bright}")
+    weights = config.ASSOCIATION_WEIGHTS
+    expected = {"geometry", "scale", "co_appear", "other_suit", "confidence"}
+    if not isinstance(weights, dict) or set(weights) != expected or not all(
+            _is_number(v) and v >= 0 for v in weights.values()):
+        problems.append(f"ASSOCIATION_WEIGHTS = {weights!r}: must give each of {', '.join(sorted(expected))} "
+                        "a number of 0 or more")
+    if not _is_number(config.ASSOCIATION_THRESHOLD) or config.ASSOCIATION_THRESHOLD <= 0:
+        problems.append(f"ASSOCIATION_THRESHOLD = {config.ASSOCIATION_THRESHOLD!r}: must be a number above 0")
     problems += _profile_problems(config)
     if problems:
         raise ValueError("invalid values in settings.py:\n" + "\n".join(f"  {p}" for p in problems))

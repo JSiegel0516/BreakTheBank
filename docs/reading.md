@@ -1225,19 +1225,25 @@ doubles in single deck.
   The corner span is the distance between a card's two corner indices. The
   reader measures it from cards seen with both corners in view, and from any
   name that shows exactly two boxes on a frame, which is nearly always one
-  card's two corners. Once the cards themselves have given enough spans, the
+  card's two corners. That takes under a second of play at any deck count.
+  Once the cards themselves have given enough spans, the
   two-box names no longer count, so two copies of a card each showing one
   corner cannot mislead it. With a tilted camera the cards nearer it look
   bigger; when the spans measured across the table say so, the reader expects
-  bigger cards there. That takes under a second of play at any deck count. A
+  bigger cards there. A
   deck profile calibrated for your deck (see [Deck profiles](#deck-profiles))
   knows it from the first boxes; spans measured on the table overrule a profile
   that does not fit. The corner span rule allows a third either way for a
-  tilted camera. The other-suit rule waits for the measured span. A card's two
-  corners come into view together when it is dealt, so two new corners of one
-  name pair with each other before either joins an older card showing one
-  corner. A revealed hole card is
-  never folded into a neighbour. The on-the-card rule also works the other
+  tilted camera. The other-suit rule waits for the measured span. With two or
+  three decks, the reader decides which corners belong together for all new
+  corners at once: it scores every possible pair on how near a card's span
+  apart they are, whether their boxes are the same size, whether they came into
+  view together (a card being dealt), and whether they agree on the suit, and
+  picks the best set of pairs in which no corner is used twice. Two copies of a
+  card dealt side by side, or three in a row, keep their own corners. When two
+  pairings are almost equally good, it waits up to half a second for more
+  frames. The weights are `ASSOCIATION_WEIGHTS` in `settings.py`. A revealed
+  hole card is never folded into a neighbour. The on-the-card rule also works the other
   way round: a card whose every corner lies on the body of a card of its rank
   showing both corners was a box on that card's pips, confirmed before the
   card's second corner and placed as a copy; it is folded into the card and
