@@ -221,3 +221,17 @@ def test_round_and_shoe_keys_keep_two_identical_cards_two_dealt_events_and_one_c
     placed = [event for trace in result.traces for event in trace.events if event.startswith("placed")]
     assert len([event for event in placed if "KH" in event]) == 2 + 2 + 2   # dealt; again after R; again after R
     assert result.reader.counted_cards() == ["KH", "KH"]                      # the new shoe counts them once more
+
+
+def test_an_occluded_card_counts_as_recovered_when_it_comes_back_on_its_own_card():
+    score = run_scenario("occlusion", 1)
+    assert (score.occlusions, score.recovered) == (2, 2)
+    assert 0.4 <= score.rebind_latency <= 0.7      # confirmed again before it is bound
+    assert 0.4 <= score.bind_latency <= 0.7        # CONFIRM_SECONDS, about
+
+
+def test_hota_counts_the_confirmation_wait_and_falls_when_two_cards_share_an_instance():
+    still = run_scenario("two_seeds", 1)
+    assert 0.8 < still.hota < 1.0 and still.det_a == pytest.approx(still.ass_a, abs=0.01)
+    stacked = run_scenario("stacked_twins", 2)     # two physical cards read as one instance
+    assert stacked.ass_a < 0.6 < stacked.det_a
