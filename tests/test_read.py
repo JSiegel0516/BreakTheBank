@@ -1073,6 +1073,8 @@ def test_a_game_logged_on_the_page_is_scored_and_saved(monkeypatch, tmp_path):
     assert final["running"] is False
     (png,) = games.glob("*_dim-lamp.png")
     assert final["summary"]["png"] == f"/games/{png.name}" and png.with_suffix(".csv").exists()
+    results = png.with_name(f"{png.stem}_results.png")                  # the results dashboard beside it
+    assert final["summary"]["results"] == f"/games/{results.name}" and results.exists()
     assert [(m["kind"], m["read"], m["true"], m["order"]) for m in final["marks"]] == [
         ("wrong", "KH", "QH", 1), ("double", "KH", None, 1)]
     flashes = [snapshot["flash"]["text"] for snapshot in server.published if snapshot["flash"]]
@@ -1150,6 +1152,23 @@ def test_new_round_then_end_game_in_one_batch_saves_the_round_new_round_closes(m
     flashes = [snapshot["flash"]["text"] for snapshot in server.published if snapshot["flash"]]
     assert flashes.index("new round: numbering restarts at 1") < next(
         i for i, text in enumerate(flashes) if text.startswith("game saved"))
+
+
+def test_end_game_turns_off_the_double_mark_and_saves_only_the_closed_rounds(monkeypatch, tmp_path):
+    monkeypatch.setattr(read.settings, "GAMES_DIR", str(tmp_path / "games"))
+    frame_seconds = 1 / TrackerConfig.nominal_fps
+    tracker = read.CardTracker(confirm_seconds=2 * frame_seconds, drop_seconds=5 * frame_seconds, match_dist=20)
+    reader = read.Reader(tracker, read.SeatLayout(3, 640, 360), Hud(), tmp_path / "seats.json", tmp_path / "frames")
+    game = read.GameLog()
+    game.start(decks=1, label="", model="m", preprocess="off", count_system="hi_lo", now=0.0)
+    x, y = (float(v) for v in reader.layout.seats[1].polygon.mean(axis=0))
+    pair = [Detection("KS", 0.9, x - 30, y), Detection("6H", 0.9, x + 30, y)]
+    for _ in range(2):
+        reader.process(np.zeros((360, 640, 3), np.uint8), pair)
+    assert reader.double_hand("P1") is True and reader.shoe_log.doubled("P1", None)
+    read.game_action(game, reader, None, {"action": "end_game"})
+    assert not game.running and reader.shoe_log.doubled("P1", None) is False     # the page's toggle goes off
+    assert game.last_summary["shoe_rounds"] == []                    # the open round stays unsaved, as before
 
 
 def test_actions_queued_on_a_recordings_last_frame_are_done_before_the_reader_stops(monkeypatch, tmp_path):

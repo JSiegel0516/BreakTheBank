@@ -194,15 +194,48 @@ def test_rescan_drops_the_open_rounds_results_and_double_flags_but_keeps_its_han
 
 def test_double_hand_toggles_a_hands_flag_which_the_round_close_clears():
     log = ShoeLog()
+    log.observe([hand("dealer", "KC", "9D"), hand("P1", "KS", "8H", first=3)])
     assert log.doubled("P1", None) is False
     assert log.double_hand("P1", None) is True and log.doubled("P1", None) is True
     assert log.double_hand("P1", None) is False and log.doubled("P1", None) is False
     log.double_hand("P1", None)
-    log.double_hand("P2", None)                                      # a flag on a seat holding no hand records nothing
-    log.observe([hand("dealer", "KC", "9D"), hand("P1", "KS", "8H", first=3)])
+    log.double_hand("P2", None)                                      # a seat holding no cards: never live
+    assert log.doubled("P2", None) is False
     closed = log.close(shoe_count([]))
     assert closed.records == [HandRecord("P1", None, "lose", doubled=True)]
     assert log.doubled("P1", None) is False and log.doubled("P2", None) is False
+
+
+def test_the_double_mark_goes_off_with_its_cards_so_the_seats_next_hand_starts_unmarked():
+    log = ShoeLog()
+    log.observe([hand("dealer", "6C", first=1), hand("P1", "5S", "6H", first=2)])
+    log.double_hand("P1", None)
+    log.observe([hand("dealer", "6C", first=1), hand("P1", "5S", "6H", "KD", first=2)])   # doubled on 11: 21
+    dealer = numbered("dealer", ("6C", 1), ("KC", 7), ("4D", 8))      # 20: the 21 wins
+    log.observe([dealer, hand("P1", "5S", "6H", "KD", first=2)])
+    assert log.doubled("P1", None) is True
+    for order in (2, 3, 4):                                          # collected; the round end is never seen
+        log.freeze(order)
+    assert log.doubled("P1", None) is False                          # its cards left the table
+    log.observe([dealer, numbered("P1", ("9C", 5), ("7D", 6))])
+    assert log.doubled("P1", None) is False                          # the next hand is not lit
+    log.close(shoe_count([]))
+    assert log.rounds[-1].records == [HandRecord("P1", None, "win", doubled=True)]   # the doubled hand still pays 2
+
+
+def test_a_hit_on_the_seats_next_hand_is_a_hit_and_a_new_mark_lands_on_its_cards():
+    log = ShoeLog()
+    log.observe([hand("dealer", "6C", first=1), hand("P1", "5S", "6H", first=2)])
+    log.double_hand("P1", None)
+    log.freeze(2)
+    log.freeze(3)                                                    # the marked hand is collected
+    other = ShoeLog()                                                # the same next hand with no mark ever set
+    for each in (log, other):
+        each.observe([hand("dealer", "6C", first=1), numbered("P1", ("9C", 4), ("2D", 5))])
+        each.show_tip("P1", None, "hit", [4, 5])
+        each.observe([hand("dealer", "6C", first=1), numbered("P1", ("9C", 4), ("2D", 5), ("3H", 6))])
+    assert log.doubled("P1", None) is False and other.doubled("P1", None) is False
+    assert log.double_hand("P1", None) is True and log.doubled("P1", None) is True   # set afresh on 9C 2D 3H
 
 
 @pytest.mark.parametrize(("result", "doubled", "units"), [

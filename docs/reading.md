@@ -426,8 +426,13 @@ stand, so you mark doubles. A `Double` toggle sits beside `Split` on a player
 hand holding two or three cards. Click it when the player doubles: it lights
 yellow, the message says `P1 doubled` (`P1 2 doubled` on a split line), and the
 hand counts twice in the seat's results (see [Hand results](#seats-hands-and-the-count)).
-Click again to unmark it. The mark clears when the round closes, on `Rescan`, and
-on `Join`. There is no key for it: `D` belongs to the mistake popup.
+Click again to unmark it. The mark belongs to the hand's cards, not the seat: it
+goes off once those cards are collected, so the seat's next hand starts unmarked
+even when the reader missed the round's end (the next hand dealt within
+`ROUND_END_SECONDS` of clearing, or a card left in view). A doubled hand that was
+collected still counts twice. The mark also clears when the round closes, on
+`Rescan`, on `Join`, and at `End game`. There is no key for it: `D` belongs to the
+mistake popup.
 
 **Switching models.** The `Model` dropdown in Settings lists every trained run in `models/`
 that has `weights/best.pt`, by folder name, with the live model first as
@@ -562,6 +567,26 @@ another blank row comes the results by seat, with the columns
 `seat,hands,wins,blackjacks,pushes,losses,busts,unsettled,units`, then a blank
 row and the tip figures as `tips,value` rows: `hands`, `followed`,
 `followed_units`, and `ignored_units`.
+
+End game also saves a **results dashboard** beside them, `<game>_results.png`,
+and the page shows it under the summary. It compares each seat's wins, pushes,
+and losses in this game with its totals over every game saved in
+`results/games/`, this one included, read back from their CSVs. Seats are
+matched by position (`Dealer`, `P1` to `P5`), whatever they were renamed to.
+
+- **Bars:** each seat is a bar split into wins (mint), pushes (grey), and
+  losses (pink), as shares of its settled hands, labelled `50% (4)`. Blackjacks
+  are a darker green slice of the wins, and busts a darker red slice of the
+  losses. At the bar's end: `9 hands · 5-1-3`, any unsettled hands (counted in
+  hands, not in the shares), and the blackjacks and busts.
+- **Dealer:** mirrors the players. Every player loss is a dealer win, with player
+  busts its darker slice. Every player win is a dealer loss, with player
+  blackjacks its darker slice. Pushes are shared.
+- **Win share by game:** a small line per seat of its win share in each saved
+  game, oldest first, between 0% and 100% with a dotted 50% guide. Games with no
+  settled hand are left out, and the seat's latest share sits by its last point.
+- **Older games:** a CSV saved before results were kept counts as a game played
+  but adds no hands; the header says how many there are.
 
 End game keeps page order (see [Browser dashboard](#browser-dashboard)), so a
 New round pressed just before End game is closed and saved with the game, even

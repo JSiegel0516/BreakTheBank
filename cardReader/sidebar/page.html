@@ -197,6 +197,7 @@
   }
   #summaryPanel .bar { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-bottom: .6rem; color: var(--grey); }
   #summaryPanel img { display: block; max-width: 100%; height: auto; }
+  #summaryPanel #resultsImage { margin-top: 1rem; }   /* the results dashboard under the summary */
 
   #count { grid-area: count; }
   /* the true count leads; the running count sits beside it at two thirds the size, then the cue */
@@ -594,7 +595,7 @@
 </div>
 <div id="summaryPanel" role="dialog" aria-label="Game summary" hidden>
   <div class="sheet"><div class="bar"><span id="summaryPath"></span><button id="summaryClose">Close</button></div>
-    <img id="summaryImage" alt="The game's summary"></div>
+    <img id="summaryImage" alt="The game's summary"><img id="resultsImage" alt="Results by seat, this game and all games"></div>
 </div>
 <script>
   // Suits are drawn as SVG rather than text: the bundled Inter has a heart but no spade, diamond, or
@@ -1845,7 +1846,11 @@
     const summary = game && !game.running ? game.summary : null;
     if (!summary || summary.png === closedSummary || !summaryPanel.hidden) return;
     document.getElementById("summaryImage").src = summary.png;
-    document.getElementById("summaryPath").textContent = `Saved to ${summary.path} and its .csv`;
+    const results = document.getElementById("resultsImage");
+    results.hidden = !summary.results;
+    if (summary.results) results.src = summary.results;
+    const saved = summary.results ? "its .csv, and its _results.png" : "its .csv";
+    document.getElementById("summaryPath").textContent = `Saved to ${summary.path}, ${saved}`;
     summaryPanel.hidden = false;
   }
 

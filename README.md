@@ -9,7 +9,8 @@
 > **New: game logging.** The page's `GAME` bar scores a live game. Click a card the reader got wrong and
 > press `W` (wrong card, then type its real name), `D` (double count), or `N` (not a card); click empty felt
 > for a missed card. `End game` saves a summary PNG and CSV in `results/games/`, handy for comparing
-> lighting. See [Logging a game](docs/reading.md#logging-a-game).
+> lighting, plus a results dashboard: each seat's wins, pushes, and losses in this game and over every
+> saved game. See [Logging a game](docs/reading.md#logging-a-game).
 >
 > **Report data:** model results for the final report are tables in
 > [docs/reportData/](docs/reportData/README.md): `accuracyByModel.csv` (real-photo scores for models 1-5),
@@ -67,7 +68,7 @@ the labelled photos from the team's shared folder (see [data/README.md](data/REA
    player's name; names are kept between runs. The `Model` dropdown in Settings, the gear
    beside `GAME`, switches to any trained run in `models/` without restarting. The `GAME` bar scores a live game: start it, click a card
    the reader got wrong (`W` wrong card, `D` double count, `N` not a card; empty felt for a missed
-   card), and `End game` saves a summary PNG and CSV in `results/games/` (see
+   card), and `End game` saves a summary PNG, a CSV, and a results dashboard in `results/games/` (see
    [Logging a game](docs/reading.md#logging-a-game)). `python read.py --source round1.mp4 --log round1.csv
    --no-display` runs headless, with no page. See
    [Browser dashboard](docs/reading.md#browser-dashboard), which also covers opening it on a phone.
@@ -138,6 +139,7 @@ BreakTheBank/                 (the folder git clone creates)
 │   ├── reader.py             per frame and per key: what read.py does between camera and page
 │   ├── gameLog.py            the Game bar's marks and score: accuracy, each mistake, the corrected count
 │   ├── gameSummary.py        a logged game's summary drawn as a PNG
+│   ├── resultsDashboard.py   wins, pushes, and losses by seat: this game and every saved game
 │   ├── deck.py               the 53 class labels (52 faces + BACK)
 │   ├── dataset.py            combines data/raw into data/dataset          (used by train.py)
 │   ├── synthetic.py          renders card art onto tables as extra data    (used by train.py)
@@ -155,6 +157,7 @@ BreakTheBank/                 (the folder git clone creates)
 │   ├── test_benchmark.py     benchmark scoring, the level x mode loop, and the confusion listing with a faked detector
 │   ├── test_hud.py           the overlay draws
 │   ├── test_game.py          game logging: card names, the score and corrected count, the PNG and CSV
+│   ├── test_results.py       the results dashboard: the dealer mirror, saved games, win shares
 │   ├── test_dataset.py       combining exports: class remap, splits, skips
 │   ├── test_synthetic.py     card art, geometry, composed images
 │   ├── test_autolabel.py     corner completion with a faked model
