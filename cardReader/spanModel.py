@@ -18,8 +18,9 @@ estimate():
   * A tilted camera shows near cards bigger. With samples from PLANE_OWNERS owners or more, spread over at
     least PLANE_SPREAD spans, a plane span = a + b x + c y is fitted by RANSAC (random sample consensus,
     here exhaustive over owner triples, as owners are few) to each owner's median, refitted by least squares
-    on its inliers. It is used only when it leaves the samples' residual MAD under PLANE_GAIN of the
-    median's, and never predicts outside PLANE_CLAMP of the owners' spans, so a flat table keeps the median.
+    on its inliers. It is used only when its mean absolute residual over the owners is under PLANE_GAIN of
+    the median's (each owner counted once), and never predicts outside PLANE_CLAMP of the owners' spans, so
+    a flat table keeps the median.
 """
 from __future__ import annotations
 
@@ -103,14 +104,14 @@ class SpanModel:
         median = float(np.median(spans))
         mad = float(np.median(np.abs(spans - median)))
         floor = SIGMA_FLOOR * median
-        plane = _plane(pool, median, mad)
+        plane = _plane(pool, median)
         if plane is None:
             return SpanEstimate(median, max(MAD_TO_SIGMA * mad, floor), trusted)
         (a, b, c), residual_mad, clamp = plane
         return SpanEstimate(median, max(MAD_TO_SIGMA * residual_mad, floor), trusted, (a, b, c), clamp)
 
 
-def _plane(pool: list, median: float, mad: float):
+def _plane(pool: list, median: float):
     """The RANSAC plane over the pool's owners, its samples' residual MAD and its clamp; None when it is not
     warranted (see the module docstring)."""
     owners: dict = {}
@@ -137,11 +138,14 @@ def _plane(pool: list, median: float, mad: float):
     fit = _solve(points[best])
     if fit is None:
         return None
+    # judged per owner, each counting once: a tie among most samples cannot hide a card the plane explains
+    owner_plane = np.abs(points[:, 2] - (fit[0] + fit[1] * points[:, 0] + fit[2] * points[:, 1])).mean()
+    owner_median = np.abs(points[:, 2] - median).mean()
+    if owner_plane >= PLANE_GAIN * owner_median:
+        return None
     spans = np.array([s[1] for s in pool])
     predicted = np.array([fit[0] + fit[1] * s[2] + fit[2] * s[3] for s in pool])
     residual_mad = float(np.median(np.abs(spans - predicted)))
-    if residual_mad >= PLANE_GAIN * mad:
-        return None
     clamp = (PLANE_CLAMP[0] * points[:, 2].min(), PLANE_CLAMP[1] * points[:, 2].max())
     return fit, residual_mad, clamp
 

@@ -5,7 +5,14 @@ a card is missed for a frame, a label is misread, a hand covers the table.
 The tracker smooths that out and remembers the order cards arrived in:
 
   * Each box is matched to the nearest existing track (one physical corner
-    index followed across frames), or starts a new track. Equal distances,
+    index followed across frames), or starts a new track. A track has a
+    constant-velocity Kalman filter (motion.py); while it moves faster than
+    MOVING_MATCH_DISTS match distances a second, its box is also looked for at
+    the predicted position, and once it has gone a match distance in
+    MOVING_SECONDS (_slid) the track follows the filter's position, so a card
+    slid across the table keeps its tracks. A still track keeps the light
+    smoothing. A box of another rank costs a match distance more, so a track
+    keeps its own name's box over a nearer one of another card. Equal distances,
     and the order new tracks start (highest confidence first), break by the
     box's position and name, never by where the detector listed it: the same
     boxes in any order give the same tracks, cards and numbers. Cards
@@ -274,6 +281,7 @@ import networkx as nx
 from .cardGeometry import STANDARD_345, CardProfile, index_length, lone_pairs, predict_opposite_seed
 from .cards import Card, Detection, Event
 from .deck import BACK, rank_of
+from .motion import Motion
 from .spanModel import SpanEstimate, SpanModel
 
 SAME_CARD_MATCH_DISTS = 4  # with decks > 1: match distances within which a face track of a card's name is that card,
@@ -298,6 +306,10 @@ CO_APPEAR_SECONDS = 0.3  # with decks > 1: tracks first seen this close together
 SCALE_SIGMA = 0.15       # the log of one card's two index-box sizes' ratio is about this wide
 AMBIGUITY_MARGIN = 1.0   # a pairing whose removal costs the whole matching less than this waits for more frames
 DELAY_SECONDS = 0.5      # ... up to this long after its unbound tracks were confirmed
+RECOVERED_SECONDS = 1.0  # a card back in view counts as recovered (state) for this long
+REVEAL_SHARE = 0.3       # share of a face-down track's reads a face name needs before it pairs as that name
+MOVING_SECONDS = 0.25     # a moving track that has gone a match distance over this long is being slid (_slid)
+MOVING_MATCH_DISTS = 3.0  # a track this many match distances a second or faster is moving (_moving)
 ANGLE_TOLERANCE = 0.26   # radians (15 degrees) a seed's angle may differ from the card its pair rebuilds
 MISMATCH_SAMPLES = 3     # corner spans that may show a calibrated profile wrong for this table
 FIT_SIGMAS = 3.0         # a pair fits within this many robust sigmas of the span measured on the table
@@ -375,6 +387,7 @@ class Track:
     size: float = 0.0        # pixels, the index length (box's longer side) of its last sighting with a box
     angle: float | None = None  # the glyph angle of its last sighting with one (Detection.angle)
     directed: bool = False
+    motion: Motion | None = None  # its position and velocity (motion.py); boxes are looked for where it is going
 
 
 class CardTracker:
@@ -408,6 +421,8 @@ class CardTracker:
         A card still on the table is placed again with a new number, but it is
         the card already dealt: it is not reported as a duplicate, and a
         face-down one is not added to shoe_unrevealed twice."""
+        for card in getattr(self, "round", []):
+            card.retired = True  # its round is over; a card still on the table is placed again as a new card
         self._dealt_backs |= {track_id for track_id, card in self._card_of.items() if card.label == BACK}
         # where the face-down cards still on the table as the round began lay, for rescan()
         carried_backs = {card.order: card for card in self._card_of.values() if card.label == BACK}
@@ -434,6 +449,7 @@ class CardTracker:
         self.shoe_seen: list[str] = []
         self.shoe_unrevealed = 0  # face-down cards placed this shoe and never renamed to a face
         self.shoe_duplicates: set[str] = set()  # face names reported as a duplicate this shoe
+        self.shoe_retired = 0  # cards removed (picked up) this shoe
         self.new_round()
         self._carried_tracks = dict.fromkeys(self._carried_tracks)  # still not duplicates, but counted afresh
         self._dealt_backs = set()
@@ -669,6 +685,7 @@ class CardTracker:
             if card.hidden:
                 card.hidden = False
                 events.append(Event("returned", card, self.frame))
+                card.returned_at = self.now
             card.x, card.y = card_tracks[0].cx, card_tracks[0].cy
             card.last_seen = max(track.last_seen for track in card_tracks)
             self._place_centre(card, card_tracks)
@@ -711,6 +728,9 @@ class CardTracker:
         for _ in range(quarter_turns % 4):
             for track in self.tracks.values():
                 track.cx, track.cy = _quarter_turn(track.cx, track.cy, height)
+                if track.motion is not None:
+                    track.motion.turn(lambda x, y, height=height: _quarter_turn(x, y, height),
+                                      lambda vx, vy: (-vy, vx))
                 turned_hits = []
                 for hit in track.hits:
                     x, y = _quarter_turn(hit.x, hit.y, height)
@@ -767,7 +787,7 @@ class CardTracker:
         if under is not None:
             return under
         named = [card for card in self.round if card.label == track.label
-                 or (card.label == BACK and any(t.label == track.label for t in self._tracks_of_card(card)))]
+                 or (card.label == BACK and any(_face_name(t) == track.label for t in self._tracks_of_card(card)))]
         if self.cfg.decks > 1:
             by_distance = sorted((self._distance_to(card, track.cx, track.cy), card.order, card) for card in named)
             unseen = [card for _, _, card in by_distance
@@ -935,7 +955,8 @@ class CardTracker:
         suits of one rank while the span is unknown.
         Each piece of evidence adds its term, weighted by cfg.association_weights; missing evidence (no
         span yet, no box sizes) adds nothing, so it never counts against a pair."""
-        if BACK in (a.label, b.label) or rank_of(a.label) != rank_of(b.label):
+        name_a, name_b = _face_name(a), _face_name(b)
+        if None in (name_a, name_b) or rank_of(name_a) != rank_of(name_b):
             return None
         distance = _distance(a, b)
         midpoint = ((a.cx + b.cx) / 2, (a.cy + b.cy) / 2)
@@ -946,7 +967,7 @@ class CardTracker:
         weights = self.cfg.association_weights
         score = 0.0
         expected = self._pair_span(a, b)
-        if a.label != b.label and expected is None:
+        if name_a != name_b and expected is None:
             return None  # two suits of one rank may be two cards: pair them only against a known span
         if expected is not None:
             span, allowed = expected
@@ -955,7 +976,7 @@ class CardTracker:
         if a.size and b.size:
             ratio = math.log(a.size / b.size) / SCALE_SIGMA
             score -= weights["scale"] * ratio * ratio / 2
-        if a.label != b.label:
+        if name_a != name_b:
             score -= weights["other_suit"]
         if abs(a.first_seen - b.first_seen) <= CO_APPEAR_SECONDS:
             score += weights["co_appear"]
@@ -982,7 +1003,7 @@ class CardTracker:
             if track.id not in self._card_of and track.label != BACK:
                 vertices[f"t{track.id}"] = (track, ("track", track.id))
         for card in self.round:
-            live = [track for track in self._tracks_of_card(card) if track.label != BACK]
+            live = [track for track in self._tracks_of_card(card) if _face_name(track) is not None]
             in_view = [track for track in live if track.missed == 0]
             corner = in_view[0] if len(in_view) == 1 else live[0] if not in_view and len(live) == 1 else None
             if corner is not None and not card.hidden:  # one corner, seen now or missed for a moment
@@ -1014,6 +1035,33 @@ class CardTracker:
             for this, other in ((u, v), (v, u)):
                 if this[0] == "t":
                     self._paired[vertices[this][1][1]] = vertices[other][1]
+
+    def state(self, card: Card) -> str:
+        """The card's physical lifecycle state, derived from what the tracker already keeps (no state machine
+        of its own), apart from the game's rounds: confirmed (in view), held (a copy not counted yet),
+        occluded (hidden: covered, kept with its number), recovered (back in view within RECOVERED_SECONDS),
+        retired (picked up, or its round ended; it stays counted). A track not yet confirmed is tentative and
+        has no card. Lost and occluded are one state here: a card hidden for hidden_seconds is retired."""
+        if card.retired:
+            return "retired"
+        if card.hidden:
+            return "occluded"
+        if card.held:
+            return "held"
+        if card.returned_at is not None and not self._reached(self.now - card.returned_at, RECOVERED_SECONDS):
+            return "recovered"
+        return "confirmed"
+
+    def inventory(self) -> dict[str, object]:
+        """The shoe as the tracker knows it (decks * 52 cards): visible (face cards and face-down cards on the
+        table now), on_table (this round's cards, covered ones included), retired (picked up this shoe),
+        counted (face names dealt), face_down (dealt, never seen face up), remaining (not yet seen dealt),
+        and over (names reported beyond their decks copies: a misread, or a reshuffle nobody marked). An
+        excess is reported, never relabelled or deleted."""
+        size = 52 * self.cfg.decks
+        return {"decks": self.cfg.decks, "size": size, "visible": len(self.table()), "on_table": len(self.round),
+                "retired": self.shoe_retired, "counted": len(self.shoe_seen), "face_down": self.shoe_unrevealed,
+                "remaining": size - len(self.shoe_seen) - self.shoe_unrevealed, "over": sorted(self.shoe_duplicates)}
 
     def virtual_seeds(self, card: Card) -> list:
         """Where the unseen corner of a card showing one face track is predicted (cardGeometry.VirtualSeed),
@@ -1287,6 +1335,8 @@ class CardTracker:
         holds no copy yet, if there is one (see _copy_taker), so a later rename of that
         card still corrects it.
         A face-down card stays in shoe_unrevealed, and its spot is kept for _already_dealt_back."""
+        card.retired = True
+        self.shoe_retired += 1
         self.round.remove(card)
         self._held_against.pop(card.order, None)
         if card.label == BACK:
@@ -1478,7 +1528,8 @@ class CardTracker:
         # name, so the detector's ordering never changes which track (and card) is which.
         unmatched = [det_i for det_i in strong if not det_tracks[det_i]]
         for det_i in sorted(unmatched, key=lambda i: _order_key(detections[i])):
-            track = Track(self._next_id, detections[det_i].cx, detections[det_i].cy, first_seen=self.now)
+            det = detections[det_i]
+            track = Track(self._next_id, det.cx, det.cy, first_seen=self.now, motion=Motion(det.cx, det.cy, self.now))
             self._next_id += 1
             self._hit(track, detections[det_i])
             self.tracks[track.id] = track
@@ -1500,17 +1551,26 @@ class CardTracker:
     def _nearest_pairs(self, detections: list[Detection], det_indices: list[int],
                        taken: set[int]) -> list[tuple[int, int]]:
         """Greedy nearest-neighbour pairs (detection index, track id) of the detections at det_indices
-        and the tracks not in taken, closest first, one to one, each within match_dist."""
+        and the tracks not in taken, closest first, one to one. A box is measured from where its track is
+        predicted to be this frame (motion.py) or from where it is, whichever is nearer, within match_dist.
+        Pairs are taken by cost: the distance, plus match_dist for a box of another rank, so a track keeps a
+        box of its own name over a nearer box of another (a misread box alone still matches)."""
+        predicted = {track_id: self._predicted(track) for track_id, track in self.tracks.items()
+                     if track_id not in taken}
         candidates = []
         for det_i in det_indices:
             det = detections[det_i]
-            for track_id, track in self.tracks.items():
-                if track_id in taken:
+            for track_id, (px, py) in predicted.items():
+                track = self.tracks[track_id]
+                # from where it is going or where it is, whichever is nearer: a slid card that stopped while
+                # unseen is still found where it stopped
+                dist = min(math.dist((det.cx, det.cy), (px, py)), math.dist((det.cx, det.cy), (track.cx, track.cy)))
+                if dist > self.cfg.match_dist:
                     continue
-                dist = ((det.cx - track.cx) ** 2 + (det.cy - track.cy) ** 2) ** 0.5
-                if dist <= self.cfg.match_dist:
-                    candidates.append((dist, _order_key(det), track_id, det_i))
-        candidates.sort()  # equal distances break by the box's position and name, never by its index
+                other_rank = _rank_group(det.label) != _rank_group(track.label)
+                cost = dist + (self.cfg.match_dist if other_rank else 0.0)
+                candidates.append((cost, _order_key(det), track_id, det_i))
+        candidates.sort()  # equal costs break by the box's position and name, never by its index
         pairs: list[tuple[int, int]] = []
         used_dets: set[int] = set()
         used_tracks: set[int] = set()
@@ -1530,8 +1590,40 @@ class CardTracker:
         track.last_seen = self.now
 
     def _move(self, track: Track, det: Detection):
-        track.cx = 0.7 * track.cx + 0.3 * det.cx  # light smoothing against jitter
-        track.cy = 0.7 * track.cy + 0.3 * det.cy
+        """Correct the track's motion (motion.py) with the box, and move the track: to the filter's position,
+        which has no lag, while it is being slid (_slid); else 0.3 of the way to the box, a light smoothing
+        that steadies jumpy boxes and is not thrown by a box briefly swapped with a twin's."""
+        if track.motion is None:
+            track.motion = Motion(track.cx, track.cy, self.now)
+        track.motion.update(det.cx, det.cy, self.now)
+        if self._slid(track):
+            track.cx, track.cy = track.motion.position
+        else:
+            track.cx = 0.7 * track.cx + 0.3 * det.cx
+            track.cy = 0.7 * track.cy + 0.3 * det.cy
+
+    def _slid(self, track: Track) -> bool:
+        """Whether the track is moving (_moving) and its sightings in the last MOVING_SECONDS have gone a
+        match distance overall: a slide, not a box swapping back and forth between two near ones."""
+        if not self._moving(track):
+            return False
+        recent = [hit for hit in track.hits if self.now - hit.time <= MOVING_SECONDS]
+        return len(recent) >= 2 and math.dist((recent[0].x, recent[0].y), (recent[-1].x, recent[-1].y)) \
+            >= self.cfg.match_dist
+
+    def _moving(self, track: Track) -> bool:
+        """Whether the track is being slid: its filtered speed is MOVING_MATCH_DISTS match distances a second
+        or more, well above a still box's jitter."""
+        if track.motion is None:
+            return False
+        return math.hypot(*track.motion.velocity) >= MOVING_MATCH_DISTS * self.cfg.match_dist
+
+    def _predicted(self, track: Track) -> tuple[float, float]:
+        """Where a box of the track should be on this frame: its predicted position while it is moving,
+        else where it is."""
+        if not self._moving(track):
+            return track.cx, track.cy
+        return track.motion.predict(self.now)
 
     def _hit(self, track: Track, det: Detection):
         if track.seen:
@@ -1600,6 +1692,17 @@ def _order_key(det: Detection) -> tuple[float, float, float, str]:
     """Sort key for detections that is the same whatever order the detector listed them in:
     highest confidence first, then top to bottom, left to right, and by name."""
     return -det.conf, det.cy, det.cx, det.label
+
+
+def _face_name(track: Track) -> str | None:
+    """The face name a track reads, for pairing corners: its label, or for a face-down box turning over (a
+    hole card) the face name with REVEAL_SHARE of its reads or more. None for a face-down box."""
+    if track.label != BACK:
+        return track.label
+    faces = [(reads, name) for name, reads in track.votes.items() if name != BACK]
+    if faces and max(faces)[0] >= REVEAL_SHARE * track.votes.total():
+        return max(faces)[1]
+    return None
 
 
 def _mean_conf(track: Track) -> float:

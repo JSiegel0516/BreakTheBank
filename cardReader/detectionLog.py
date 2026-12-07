@@ -76,6 +76,7 @@ class TracedCard:
     tag_box: int | None        # index of the detection the overlay tag is drawn above, None when none
     tag_truth: int | None = None  # scripted only: the physical card id of that detection
     virtual_seeds: list[tuple[float, float, float]] = field(default_factory=list)  # (x, y, radius), predicted
+    state: str = ""            # Card.state: confirmed, held, occluded, recovered
 
 
 @dataclass
@@ -87,6 +88,7 @@ class TracedFrame:
     events: list[str]
     process_ms: float
     pairings: list[str] = field(default_factory=list)  # the corner matching's pairs, weights and margins
+    retired: list[int] = field(default_factory=list)   # instances removed this frame (picked up)
 
 
 @dataclass

@@ -476,3 +476,84 @@ start-up.
 ### Deployment recommendation
 
 Deploy: global matching fixes three scenes and is no worse on any.
+
+## B-007: Phase 04, motion, lifecycle and identity metrics (2026-12-07)
+
+### Algorithm and configuration
+
+TASK-053:
+
+- the Kalman motion filter (search by prediction while moving faster than 3 match distances a second;
+  lag-free position after a sustained slide);
+- a rank cost in box matching;
+- `face_name` for a hole card turning over;
+- `CardTracker.state` and `inventory`;
+- identity metrics in `score_run`: IDF1 from first binding, fragments, false creations and retirements,
+  ownership errors, unobserved cards.
+
+### Dataset
+
+- The scenes: B-006's, plus 8 moving and occlusion scenes, 54 runs.
+- `RECORD`: the user's live recording, 9,305 frames from camera 0 at 3840×2160, a 2-deck game.
+  Unlabelled; kept local.
+
+The environment is as in B-000.
+
+### Measurements: new scenes, main → B-007 (clean replays)
+
+| Scene | Main | B-007 |
+|---|---|---|
+| `sliding_pair` | 3 cards for 2, 2 merges, 25 tag errors | perfect, IDF1 1.0 |
+| `crossing_paths` | 2 merges, 2 wrong seats, 38 tag errors | perfect, IDF1 1.0 |
+| `hand_slide` (3 decks) | 2 merges, 1 split, 4 switches | perfect, IDF1 1.0 (4 ownership errors: one-corner cards) |
+| `fast_slide`, `covered_corner_slide`, `zone_change` | perfect | perfect (`fast_slide` IDF1 0.92) |
+| `occluded_twins` | IDF1 0.92 | IDF1 0.92 |
+| `confidence_flicker` (scores 0.65–0.95) | perfect | perfect |
+| `stacked_twins` | 1 card for 2 | 1 card for 2, by design: the hidden twin is never seen again |
+
+Every other scene is perfect, IDF1 1.0, except:
+
+- `occlusion` and `occluded_twins`: 0.93 and 0.92, the 0.5 s re-confirmation after a full occlusion;
+- `fast_slide`: 0.92;
+- `stationary_noisy`: 0.999.
+
+### Measurements: under perturbation (seeds 1 and 2, 5 settings each)
+
+| | Main | B-007 |
+|---|---|---|
+| Failing runs, out of 540 | 37 | 10 |
+
+Every B-007 failure also fails on main:
+
+- `occluded_twins` under confidence noise (2 merges on both);
+- `fast_slide` with 10% dropped boxes, seed 2;
+- under the heaviest noise:
+  - 1 switch in `perspective` and in `three_copies_fanned`;
+  - `hand_slide`: 7 and 9 switches here, against 4 on main.
+
+### Measurements: `RECORD`, main → B-007
+
+| Decks | Placed | Duplicate | Renamed | Returned | Hidden | Removed | Mean / worst ms |
+|---|---|---|---|---|---|---|---|
+| 1 | 129 → 129 | 52 → 52 | 10 → 10 | 11 → 11 | 109 → 109 | 39 → 39 | 0.15 / – → 0.19 / – |
+| 2 | 133 → 133 | 3 → 3 | 10 → 10 | 11 → 11 | 113 → 113 | 41 → 41 | 0.18 / 31.0 → 0.21 / 19.0 |
+
+The event logs differ in 6 rows. A 9♠ hole card turning over is renamed 3 frames earlier, with its
+position in the next rows.
+
+At the end, the inventory at 2 decks shows 91 names counted, 2 face down and 41 retired, and reports 6♥ and
+8♥ over their copies.
+
+### Known limitations
+
+- The scenes have no positional jitter. `RECORD` has real jitter but no truth.
+- The motion and gate choices were checked for no regression on `RECORD`, not for gains: it has no ground
+  truth.
+
+### Deployment recommendation
+
+Deploy:
+
+- Slides and crossings are fixed.
+- `RECORD`'s events are unchanged.
+- No perturbed scene fails here that passes on main.

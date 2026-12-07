@@ -23,6 +23,14 @@ score_run compares a replay's trace (detectionLog.TracedFrame per frame) with th
     wrong_seats     physical cards whose main tracker card ends in another seat than the card
     seat_changes    frames on which a tracker card's seat differs from the frame before
     tag_errors      frames on which a card's overlay tag sits on a box of another physical card
+    idf1            identity F1 over boxes from each physical card's first binding on (the confirmation wait is
+                    detection delay, not identity): physical cards mapped one to one to their main tracker
+                    card; 2 IDTP / (2 IDTP + IDFP + IDFN), IDTP the boxes bound to their card's mapped instance
+    fragments       times a physical card's boxes went back to its main tracker card after leaving it
+    false_creations tracker cards standing for no physical card (cards minus the physical cards found)
+    false_retirements  tracker cards removed (picked up) while their physical card was still in view
+    ownership_errors   frames on which a tracker card moved into a seat its physical card was not in then
+    unobserved      physical cards no box ever showed (stacked under a twin): left out of recall and counts
 """
 from __future__ import annotations
 
@@ -76,6 +84,7 @@ class Scenario:
     calibrated: bool = True     # whether the tracker's profile knows index_ratio (else span_per_index is None)
     angles: bool = False        # boxes carry their glyph's true angle, directed, as an orientation estimator would
     perspective: float = 0.0    # a tilted camera: cards this share bigger at the frame's bottom edge than its top
+    confidence_wave: tuple[float, float] = (0.0, 0.0)  # (depth, hertz): scores dip by up to depth, in a sine wave
 
     def profile(self) -> CardProfile:
         """The profile the tracker replays this scene with: 3:4:5 seeds, calibrated or not."""
@@ -133,7 +142,9 @@ class Scenario:
             hw = abs(half_w * math.cos(turn)) + abs(half_h * math.sin(turn))  # the turned index's upright box
             hh = abs(half_w * math.sin(turn)) + abs(half_h * math.cos(turn))
             glyph = turn + math.pi * seed if self.angles else None  # the bottom-right index is printed upside down
-            boxes.append(Detection(card.seed_labels[seed] or card.label, card.seed_confidence[seed], x, y,
+            depth, hertz = self.confidence_wave
+            conf = card.seed_confidence[seed] - depth * (0.5 + 0.5 * math.sin(2 * math.pi * hertz * t + seed))
+            boxes.append(Detection(card.seed_labels[seed] or card.label, conf, x, y,
                                    (x - hw, y - hh, x + hw, y + hh), glyph,
                                    self.angles))
         return boxes
@@ -257,6 +268,38 @@ SCENARIOS = [
     Scenario("mixed_confidence", "a KH with one strong and one barely confirmable seed, and a KH nearby",
              [PhysicalCard(1, "KH", "P3", offset=(-80, 0), seed_confidence=(0.95, 0.72)),
               PhysicalCard(2, "KH", "P3", offset=(80, 0), appear=2.0)], seconds=6.0, min_decks=2),
+    Scenario("sliding_pair", "two KH side by side slid together from P2 to P3 in a second",
+             [PhysicalCard(1, "KH", "P3", offset=(-463 - 70, -133), slides=((2.0, 3.0, 463, 133),)),
+              PhysicalCard(2, "KH", "P3", offset=(-463 + 70, -133), slides=((2.0, 3.0, 463, 133),))],
+             seconds=5.0, min_decks=2),
+    Scenario("crossing_paths", "a KH slid from P2 to P4 while another slides from P4 to P2, crossing in P3",
+             [PhysicalCard(1, "KH", "P4", offset=(-925, -40), slides=((2.0, 3.5, 925, 0),)),
+              PhysicalCard(2, "KH", "P2", offset=(925, 40), slides=((2.0, 3.5, -925, 0),))],
+             seconds=5.5, min_decks=2),
+    Scenario("fast_slide", "a KH dealt by a fast slide, 400 px in 0.3 s, past a KH lying in P1",
+             [PhysicalCard(1, "KH", "P1"),
+              PhysicalCard(2, "KH", "P3", offset=(-400, 0), appear=1.0, slides=((2.0, 2.3, 400, 0),))],
+             seconds=4.5, min_decks=2),
+    Scenario("hand_slide", "three KH fanned in P3, slid together to P2",
+             [PhysicalCard(1, "KH", "P2", offset=(463 - 50, 133), covered=(1,), slides=((3.5, 4.5, -463, -133),)),
+              PhysicalCard(2, "KH", "P2", offset=(463, 133), covered=(1,), appear=1.0,
+                           slides=((3.5, 4.5, -463, -133),)),
+              PhysicalCard(3, "KH", "P2", offset=(463 + 50, 133), appear=2.0, slides=((3.5, 4.5, -463, -133),))],
+             seconds=6.5, min_decks=3),
+    Scenario("occluded_twins", "two KH side by side, both covered for 2 s, then back",
+             [PhysicalCard(1, "KH", "P3", offset=(-70, 0), away=((1.5, 3.5),)),
+              PhysicalCard(2, "KH", "P3", offset=(70, 0), appear=0.5, away=((1.5, 3.5),))],
+             seconds=6.0, min_decks=2),
+    Scenario("stacked_twins", "a KH, then a second KH laid exactly on it: the first is never seen again",
+             [PhysicalCard(1, "KH", "P3", away=((2.0, 99.0),)), PhysicalCard(2, "KH", "P3", appear=2.0)],
+             seconds=5.0, min_decks=2),
+    Scenario("confidence_flicker", "two KH whose scores swing between 0.65 and 0.95 three times a second",
+             [PhysicalCard(1, "KH", "P2", seed_confidence=(0.95, 0.95)),
+              PhysicalCard(2, "KH", "P4", appear=1.0, seed_confidence=(0.95, 0.95))],
+             seconds=5.0, min_decks=2, confidence_wave=(0.3, 3.0)),
+    Scenario("covered_corner_slide", "a 6D with its far corner covered, slid from P2 to P3",
+             [PhysicalCard(1, "6D", "P3", offset=(-463, -133), covered=(1,), slides=((2.0, 3.0, 463, 133),))],
+             seconds=4.5),
     Scenario("zone_change", "6D slid from P2 to P3", [PhysicalCard(1, "6D", "P3", offset=(-463, -133),
                                                                    slides=((2.0, 3.0, 463, 133),))]),
     Scenario("camera_shift", "three cards, the camera shifts 30 px", _three_cards(), camera=_shift(2.0, 30, 20)),
@@ -281,6 +324,12 @@ class Score:
     wrong_seats: int = 0
     seat_changes: int = 0
     tag_errors: int = 0
+    idf1: float = 0.0
+    fragments: int = 0
+    false_creations: int = 0
+    false_retirements: int = 0
+    ownership_errors: int = 0
+    unobserved: int = 0
     process_ms: float = 0.0
     notes: list[str] = field(default_factory=list)
 
@@ -288,7 +337,10 @@ class Score:
 def score_run(scenario: Scenario, decks: int, traces: list[TracedFrame], counted: list[str]) -> Score:
     """Score one replay of a scenario. counted: the names in the shoe count afterwards
     (Reader.counted_cards())."""
-    score = Score(scenario.name, decks, len(traces), physical=len(scenario.cards))
+    observed = {box.truth for frame in traces for box in frame.boxes if box.truth is not None}
+    seen_cards = [physical for physical in scenario.cards if physical.id in observed]
+    score = Score(scenario.name, decks, len(traces), physical=len(seen_cards),
+                  unobserved=len(scenario.cards) - len(seen_cards))
     boxes_of: dict[int, Counter] = defaultdict(Counter)   # tracker card (instance) -> physical id -> boxes
     previous_card: dict[int, int] = {}
     split: set[int] = set()
@@ -316,14 +368,14 @@ def score_run(scenario: Scenario, decks: int, traces: list[TracedFrame], counted
     score.false_merges = sum(1 for truths in boxes_of.values()
                              if sum(1 for n in truths.values() if n >= MIN_FRAMES) > 1)
     main_card = {}  # physical id -> the tracker card with the most of its boxes
-    for physical in scenario.cards:
+    for physical in seen_cards:
         candidates = [(boxes_of[card][physical.id], card) for card in boxes_of if main_truth[card] == physical.id]
         if candidates:
             main_card[physical.id] = max(candidates)[1]
     score.recall = len(main_card) / max(score.physical, 1)
     score.precision = len(main_card) / max(score.cards, 1)
 
-    dealt = Counter(card.label for card in scenario.cards if card.label != BACK)
+    dealt = Counter(card.label for card in seen_cards if card.label != BACK)
     expected = Counter({label: min(n, decks) for label, n in dealt.items()})
     actual = Counter(counted)
     score.duplicate_counts = sum((actual - expected).values())
@@ -338,7 +390,46 @@ def score_run(scenario: Scenario, decks: int, traces: list[TracedFrame], counted
             main = main_truth.get(card.instance)
             if card.tag_truth is not None and main is not None and card.tag_truth != main:
                 score.tag_errors += 1
-    score.wrong_seats = sum(1 for physical in scenario.cards
+    score.wrong_seats = sum(1 for physical in seen_cards
                             if physical.id in main_card and last_seat.get(main_card[physical.id]) != physical.seat)
+    _identity_scores(score, scenario, traces, main_card)
     score.process_ms = sum(frame.process_ms for frame in traces) / max(len(traces), 1)
     return score
+
+
+def _identity_scores(score: Score, scenario: Scenario, traces: list[TracedFrame], main_card: dict[int, int]):
+    """IDF1, fragments, false creations and retirements, and ownership errors (see the module docstring)."""
+    true_boxes = predicted = matched = 0
+    on_main: dict[int, bool] = {}
+    bound_once: set[int] = set()  # physical cards whose boxes have been bound to a card
+    layout = scenario.layout()
+    by_id = {physical.id: physical for physical in scenario.cards}
+    instance_of = {instance: physical for physical, instance in main_card.items()}
+    last_seat: dict[int, str | None] = {}
+    for frame in traces:
+        in_view: set[int] = set()
+        bound_once |= {box.truth for box in frame.boxes if box.truth is not None and box.instance is not None}
+        for box in frame.boxes:
+            counted = box.truth is None or box.truth in bound_once
+            if box.truth is not None and counted:
+                true_boxes += 1
+                in_view.add(box.truth)
+            if box.instance is not None:
+                predicted += 1
+                matched += box.truth is not None and main_card.get(box.truth) == box.instance
+        for truth in in_view:
+            now_on_main = any(box.truth == truth and box.instance == main_card.get(truth) for box in frame.boxes)
+            if now_on_main and on_main.get(truth) is False:
+                score.fragments += 1  # back on its card after leaving it
+            if now_on_main or truth in on_main:
+                on_main[truth] = now_on_main
+        score.false_retirements += sum(1 for instance in frame.retired if instance_of.get(instance) in in_view)
+        for card in frame.cards:
+            physical = instance_of.get(card.instance)
+            truth_seat = None if physical is None else layout.assign(*scenario.centre(by_id[physical], frame.time))
+            if card.instance in last_seat and card.seat != last_seat[card.instance] and physical is not None \
+                    and card.seat != truth_seat:
+                score.ownership_errors += 1  # a late move into the right seat is not an error; a wrong seat is
+            last_seat[card.instance] = card.seat
+    score.idf1 = 2 * matched / max(2 * matched + (predicted - matched) + (true_boxes - matched), 1)
+    score.false_creations = score.cards - len(main_card)
