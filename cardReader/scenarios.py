@@ -58,6 +58,8 @@ class PhysicalCard:
     slides: tuple[tuple[float, float, float, float], ...] = ()  # (start, end, dx, dy) seconds and pixels
     away: tuple[tuple[float, float], ...] = ()  # (start, end) seconds with no seed in view (a hand over it)
     missed_frames: tuple[int, ...] = ()  # frame numbers (from 1) on which none of its seeds is detected
+    seed_labels: tuple[str | None, str | None] = (None, None)  # a name a seed is misread as, for good (None: its own)
+    seed_confidence: tuple[float, float] = (BOX_CONFIDENCE, BOX_CONFIDENCE)  # each seed's score
 
 
 @dataclass
@@ -131,7 +133,8 @@ class Scenario:
             hw = abs(half_w * math.cos(turn)) + abs(half_h * math.sin(turn))  # the turned index's upright box
             hh = abs(half_w * math.sin(turn)) + abs(half_h * math.cos(turn))
             glyph = turn + math.pi * seed if self.angles else None  # the bottom-right index is printed upside down
-            boxes.append(Detection(card.label, BOX_CONFIDENCE, x, y, (x - hw, y - hh, x + hw, y + hh), glyph,
+            boxes.append(Detection(card.seed_labels[seed] or card.label, card.seed_confidence[seed], x, y,
+                                   (x - hw, y - hh, x + hw, y + hh), glyph,
                                    self.angles))
         return boxes
 
@@ -168,6 +171,13 @@ def _turned(first: int) -> list[PhysicalCard]:
     labels = ["QS", "7H", "AD", "4C", "JH", "9S"]
     return [PhysicalCard(i + 1, label, seat, angle=first + 30 * i, appear=0.2 * i)
             for i, (seat, label) in enumerate(zip(seats, labels, strict=True))]
+
+
+def _row(label: str, spacing: float, appear: tuple[float, ...]) -> list[PhysicalCard]:
+    """Cards of one name side by side in the dealer zone, spacing pixels apart, dealt at the given times."""
+    first = -spacing * (len(appear) - 1) / 2
+    return [PhysicalCard(i + 1, label, "dealer", offset=(first + spacing * i, 0), appear=t)
+            for i, t in enumerate(appear)]
 
 
 def _confirm_frame(appear: float) -> int:
@@ -230,6 +240,23 @@ SCENARIOS = [
               PhysicalCard(7, "9S", "P2", offset=(-30, 130), covered=(0,), appear=1.9),
               PhysicalCard(8, "5C", "P5", appear=12.0)],
              seconds=14.0, min_decks=2, calibrated=False),
+    Scenario("three_copies_row", "three KH in a row in the dealer zone, dealt a second apart (3 decks)",
+             _row("KH", 240, (0.0, 1.0, 2.0)), seconds=6.0, min_decks=3),
+    Scenario("three_copies_together", "three KH in a row dealt at once: every neighbouring seed pair is a span "
+             "apart, so only a global pairing finds the cards (3 decks)",
+             _row("KH", 240, (0.0, 0.0, 0.0)), seconds=6.0, min_decks=3),
+    Scenario("competing_pairs", "two KH dealt at once side by side: a cross pair lies nearly a span apart",
+             _row("KH", 250, (0.0, 0.0))[:2], seconds=6.0, min_decks=2),
+    Scenario("three_copies_fanned", "three KH fanned in one hand in P3, each covering the last's far corner",
+             [PhysicalCard(1, "KH", "P3", offset=(-50, 0), covered=(1,)),
+              PhysicalCard(2, "KH", "P3", offset=(0, 0), covered=(1,), appear=1.5),
+              PhysicalCard(3, "KH", "P3", offset=(50, 0), appear=3.0)], seconds=7.0, min_decks=3),
+    Scenario("conflicting_class", "a KH whose far corner reads KD, weakly; a second KH dealt later",
+             [PhysicalCard(1, "KH", "P2", seed_labels=(None, "KD"), seed_confidence=(0.9, 0.7)),
+              PhysicalCard(2, "KH", "P4", appear=2.0)], seconds=6.0, min_decks=2),
+    Scenario("mixed_confidence", "a KH with one strong and one barely confirmable seed, and a KH nearby",
+             [PhysicalCard(1, "KH", "P3", offset=(-80, 0), seed_confidence=(0.95, 0.72)),
+              PhysicalCard(2, "KH", "P3", offset=(80, 0), appear=2.0)], seconds=6.0, min_decks=2),
     Scenario("zone_change", "6D slid from P2 to P3", [PhysicalCard(1, "6D", "P3", offset=(-463, -133),
                                                                    slides=((2.0, 3.0, 463, 133),))]),
     Scenario("camera_shift", "three cards, the camera shifts 30 px", _three_cards(), camera=_shift(2.0, 30, 20)),

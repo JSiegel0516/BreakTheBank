@@ -7,8 +7,8 @@ Status, kept current by each phase:
 | [00](PHASE_00.md) | Repository investigation and baseline | Done: findings, replay, scenarios, baseline |
 | [01](PHASE_01.md) | Physical identity and bug resolution | Done: D1–D4 fixed, seats by centre, order-independent |
 | [02](PHASE_02.md) | Geometric reconstruction | Done: profiles, calibration, pair validation; image orientation measured, not deployed |
-| [03](PHASE_03.md) | Statistical inference and spatial association | In progress: TASK-051 done (robust spans, class evidence, NMS); TASK-052 (matching) next |
-| 04 | Temporal tracking and multi-deck support | Not started |
+| [03](PHASE_03.md) | Statistical inference and spatial association | Done: robust spans, class evidence and NMS measured, global corner matching |
+| 04 | Temporal tracking and multi-deck support | Next |
 | 05 | Hybrid calibration and camera support | Not started |
 | 06 | Advanced machine learning | Conditional on simpler methods falling short |
 | 07 | Optimization and final validation | Not started |

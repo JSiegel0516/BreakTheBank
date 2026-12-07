@@ -430,3 +430,49 @@ Reliability of the raw confidence, on 3,386 boxes:
 - Deploy the span model: it fixes two scenes and keeps every other scene perfect.
 - Do not wire class scores or calibration into the reader: fusion matches the vote exactly.
 - Keep NMS as it is.
+
+## B-006: Phase 03, compatibility scores and global corner matching (2026-12-07)
+
+### Algorithm and configuration
+
+TASK-052:
+
+- **Score:** `_pair_score` (log-likelihood: span residual, size ratio, co-appearance, suit, confidence).
+- **Matching:** `networkx.max_weight_matching` over unbound corners and one-corner cards, with threshold
+  4.5.
+- **Delay:** 0.5 s for pairings whose margin is under 1.0.
+
+The scenes are B-005's plus six association scenes, at 1, 2 or 3 decks. The environment is as in B-000.
+
+### Measurements: association scenes, main (greedy) → B-006
+
+| Scene | Decks | Main | B-006 |
+|---|---|---|---|
+| `three_copies_together` | 3 | **2 cards for 3, 2 merges, 3 splits, 1 missed count** | perfect |
+| `competing_pairs` | 2 | **2 merges, 2 splits** | perfect |
+| `conflicting_class` | 2 | **3 cards for 2, 1 split, 1 duplicate count** | perfect |
+| `three_copies_row`, `three_copies_fanned`, `mixed_confidence` | 2–3 | perfect | perfect |
+
+Under perturbation (seed 1, main → B-006):
+
+| Perturbation | Main: failing rows | B-006: failing rows |
+|---|---|---|
+| `--drop 0.1` | the 3 above (8–16 switches, up to 76 tag errors), `straddling_edge` settle | `straddling_edge` settle |
+| `--shuffle` | the 3 above (up to 110 tag errors) | none |
+| `--drop 0.2 --jitter 0.1 --shuffle` | the 3 above, plus 1 switch in each of `perspective` and `three_copies_fanned` | 1 switch in each of `perspective` and `three_copies_fanned` |
+
+At seed 2, B-006's only miss is `straddling_edge`'s settle.
+
+### Measurements: timing
+
+| Run | Mean ms/frame | Worst frame |
+|---|---|---|
+| Scenes | 0.02–0.34 | – |
+| `still`, 1 / 2 / 3 decks (16 cards counted each time) | 0.68 / 0.64 / 0.63 | 8.1 / 10.8 / 9.7 ms |
+
+An early version imported `networkx` on the first frame needing it (126 ms once). It is now imported at
+start-up.
+
+### Deployment recommendation
+
+Deploy: global matching fixes three scenes and is no worse on any.

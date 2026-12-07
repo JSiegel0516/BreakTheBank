@@ -1274,12 +1274,15 @@ def test_config_object_and_keyword_overrides_agree():
         CONFIRM_SECONDS, CONFIRM_WINDOW_SECONDS, CONFIRM_AGREEMENT, CONFIRM_CONFIDENCE = 0.01, 1.0, 0.8, 0.7
         STILL_DISTANCE, DROP_SECONDS, MATCH_DISTANCE, ROUND_END_SECONDS = 0.01, 3.0, 0.05, 9.0
         LABEL_WINDOW_SECONDS, HIDDEN_SECONDS, COPY_HOLD_SECONDS, CONFIDENCE, SAME_CARD_DISTANCE = 4.5, 0, 0, 0.6, 0.1
+        ASSOCIATION_WEIGHTS = {"geometry": 2.0, "scale": 1.0, "co_appear": 3.0, "other_suit": 3.0, "confidence": 1.0}
+        ASSOCIATION_THRESHOLD = 5.0
     cfg = TrackerConfig.from_settings(S, 2000)
     assert cfg.start_confidence == 0.6
     assert (cfg.still_distance, cfg.match_dist, cfg.same_card_dist) == (20.0, 100.0, 200.0)  # fractions become pixels
     assert (cfg.confirm_seconds, cfg.confirm_window_seconds, cfg.drop_seconds) == (0.01, 1.0, 3.0)  # seconds kept
     assert (cfg.round_end_seconds, cfg.label_window_seconds) == (9.0, 4.5)
     assert (cfg.hidden_seconds, cfg.copy_hold_seconds) == (0, 0)
+    assert (cfg.association_weights["geometry"], cfg.association_threshold) == (2.0, 5.0)
 
 
 def test_a_time_shorter_than_a_frame_still_takes_a_frame():
@@ -1800,3 +1803,58 @@ def replace_det(det, **changes):
     x1, y1, x2, y2 = det.box
     dx, dy = changes.get("cx", det.cx) - det.cx, changes.get("cy", det.cy) - det.cy
     return replaced(det, box=(x1 + dx, y1 + dy, x2 + dx, y2 + dy), **changes)
+
+
+def test_two_decks_corner_pairing_is_exclusive_and_leaves_an_unfitting_corner_unpaired():
+    tr = real_tracker()
+    tr.cfg.decks = 2
+    run(tr, sized_corners("QS", 1200, 700, 200, 7.2), 20)                 # the table's span: 200 px
+    card = sized_corners("KH", 400, 300, 200, 7.2)
+    stray = sized_corners("KH", 400 + 0.6 * 200, 300 + 0.8 * 200 + 120, 200, 7.2)[:1]  # 120 px past its far corner
+    run(tr, sized_corners("QS", 1200, 700, 200, 7.2) + card + stray, 20)
+    kh = [c for c in tr.round if c.label == "KH"]
+    assert len(kh) == 2 and sorted(len(tr._tracks_of_card(c)) for c in kh) == [1, 2]   # a pair, and a lone corner
+    pairs = [(a, b) for a, b, _, _ in tr.association]
+    assert all(len({id(x), id(y)}) == 2 for x, y in pairs)
+
+
+def test_two_decks_two_corners_of_one_name_too_far_apart_are_never_forced_together():
+    tr = real_tracker()
+    tr.cfg.decks = 2
+    run(tr, sized_corners("QS", 1200, 700, 200, 7.2), 20)
+    far = [sized_corners("KH", 300, 300, 200, 7.2)[0], sized_corners("KH", 800, 300, 200, 7.2)[0]]
+    run(tr, sized_corners("QS", 1200, 700, 200, 7.2) + far, 20)
+    assert [c.label for c in tr.round].count("KH") == 2 and tr.shoe_seen.count("KH") == 2
+
+
+def test_two_decks_a_pairing_in_doubt_waits_then_commits():
+    tr = real_tracker()
+    tr.cfg.decks = 2
+    # one KH corner and two others exactly as well placed to be its other corner, all dealt at once
+    a = Detection("KH", 0.9, 600, 400, (590, 386, 610, 414))
+    b = Detection("KH", 0.9, 600 + 120, 400 + 160, (710, 546, 730, 574))
+    c = Detection("KH", 0.9, 600 - 120, 400 + 160, (470, 546, 490, 574))
+    placed_at, waited = None, 0
+    for frame in range(1, 40):
+        events = tr.update([a, b, c])
+        waited += bool(tr._delayed)
+        if placed_at is None and any(e.kind == "placed" for e in events):
+            placed_at = frame
+    confirmed_at = max(track.confirmed_at for track in tr.tracks.values())
+    assert waited and placed_at * FRAME >= confirmed_at + 0.5 - FRAME   # held back DELAY_SECONDS once confirmed
+    assert [c.label for c in tr.round].count("KH") == 2
+
+
+def test_two_decks_a_corner_reading_another_suit_pairs_only_once_the_span_is_known():
+    tr = real_tracker()
+    tr.cfg.decks = 2
+    top, bottom = Detection("2S", 0.9, 900, 400), Detection("2C", 0.9, 1020, 560)   # no box sizes: no span
+    run(tr, [top, bottom], 20)
+    assert sorted(c.label for c in tr.round) == ["2C", "2S"]                  # two cards: they may be two
+    sized = sized_corners("2S", 900, 400, 200, 7.2)
+    misread = replace_det(sized[1], label="2C")
+    tr2 = real_tracker()
+    tr2.cfg.decks = 2
+    run(tr2, sized_corners("QS", 1200, 700, 200, 7.2), 20)
+    run(tr2, sized_corners("QS", 1200, 700, 200, 7.2) + [sized[0], misread], 20)
+    assert [c.label for c in tr2.round if c.label != "QS"] == ["2S"]          # a span known: one 2S misread

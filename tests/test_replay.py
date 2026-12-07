@@ -117,10 +117,12 @@ STILL_SCENES = [scenario.name for scenario in SCENARIOS if scenario.name != "zon
 
 
 @pytest.mark.parametrize("name", STILL_SCENES)
-@pytest.mark.parametrize("decks", [1, 2])
+@pytest.mark.parametrize("decks", [1, 2, 3])
 def test_every_scene_resolves_each_physical_card_to_one_instance(name, decks):
     if decks < SCENARIO[name].min_decks:
-        pytest.skip("two copies of a name need two decks")
+        pytest.skip("copies of a name need as many decks")
+    if decks == 3 and SCENARIO[name].min_decks < 3:
+        pytest.skip("scored at 1 and 2 decks")
     score = run_scenario(name, decks)
     assert_perfect(score)
     assert score.seat_changes == 0
@@ -164,7 +166,8 @@ def resolved(result):
             for card in result.reader.tracker.round], result.reader.counted_cards()
 
 
-@pytest.mark.parametrize("name", ["identical_adjacent", "identical_same_zone", "stationary_noisy", "distinct_cards"])
+@pytest.mark.parametrize("name", ["identical_adjacent", "identical_same_zone", "stationary_noisy", "distinct_cards",
+                                  "competing_pairs", "conflicting_class"])
 def test_shuffled_boxes_resolve_to_the_same_cards(name):
     scenario = SCENARIO[name]
     recording = scenario.recording(settings.CONFIDENCE)

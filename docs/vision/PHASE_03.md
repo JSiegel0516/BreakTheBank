@@ -1,9 +1,9 @@
 # Phase 03: statistical inference and spatial association
 
-Status: in progress.
+Status: done (2026-12-07).
 
-- TASK-051 (evidence) is done: [BENCHMARK_RESULTS.md](BENCHMARK_RESULTS.md) B-005.
-- TASK-052 (compatibility scores and global matching) is next.
+- TASK-051 (evidence): [BENCHMARK_RESULTS.md](BENCHMARK_RESULTS.md) B-005.
+- TASK-052 (compatibility scores and global matching): B-006.
 
 ## Plan
 
@@ -103,3 +103,82 @@ The live floor (`SUSTAIN_CONFIDENCE` 0.4) on 320 photos, 3,449 labelled corners:
 - NMS never removed a distinct seed: every variant misses the same 23 corners.
 - `NMS_IOU` stays 0.7. NMS only removes duplicate boxes of one seed, and pairing a card's two seeds stays
   with the tracker.
+
+## Compatibility scoring and global matching (TASK-052)
+
+### Why
+
+Six new scenes test association. The greedy rules on main fail three of them, on clean replays and under
+every perturbation:
+
+| Scene | Main (greedy) |
+|---|---|
+| `three_copies_together`: three KH in a row dealt at once (3 decks) | 2 cards for 3, 2 merges, 3 splits, 1 missed count |
+| `competing_pairs`: two KH dealt at once, a cross pair nearly a span apart | 2 merges, 2 splits |
+| `conflicting_class`: one corner misread as KD | 3 cards for 2, 1 duplicate count |
+| `three_copies_row`, `three_copies_fanned`, `mixed_confidence` | perfect |
+
+The cause: the greedy rule took the first corner that fitted, not the best set of pairs, and a misread
+corner had no route to its card before the span was measured.
+
+### Score (`CardTracker._pair_score`)
+
+A log-likelihood per pair of face tracks, 0 at a typical fit. Missing evidence adds nothing.
+
+| Evidence | Term | Weight (`settings.ASSOCIATION_WEIGHTS`) |
+|---|---|---|
+| Span residual, in robust sigmas (spanModel) | −z²/2 | `geometry` 1.0 |
+| The two boxes' size ratio, as a log over 0.15 | −z²/2 | `scale` 1.0 |
+| Came into view within 0.3 s (a card being dealt) | +1 | `co_appear` 3.0 |
+| One rank in two suits (a misread corner) | −1 | `other_suit` 3.0 |
+| The weaker corner's mean score, minus 0.8 | linear | `confidence` 1.0 |
+| Glyph angles, when present | gate (Phase 02) | – |
+
+The hard gates:
+
+- a pair must be of one rank;
+- more than half a match distance apart;
+- within the local same-card distance;
+- within 3 sigmas of the span;
+- other-suit pairs only against a known span, since two suits of one rank may be two cards.
+
+Zone evidence is not used: a card's corners can straddle a seat edge, and the tracker has no seats (TD-24).
+
+### Matching (`CardTracker._associate`)
+
+- **Vertices:** each frame with 2+ decks, every unbound face track is a vertex. So is each card showing one
+  corner, in view or missed for a moment.
+- **Edges:** an edge's weight is the score plus `ASSOCIATION_THRESHOLD` (4.5). Edges at or below 0 are
+  dropped, so the optimiser is never forced to pair unrelated corners.
+- **Solver:** `networkx.max_weight_matching` (Edmonds' blossom, a general graph: two new corners can pair
+  with each other, not only with cards) picks exclusive pairs.
+- **Ambiguity:** each chosen pair's margin is the best matching's weight minus the best weight without that
+  pair. Under `AMBIGUITY_MARGIN` (1.0), every unbound track joined to it waits, up to 0.5 s after it was
+  confirmed. Then the best matching commits.
+- **Diagnostics:** `replay.py --frames` prints each pairing with its weight and margin, and which tracks
+  wait.
+
+What still runs before the matching: the same corner, a pip on the card's body, a moved card (out of
+sight), and a hole card turning over. With one deck, cards still join by name.
+
+Integer programming was not needed. Pair exclusivity, the one global constraint the scenes need, is what
+matching expresses. Shoe inventory stays in the count, as before.
+
+### Results (B-006)
+
+- Every one of the 45 scene runs is perfect, the three greedy failures included.
+- Under `--drop`, `--shuffle`, `--jitter` and all three together (seeds 1 and 2), the only misses are ones
+  greedy has too: a single switch in `perspective` and in `three_copies_fanned` at seed 1, and
+  `straddling_edge`'s seat settle.
+- Matching is no worse on any scene and better on three, so it is deployed.
+- On the real recording, 16 cards at 1, 2 and 3 decks: a mean of 0.64 ms per frame, worst 10.8 ms (the
+  frame 32 corners confirm on).
+
+## Recommendations for Phase 04
+
+1. Track-to-box matching is still greedy nearest-first (TD-09). Phase 04's crossing-paths and moving-card
+   scenes should test it before adding Hungarian assignment or a Kalman prediction.
+2. Card lifecycle states exist (`hidden`, `held`, removed, `round_over`). Map them to the plan's
+   tentative, confirmed, occluded, lost, recovered and retired, rather than adding a second state machine.
+3. The matcher's margin and delay are the existing tool for keeping ambiguity. Multiple hypothesis tracking
+   should be needed by a scene first.

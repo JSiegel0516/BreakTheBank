@@ -90,10 +90,17 @@ The tracker smooths that out and remembers the order cards arrived in:
         is never in two places, so a copy that formed while the first card was
         still in view is a card of its own, even if the first is covered the
         moment the copy confirms.
-    A card's two corners come into view together when it is dealt: a new
-    track first seen within CO_APPEAR_SECONDS of an unbound track of its name
-    that fits it pairs with that track (a new card) rather than join an older
-    card showing one corner, which seeds of two different cards can fit too.
+    Which corner pairs with which is decided for all of them at once
+    (_associate): every unbound face track and every card showing one corner
+    is a vertex, every two that may be one card's corners are joined by an edge
+    scored on the span residual, the boxes' size ratio, whether they came into
+    view together (a card being dealt), a suit disagreement, and confidence
+    (_pair_score, weights in settings.ASSOCIATION_WEIGHTS), and a maximum-weight
+    matching picks exclusive pairs, never forcing one below the threshold. A
+    pairing the matching barely prefers waits up to DELAY_SECONDS once its
+    tracks are confirmed. So two copies dealt side by side, or three in a row,
+    keep their own corners, and a corner misread in another suit joins its card
+    once the span is known.
     The cost: beside a card already showing both corners, a stray misread of
     its name can place a phantom copy once it passes the confirmation checks.
   * The corner span: the tracker measures the distance between two corner
@@ -262,6 +269,8 @@ from collections import Counter, deque
 from dataclasses import dataclass, field, replace
 from typing import NamedTuple
 
+import networkx as nx
+
 from .cardGeometry import STANDARD_345, CardProfile, index_length, lone_pairs, predict_opposite_seed
 from .cards import Card, Detection, Event
 from .deck import BACK, rank_of
@@ -286,6 +295,9 @@ MAX_SPAN_PER_INDEX = 8.5  # the most index-box lengths a two-index deck's corner
 INDEX_SAMPLES = 5      # face boxes measured before their size may stand in for an unmeasured corner span:
                        # fewer than a card needs to be confirmed, so a card placed knows the cards' size
 CO_APPEAR_SECONDS = 0.3  # with decks > 1: tracks first seen this close together are one card dealt at once
+SCALE_SIGMA = 0.15       # the log of one card's two index-box sizes' ratio is about this wide
+AMBIGUITY_MARGIN = 1.0   # a pairing whose removal costs the whole matching less than this waits for more frames
+DELAY_SECONDS = 0.5      # ... up to this long after its unbound tracks were confirmed
 ANGLE_TOLERANCE = 0.26   # radians (15 degrees) a seed's angle may differ from the card its pair rebuilds
 MISMATCH_SAMPLES = 3     # corner spans that may show a calibrated profile wrong for this table
 FIT_SIGMAS = 3.0         # a pair fits within this many robust sigmas of the span measured on the table
@@ -315,6 +327,9 @@ class TrackerConfig:
                                          # (None: SAME_CARD_MATCH_DISTS match distances); see CardTracker.same_card_dist
     profile: CardProfile = STANDARD_345  # the deck's geometry (cardProfiles.yaml); its span_per_index, when
                                          # calibrated, turns each box's size into the card's span
+    association_weights: dict = field(default_factory=lambda: {"geometry": 1.0, "scale": 1.0, "co_appear": 3.0,
+                                                               "other_suit": 3.0, "confidence": 1.0})
+    association_threshold: float = 4.5   # see settings.ASSOCIATION_WEIGHTS and ASSOCIATION_THRESHOLD
 
     @classmethod
     def from_settings(cls, s, frame_width: int, profile: CardProfile = STANDARD_345) -> TrackerConfig:
@@ -329,7 +344,8 @@ class TrackerConfig:
                    match_dist=s.MATCH_DISTANCE * frame_width, round_end_seconds=s.ROUND_END_SECONDS,
                    label_window_seconds=s.LABEL_WINDOW_SECONDS, hidden_seconds=s.HIDDEN_SECONDS,
                    copy_hold_seconds=s.COPY_HOLD_SECONDS, start_confidence=s.CONFIDENCE,
-                   same_card_dist=s.SAME_CARD_DISTANCE * frame_width, profile=profile)
+                   same_card_dist=s.SAME_CARD_DISTANCE * frame_width, profile=profile,
+                   association_weights=dict(s.ASSOCIATION_WEIGHTS), association_threshold=s.ASSOCIATION_THRESHOLD)
 
 
 class Hit(NamedTuple):
@@ -355,6 +371,7 @@ class Track:
     last_seen: float = 0.0  # the clock on the last sighting, weak ones included
     first_seen: float = 0.0  # the clock on the first sighting
     confirmed: bool = False
+    confirmed_at: float = 0.0  # the clock when it passed the confirmation checks
     size: float = 0.0        # pixels, the index length (box's longer side) of its last sighting with a box
     angle: float | None = None  # the glyph angle of its last sighting with one (Detection.angle)
     directed: bool = False
@@ -380,6 +397,9 @@ class CardTracker:
         self._card_diagonals: deque = deque(maxlen=600)  # pixels corner to corner of a face-down card's box
         self._index_sides: deque = deque(maxlen=600)     # pixels, the longer side of each face box
         self._next_instance = 1  # Card.instance numbers, never reused in the tracker's life
+        self._paired: dict = {}    # this frame's matching: unbound track id -> its partner (see _associate)
+        self._delayed: set = set()  # unbound track ids whose pairing waits for a later frame
+        self.association: list = []  # this frame's pairings: (vertex, vertex, weight, margin)
         self.new_shoe()
 
     def new_round(self):
@@ -570,7 +590,7 @@ class CardTracker:
         self._measure_lone_pairs(detections)
         for track in self.tracks.values():
             if not track.confirmed and self._passes_checks(track):
-                track.confirmed = True
+                track.confirmed, track.confirmed_at = True, now
         events: list[Event] = []
         # Track ids grow with first sighting, so earlier cards get lower numbers.
         by_age = sorted(self.tracks.values(), key=lambda track: track.id)
@@ -579,8 +599,11 @@ class CardTracker:
         # A track already bound to a card stays with it. Any other joins the card
         # with its name (with more decks: nearby, or out of sight), a face-down card near it, or starts a new one.
         tracks_of: dict[int, list[Track]] = {}  # card order -> its tracks this frame
+        self._associate(confirmed)
         for track in confirmed:
             card = self._card_of.get(track.id)
+            if card is None and track.id in self._delayed:
+                continue  # its pairing is still in doubt: decide on a later frame
             if card is None:
                 card = self._card_for(track)
                 if card is None:
@@ -751,11 +774,22 @@ class CardTracker:
                       if self._out_of_sight(card) and card.last_seen < track.first_seen]
             if unseen:
                 return unseen[0]
+            partner = self._paired.get(track.id)
+            if partner is not None:
+                kind, key = partner
+                if kind == "card":
+                    return key if key in self.round else None
+                other = self.tracks.get(key)
+                partner_card = None if other is None else self._card_of.get(other.id)
+                if partner_card is not None and len(self._face_tracks_in_view(partner_card)) < 2:
+                    return partner_card
+                # its partner is on no card yet, or on one another rule gave it (a pip on a card already
+                # showing two corners): start a card, unless this is a hole card turning over
+                return self._back_card_near(track.cx, track.cy, include_unseen=True)
+            # Unpaired: only the pip rule's card showing two face tracks can still take it (see _takes_corner).
             limit = self.same_card_dist((track.cx, track.cy))
-            named = [card for dist, _, card in by_distance if dist <= limit and self._takes_corner(card, track)]
-            if named and self._fresh_partner(track) is not None:
-                named = [card for card in named if self._co_appeared(card, track)]
-            named.sort(key=lambda card: not self._co_appeared(card, track))  # stable: then by distance
+            named = [card for dist, _, card in by_distance if dist <= limit
+                     and len(self._face_tracks_in_view(card)) == 2 and self._takes_corner(card, track)]
         if named:
             return named[0]
         other_suit = self._card_of_rank(track)
@@ -894,23 +928,92 @@ class CardTracker:
             if length > 0 and span > self.cfg.match_dist and 1.5 * length <= span <= MAX_SPAN_PER_INDEX * length:
                 self.spans.add((LONE_PAIR, a.label), span, (a.cx + b.cx) / 2, (a.cy + b.cy) / 2, validated=False)
 
-    def _co_appeared(self, card: Card, track: Track) -> bool:
-        """Whether one of the card's face tracks was first seen within CO_APPEAR_SECONDS of the track:
-        a card's two corners come into view together when it is dealt."""
-        return any(abs(other.first_seen - track.first_seen) <= CO_APPEAR_SECONDS
-                   for other in self._face_tracks_in_view(card))
+    def _pair_score(self, a: Track, b: Track) -> float | None:
+        """How well two face tracks fit as one card's two corners (a log-likelihood, 0 at a typical fit),
+        or None when they cannot be: other ranks, one corner (within SAME_CORNER_MATCH_DISTS), beyond the
+        same-card distance, more than FIT_SIGMAS off the span, turned against their glyph angles, or two
+        suits of one rank while the span is unknown.
+        Each piece of evidence adds its term, weighted by cfg.association_weights; missing evidence (no
+        span yet, no box sizes) adds nothing, so it never counts against a pair."""
+        if BACK in (a.label, b.label) or rank_of(a.label) != rank_of(b.label):
+            return None
+        distance = _distance(a, b)
+        midpoint = ((a.cx + b.cx) / 2, (a.cy + b.cy) / 2)
+        if distance <= SAME_CORNER_MATCH_DISTS * self.cfg.match_dist or distance > self.same_card_dist(midpoint):
+            return None
+        if not self._pair_fits(a, b):
+            return None
+        weights = self.cfg.association_weights
+        score = 0.0
+        expected = self._pair_span(a, b)
+        if a.label != b.label and expected is None:
+            return None  # two suits of one rank may be two cards: pair them only against a known span
+        if expected is not None:
+            span, allowed = expected
+            sigmas = (distance - span) / (allowed / FIT_SIGMAS)
+            score -= weights["geometry"] * sigmas * sigmas / 2
+        if a.size and b.size:
+            ratio = math.log(a.size / b.size) / SCALE_SIGMA
+            score -= weights["scale"] * ratio * ratio / 2
+        if a.label != b.label:
+            score -= weights["other_suit"]
+        if abs(a.first_seen - b.first_seen) <= CO_APPEAR_SECONDS:
+            score += weights["co_appear"]
+        score += weights["confidence"] * (min(_mean_conf(a), _mean_conf(b)) - 0.8)
+        return score
 
-    def _fresh_partner(self, track: Track) -> Track | None:
-        """An unbound live track of the track's name (missed for a moment or not), first seen with it
-        (CO_APPEAR_SECONDS) and fitting it as one card's corners: the card being dealt. With one, the track
-        pairs with it rather than join an older card showing one corner, which two seeds of different cards
-        can fit as well."""
-        for other in self.tracks.values():
-            if (other is not track and other.id not in self._card_of and other.label == track.label
-                    and abs(other.first_seen - track.first_seen) <= CO_APPEAR_SECONDS
-                    and _distance(other, track) > self.cfg.match_dist and self._pair_fits(track, other)):
-                return other
-        return None
+    def _associate(self, confirmed: list[Track]):
+        """Pair card corners globally (decks > 1): every unbound live face track, and the one face track of
+        each card showing one (in view, or missed for a moment), is a vertex; every two that may be one
+        card's corners are joined by an edge of weight _pair_score + association_threshold, when that is
+        above 0. A maximum-weight
+        matching (networkx, Edmonds' blossom: exclusive, and never forced, as an unmatched vertex costs
+        nothing) gives each unbound track its partner: a card, or another unbound track to start a card
+        with. A pairing that the best matching without it nearly equals (AMBIGUITY_MARGIN) waits, with
+        every unbound track joined to it by edges, up to DELAY_SECONDS after its unbound tracks were
+        confirmed.
+        Sets _paired (track id -> ("card", card) or ("track", id)), _delayed, and association (the
+        pairings and margins, for the trace)."""
+        self._paired, self._delayed, self.association = {}, set(), []
+        if self.cfg.decks == 1 or not any(t.id not in self._card_of and t.label != BACK for t in confirmed):
+            return
+        vertices: dict[str, tuple[Track, object]] = {}
+        for track in self.tracks.values():
+            if track.id not in self._card_of and track.label != BACK:
+                vertices[f"t{track.id}"] = (track, ("track", track.id))
+        for card in self.round:
+            live = [track for track in self._tracks_of_card(card) if track.label != BACK]
+            in_view = [track for track in live if track.missed == 0]
+            corner = in_view[0] if len(in_view) == 1 else live[0] if not in_view and len(live) == 1 else None
+            if corner is not None and not card.hidden:  # one corner, seen now or missed for a moment
+                vertices[f"c{card.instance}"] = (corner, ("card", card))
+        graph = nx.Graph()
+        keys = list(vertices)
+        for i, u in enumerate(keys):
+            for v in keys[i + 1:]:
+                if u[0] == "c" and v[0] == "c":
+                    continue  # two cards are never paired here
+                score = self._pair_score(vertices[u][0], vertices[v][0])
+                if score is not None and score + self.cfg.association_threshold > 0:
+                    graph.add_edge(u, v, weight=score + self.cfg.association_threshold)
+        if graph.number_of_edges() == 0:
+            return
+        matching = nx.max_weight_matching(graph)
+        total = sum(graph[u][v]["weight"] for u, v in matching)
+        for u, v in matching:
+            without = graph.copy()
+            without.remove_edge(u, v)
+            margin = total - sum(without[x][y]["weight"] for x, y in nx.max_weight_matching(without))
+            self.association.append((vertices[u][1], vertices[v][1], graph[u][v]["weight"], margin))
+            ready = [vertices[x][0].confirmed_at if vertices[x][0].confirmed else self.now for x in (u, v)
+                     if x[0] == "t"]
+            if margin < AMBIGUITY_MARGIN and not self._reached(self.now - max(ready), DELAY_SECONDS):
+                # in doubt: every unbound track that could take part waits, so none is placed alone meanwhile
+                self._delayed |= {vertices[x][1][1] for x in nx.node_connected_component(graph, u) if x[0] == "t"}
+                continue
+            for this, other in ((u, v), (v, u)):
+                if this[0] == "t":
+                    self._paired[vertices[this][1][1]] = vertices[other][1]
 
     def virtual_seeds(self, card: Card) -> list:
         """Where the unseen corner of a card showing one face track is predicted (cardGeometry.VirtualSeed),
@@ -1497,6 +1600,11 @@ def _order_key(det: Detection) -> tuple[float, float, float, str]:
     """Sort key for detections that is the same whatever order the detector listed them in:
     highest confidence first, then top to bottom, left to right, and by name."""
     return -det.conf, det.cy, det.cx, det.label
+
+
+def _mean_conf(track: Track) -> float:
+    """The track's mean score over the sightings it keeps (0.8 before any)."""
+    return sum(hit.conf for hit in track.hits) / len(track.hits) if track.hits else 0.8
 
 
 def _quarter_turn(x: float, y: float, height: int) -> tuple[float, float]:
