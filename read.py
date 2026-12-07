@@ -928,7 +928,8 @@ def main():
                                      bound=tracker.bound, capture_mode=models.detector is None,
                                      editor=reader.editor, stage_ms=timer.smoothed, no_signal=no_signal,
                                      preprocess=reader.preprocess, showing_raw=showing_raw,
-                                     seat_names=reader.seat_names, camera=cam.label)
+                                     seat_names=reader.seat_names, camera=cam.label,
+                                     to_image=reader.calibration.to_image if reader.calibration.registered else None)
                     start = timer.lap("draw", start)
                     server.publish_frame(stream.encode(drawn))
                     timer.lap("stream", start)

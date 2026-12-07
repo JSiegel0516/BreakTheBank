@@ -239,7 +239,8 @@ def _editing(reader: Reader) -> dict | None:
     return {
         "frame": [layout.width, layout.height],
         "radius": editor.handle_radius(),
-        "zones": [{"seat": seat.name, "points": seat.polygon.tolist()} for seat in layout.seats],
+        "zones": [{"seat": seat.name, "points": [[round(v, 1) for v in reader.calibration.to_image(x, y)]
+                                                 for x, y in seat.polygon.tolist()]} for seat in layout.seats],
     }
 
 

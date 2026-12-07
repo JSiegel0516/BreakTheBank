@@ -149,6 +149,7 @@ BreakTheBank/                 (the folder git clone creates)
 │   ├── cardGeometry.py       deck profiles, coordinate transforms, and cards rebuilt from their corner indices
 │   ├── spanModel.py          the cards' corner span on the table: median, MAD, validated samples first, tilt plane
 │   ├── motion.py             a constant-velocity Kalman filter per track, so a card slid across the table keeps its tracks
+│   ├── cameraModel.py        table space: similarity, affine and homography fits, the calibration, camera profiles
 │   ├── seedOrientation.py    which way a corner index faces, from the image (measured by benchmark.py --orientation)
 │   ├── table.py              cards -> the hand at every seat
 │   ├── reader.py             per frame and per key: what read.py does between camera and page
@@ -174,6 +175,7 @@ BreakTheBank/                 (the folder git clone creates)
 │   ├── test_orientation.py   orientation methods on turned card art, crops at the frame edge, the report
 │   ├── test_span_model.py    robust span: median and MAD, validated samples first, the RANSAC plane
 │   ├── test_motion.py        the motion filter: steady slides, still cards, unseen cards, turned frames
+│   ├── test_camera_model.py  transform fits, model choice, round trips, the calibration and camera profiles
 │   ├── test_benchmark.py     benchmark scoring, the level x mode loop, and the confusion listing with a faked detector
 │   ├── test_hud.py           the overlay draws
 │   ├── test_game.py          game logging: card names, the score and corrected count, the PNG and CSV

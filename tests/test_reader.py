@@ -1429,3 +1429,30 @@ def test_a_hand_undone_to_one_card_scores_no_stand_against_the_tip_its_two_cards
     show(r, ("KC", 0, 0, 0), ("KS", 1, -25, 0))
     r.new_round()
     assert followed_of(r) == [(None, None, None)]                                       # one card left: no decision
+
+
+def test_a_nudged_camera_leaves_cards_and_seats_where_they_were_in_the_reference_view(tmp_path):
+    from cardReader.cardGeometry import Similarity
+    r = make_reader(tmp_path)
+    x, y = map(float, r.layout.seats[1].polygon.mean(axis=0))      # inside P1
+    for _ in range(3):
+        r.process(frame(), [Detection("KH", 0.9, x, y, (x - 8, y - 10, x + 8, y + 10))])
+    card = r.tracker.round[0]
+    r.calibration.registration = Similarity(1.0, 0.0, -30.0, -15.0)   # the camera moved by (30, 15)
+    for _ in range(3):
+        r.process(frame(), [Detection("KH", 0.9, x + 30, y + 15, (x + 22, y + 5, x + 38, y + 25))])
+    assert r.tracker.round == [card] and (card.x, card.y) == pytest.approx((x, y))
+    assert r.table.seat_of(card) == "P1"
+
+
+def test_the_overlay_draws_a_covered_card_where_the_moved_camera_shows_it(tmp_path):
+    from cardReader.cards import Card
+    r = make_reader(tmp_path)
+    tags = []
+    original = r.hud._card_tag
+    r.hud._card_tag = lambda img, card, box, drawn: tags.append(original(img, card, box, drawn)) or tags[-1]
+    card = Card(1, "KH", 300.0, 300.0, 1, hidden=True)
+    r.hud.draw(frame(), [], [card], 12.0, r.layout)
+    r.hud.draw(frame(), [], [card], 12.0, r.layout, to_image=lambda px, py: (px + 30.0, py + 15.0))
+    still, moved = tags
+    assert (moved[0] - still[0], moved[1] - still[1]) == (30, 15)

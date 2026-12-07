@@ -200,6 +200,7 @@ class Hud:
         self._unsent_flash: tuple[str, float] | None = None
         self.show_unmatched = True  # False: thin grey boxes are not drawn (key G)
         self.show_order = False     # True: video tags carry the placement number badge (key N)
+        self._to_image = None       # the draw's reference-view-to-frame map, if any (see draw)
 
     def flash(self, text: str, seconds: float = 1.5):
         """Show a short message above the bottom bar."""
@@ -217,7 +218,7 @@ class Hud:
              stage_ms: dict[str, float] | None = None, no_signal: bool = False,
              preprocess: str = "off", showing_raw: bool = False,
              bound: list[Card | None] | None = None, seat_names: dict[str, str] | None = None,
-             camera: str = "") -> np.ndarray:
+             camera: str = "", to_image=None) -> np.ndarray:
         """Return the frame with the overlay and the bottom bar, the frame's size. The frame is not changed.
 
         cards: every card of the round, hidden ones included, in placement order.
@@ -233,7 +234,9 @@ class Hud:
         frame rather than the preprocessed one; both are named in the bottom bar.
         seat_names: display names by seat id (Reader.seat_names) for the zone labels; a seat
         without one shows its id (DEALER for the dealer).
-        camera: the source's label (Camera.label), shown first in the bottom bar's status."""
+        camera: the source's label (Camera.label), shown first in the bottom bar's status.
+        to_image: maps a point of the reference view (cards, zones) into this frame, (x, y) -> (x, y), while
+        the camera's registration is not the identity (cameraModel.Calibration.to_image); None: the same."""
         view = frame.copy()
         W = view.shape[1]
         self.s = min(max(W / 1600, 0.6), 2.5)  # 1.2 at 1080p, 2.4 at 4K
@@ -241,6 +244,11 @@ class Hud:
         self.pad = round(10 * self.s)
         self.r = round(15 * self.s)
 
+        self._to_image = to_image
+        if to_image is not None:  # zones live in the reference view: draw them where this frame shows them
+            layout = SeatLayout(layout.players, layout.width, layout.height,
+                                [np.array([to_image(x, y) for x, y in seat.polygon]).round().astype(np.int32)
+                                 for seat in layout.seats])
         editing = editor is not None and editor.active
         self._seat_outlines(view, layout, editor if editing else None, seat_names or {})
         bound = bound or []
@@ -432,7 +440,8 @@ class Hud:
         tag_h = max(2 * self.r, h + base) + self.pad
         gap = self.pad // 2
         if box is None:  # hidden, or not detected this frame: use the last known position
-            box = (card.x, card.y, card.x, card.y)
+            x, y = (card.x, card.y) if self._to_image is None else self._to_image(card.x, card.y)
+            box = (x, y, x, y)
         x = int(min(max(box[0], 0), W - tag_w))
         y = int(box[1] - gap - tag_h)
         if y < 0:
