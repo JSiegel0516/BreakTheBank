@@ -710,6 +710,33 @@ are shown instead: the two boxes' size ratio, the span against the deck
 profile, and how far the snap moved. The applied calibration is saved in
 `data/cameras.json`, which is not committed, like `seats.json`.
 
+**Which tool when.**
+
+| Camera | Do this |
+|---|---|
+| Straight down | Nothing is required: tracking works in image pixels. Calibrate once (Snap on one card, Apply) to give the page a quality figure and table units. |
+| Slightly tilted (near cards look up to about 10% bigger) | Snap on one card near the middle and choose Hybrid. The cards' measured sizes refine the scale across the table. |
+| Clearly tilted | Snap, then Perspective, placing the corners as exactly as the video allows. Check the quality figure. If far cards land in the wrong seat, go back to Snap and Hybrid (see the note on step 4). |
+| Moved since the last session | Last good, then check the warning. If it says the frame size or card size changed, calibrate again. |
+
+**Lock** freezes the calibration and the camera following. Use it once the camera is fixed and the
+calibration is good, so a passing hand or a knock cannot change it.
+
+**What is saved.** Apply writes the calibration and the template to `data/cameras.json` as "last good".
+After a restart, Calibrate and then Last good bring it back. The template is drawn dashed until it is snapped
+again. Cancel, and Reset on the calibration toolbar, change nothing saved. Reset in Settings forgets the
+calibration in use, but keeps the saved one for Last good.
+
+**Troubleshooting.**
+
+| What you see | Why | What to do |
+|---|---|---|
+| Snap says no card of one name at both anchors | The template is too far from the card, or the card shows one corner | Drag the template so its yellow anchors sit on the two corner indices, then Snap again |
+| Snap says the two boxes differ in size | The anchors found corners of two different cards | Move to a card standing alone |
+| Status bar `held` in amber | Hybrid refinement wanted more than a 10% change, or the camera could not be followed (a hand over the table, a covered lens) | Wait for the hand to pass. If it stays amber, the camera has moved: calibrate again |
+| `camera followed by` a low number of points | Plain felt holds little texture | Add something printed to the table edge. If it is often held, report it (TD-30) |
+| Cards in the wrong seat after a camera nudge | The nudge was bigger than 5% of the frame and is still being confirmed (3 frames) | Wait a moment; if it stays, press Calibrate and Snap again |
+
 ### Decks in the shoe
 
 The reader starts with `DECKS` decks in the shoe, from `settings.py`: 1, 2, or

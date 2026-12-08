@@ -17,7 +17,6 @@ from cardReader.cardGeometry import (
     load_profile,
     load_profiles,
     lone_pairs,
-    pair_fit,
     poses_from_two_seeds,
     predict_opposite_seed,
     save_profiles,
@@ -119,13 +118,6 @@ def test_an_axis_only_angle_keeps_both_places_the_other_seed_could_be():
     guesses = predict_opposite_seed(top_left, TEAM, 180.0, 0.3, directed=False)
     assert len(guesses) == 2 and (guesses[0].x, guesses[0].y) == pytest.approx(bottom_right)
     assert math.dist((guesses[1].x, guesses[1].y), top_left) == pytest.approx(180.0)
-
-
-def test_a_pair_fits_only_against_an_independent_span():
-    assert pair_fit((0, 0), (0, 200), STANDARD_345, None).fits is None   # any two points fit some card
-    assert pair_fit((0, 0), (0, 200), STANDARD_345, 190).fits is True
-    assert pair_fit((0, 0), (0, 300), STANDARD_345, 190).fits is False
-    assert pair_fit((0, 0), (0, 100), STANDARD_345, 190).fits is False
 
 
 def test_lone_pairs_are_names_with_exactly_two_strong_boxes():

@@ -25,7 +25,7 @@ angle, the opposite seed lies at p + R(angle) (w, h) span.
 from __future__ import annotations
 
 import math
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Protocol
 
@@ -166,9 +166,6 @@ class Similarity:
         return c * dx + s * dy, -s * dx + c * dy
 
 
-IMAGE_TO_TABLE: Transform = Similarity()  # top-down and uncalibrated: the table plane is the image
-
-
 @dataclass(frozen=True)
 class CardPose:
     """Where one card lies in the image: its centre, size (pixels per seed diagonal), and rotation."""
@@ -196,7 +193,7 @@ def poses_from_two_seeds(a: tuple[float, float], b: tuple[float, float], profile
     across the seed diagonal. A face-up two-index card is never mirrored, so the first is the one to use
     unless other evidence (a seed's angle) says otherwise. Which seed is the top-left one makes no
     difference: the card looks the same turned half round. Two points fit some such card at any distance,
-    so this rebuilds a card but never shows that the seeds belong together (see pair_fit)."""
+    so this rebuilds a card but never shows that the seeds belong together (see CardTracker._pair_fits)."""
     dx, dy = b[0] - a[0], b[1] - a[1]
     span = math.hypot(dx, dy)
     phi = math.atan2(dy, dx)
@@ -231,26 +228,6 @@ def predict_opposite_seed(p: tuple[float, float], profile: CardProfile, span: fl
         c, s = math.cos(angle + turn), math.sin(angle + turn)
         guesses.append(VirtualSeed(p[0] + c * w - s * h, p[1] + s * w + c * h, radius))
     return guesses
-
-
-@dataclass(frozen=True)
-class PairFit:
-    """How well two seeds fit one card: the distance against the span expected, as a share of it, and
-    whether that is within the profile's tolerance. expected is None when nothing gives a span."""
-    distance: float
-    expected: float | None
-    fits: bool | None = field(default=None)
-
-
-def pair_fit(a: tuple[float, float], b: tuple[float, float], profile: CardProfile,
-             span: float | None) -> PairFit:
-    """Whether seeds at a and b are about one seed diagonal apart, against an independently known span
-    (measured on the table, or the boxes' size times a calibrated span_per_index). With no span there is no
-    evidence either way: fits is None."""
-    distance = math.dist(a, b)
-    if span is None:
-        return PairFit(distance, None, None)
-    return PairFit(distance, span, abs(distance - span) <= profile.tolerance * span)
 
 
 def lone_pairs(detections: list[Detection], min_conf: float = 0.0) -> list[tuple[Detection, Detection]]:

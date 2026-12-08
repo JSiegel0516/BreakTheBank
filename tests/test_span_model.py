@@ -74,3 +74,12 @@ def test_forgetting_an_owner_and_turning_the_frame_move_its_samples():
     model.turn(lambda x, y: (100 - y, x))
     assert {(x, y) for _, _, x, y, _ in model.samples} == {(80, 10)}
     assert math.isclose(model.estimate().median, 200)
+
+
+def test_one_card_measured_twice_in_one_place_is_one_place_for_the_plane():
+    model = SpanModel()
+    fill(model, Owner(), 182.1, 226, 359, n=4)                                # a card's own span, just confirmed
+    fill(model, ("lone pair", "KH"), 179.0, 228, 361, n=4, validated=False)   # the same card as a lone pair
+    fill(model, ("lone pair", "9D"), 183.5, 960, 167, n=4, validated=False)   # another card across the table
+    estimate = model.estimate()
+    assert estimate.plane is None and estimate.at(1422, 709) == pytest.approx(182.1, abs=2)

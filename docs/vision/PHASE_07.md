@@ -1,8 +1,14 @@
 # Phase 07: optimization and final validation
 
-Status: part A done (2026-12-07): TASK-059, profiling, optimization, ablations, stress tests, calibration
-checks and failure handling. Part B (TASK-060) follows: the cross-phase benchmark on identical inputs, the
-code audit, and the final documentation. Results: [BENCHMARK_RESULTS.md](BENCHMARK_RESULTS.md) B-013.
+Status: done (2026-12-07).
+
+- Part A, TASK-059: profiling, optimization, ablations, stress tests, calibration checks and failure handling
+  (B-013).
+- Part B, TASK-060: the cross-phase benchmark on identical inputs, the code audit, UI checks, the architecture
+  document and the final acceptance review (B-014).
+
+Results: [BENCHMARK_RESULTS.md](BENCHMARK_RESULTS.md). Architecture and algorithm choices:
+[ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Decisions (user, 2026-12-07)
 
@@ -197,12 +203,128 @@ Every check uses points the fit never saw.
 - **TD-33:** Perspective corners from one card are ill-conditioned.
 - **TD-34:** repeated frames repeat name votes.
 
-## Left for TASK-060
+## Part B decisions (user, 2026-12-07)
 
-- **Cross-phase benchmark.** The scenes, their perturbed variants and `RECORD` are exported as recordings,
-  replayed on each phase's merged code, and scored with today's scorer.
-- **Benchmark configuration records.** Each one gets the revision, environment and inputs
-  (`profiling.run_environment`).
-- **Dead-code scan (TD-13).** Plus an unused-settings check, and a stale-documentation review.
-- **New documentation.** Architecture, algorithm selection, and calibration usage.
-- **Final material.** Limitations, recommendations, and a UI checklist.
+- `replay.py --phases` for the cross-phase benchmark, with `cardReader/phaseReplay.py` as the driver in each
+  phase's worktree.
+- `uvx vulture` for dead code, not added to the project. Only verified-unused items are removed.
+- UI checks run headless (read.py on synthetic video, the page driven over Chrome DevTools), with screenshots
+  for the user's review.
+- Fix the span-plane bug the UI check found, keeping it only with no regression (agreed after it was found).
+
+## Cross-phase benchmark (`replay.py RECORD --phases`)
+
+The 540 runs and `RECORD` were replayed on the merge commit of every phase, each with its own code and settings,
+and scored alike (B-014).
+
+| Phase | Failing runs | Duplicate counts | Wrong seats | IDF1 |
+|---|---|---|---|---|
+| Original | 253 | 19 | 48 | 0.885 |
+| Phase 01 | 131 | 39 | 40 | 0.890 |
+| Phase 02 | 97 | 16 | 19 | 0.909 |
+| Phase 03 | 47 | 0 | 19 | 0.939 |
+| Phases 04 to 07 | 20 | 0 | 1 | 0.980 |
+
+Before scoring old phases, the exported inputs replayed on today's code reproduced `--scenarios` and `--suite`
+exactly. The only regression in the history is Phase 01's two-deck duplicates, which Phase 02 removed.
+
+## Code audit (§15)
+
+| Check | Finding | Action |
+|---|---|---|
+| Dead code (`uvx vulture --min-confidence 60`) | 33 hits, each checked by hand:<br>• HTTP handler methods and score fields read through `asdict` are false positives;<br>• `dealer_odds`, `poses_from_two_seeds`, `shoe_pending` and `shoe_locked` are tested, documented helpers;<br>• `pair_fit` with `PairFit`, `IMAGE_TO_TABLE`, `hud.BLACK` and `deck.display` have no caller. | The last four removed (TD-13 fixed) |
+| Unused settings | Every name in `settings.py` is read somewhere | None |
+| Dependencies | `pathlib` is a PyPI backport of a standard-library module. `pandas` is not imported by any `.py` file, but the report notebook uses it. `torchvision` is needed by ultralytics. | `pathlib` removed. `pandas` and `torchvision` kept, with comments. |
+| Duplicate state | Each of the five representations exists once (ARCHITECTURE.md). The seat of a card is derived, never stored twice. | None |
+| Stale documentation | read.py's docstring named `dealer_odds` for the page, which uses `dealer_final_odds` | Fixed |
+| Naming | camelCase module files (`shoeLog.py`) are the package's convention, with snake_case code | None (master plan 8.7) |
+| Complexity | `tracker.py` is 1,800 lines (TD-08). `replay.py` is 900 lines: replay, scoring suites, motion, calibration and phases. | Recorded (TD-08, TD-36) |
+| Missing tests | Every module is imported by a test except `cardArt.py`, which the synthetic scenes exercise. `phaseReplay.py` gained one. | Test added |
+
+## UI checks (§13)
+
+read.py ran on a 300 s synthetic clip in a temporary worktree, so your `data/` was untouched. The clip showed:
+- two identical KH in P1 and P4, and a 9D;
+- a camera nudge of (−50, 30) px;
+- a passing hand.
+
+The page was driven over Chrome DevTools at 1600×1000. Screenshots are in the scratchpad for review, not
+committed.
+
+| Check | Result | Evidence |
+|---|---|---|
+| Labels stay on their cards | Pass | Screenshot 01: each tag over its own card |
+| Identical cards have separate labels and hands | Pass after the fix | P1 KH #1, P4 KH #2. Before the fix, P4 also showed a phantom KH #3 (TD-35) |
+| Diagnostic overlays can be hidden | Pass | Numbers and grey boxes toggle off and on (`latest.view`) |
+| Calibration controls work | Pass | Calibrate opens the toolbar. Snap fits (size ratio 0.97). Apply stores it at 0.0 px error, 2 of 2 anchors. |
+| Template manipulation is responsive | Pass | A drag round trip to the reader and back takes 157 ms |
+| Calibration persists | Pass | Apply writes `data/cameras.json`. After a restart, Last good restores the pose to 0.1 px. |
+| Zones follow the camera | Pass | After the nudge, the zone overlay moves (−24.1, 14.6) page px and the table (−24.1, 14.4): one motion. Labels stay on their cards. |
+| Game controls, reporting, export | Pass | Start and End game save the summary PNG, the CSV and the results dashboard |
+| No page errors | Pass | No script exceptions in any run |
+
+## Final acceptance criteria (§17)
+
+| Requirement | Status | Evidence |
+|---|---|---|
+| Independent identities for identical cards | Met on scenes; partly unmet under heavy noise | 21 identical-card scenes. Final failures: `stacked_twins` (impossible), `occluded_twins` and `hand_slide` under heavy noise (TD-26, TD-27). |
+| Correct association of opposite seeds | Met | Global matching, geometry and spans each measured by ablation (B-013). The span-plane fix closes the one live failure found. |
+| Stable labels and player assignments | Met on scenes | Wrong seats from 48 to 1, tag errors −98% (B-014) |
+| Accurate game events and counting | Met on scenes and `RECORD`; unverified on annotated footage | 0 duplicate counts in 540 runs. `RECORD` reports every excess. No annotated real games exist (see below). |
+| Robust partial observations | Met, with one limit | One-seed and covered-corner scenes pass. A whole table unseen for 3 s ends the round (TD-32). |
+| Configurable card profiles | Met | `cardProfiles.yaml`, `calibrate.py` (B-003) |
+| Functional hybrid calibration | Met | B-010; UI check |
+| Interactive manual template alignment | Met, with one limit | UI check. Perspective corners on one card are ill-conditioned (TD-33). |
+| Supported camera transformations | Met on synthetic video; unverified on real felt | B-011, B-013 drift and recovery; UI zones follow (TD-30) |
+| Explicit uncertainty | Met | Pairings in doubt wait. Copies are held. Calibration and camera motion hold. Excess names are reported, never relabelled. |
+| Reproducible benchmarks | Met | `--suite`, `--phases`, `--profile`, fixed seeds, the environment record |
+| Existing functionality preserved | Met | 1,367 tests; UI game controls; `RECORD` at 1 deck identical in every phase |
+| Acceptable performance | Met | 26 fps at 4K and 45 fps at 1080p on the GPU. The reader takes under 0.4 ms at p95 (B-013, B-014). |
+
+### Unmet or unverified requirements
+
+1. **Gameplay accuracy on annotated real footage (§10).**
+   - Reproduction: no labelled game video exists. `RECORD` holds detections without truth.
+   - Root cause: the project has had no recordings with known cards (the user's choice, for now).
+   - Severity: high for confidence, unknown for behaviour.
+   - Operational limit: real-table accuracy is inferred from the scenes, photos and one unlabelled session.
+   - Next steps: record the Phase 00 shot list as video with a written card log. Then score it with
+     `evaluate.py --expected`, and replay it with `replay.py --suite`-style perturbations (ARCHITECTURE.md, future
+     work 1).
+2. **Identical twins under heavy noise (TD-26, TD-27).**
+   - Reproduction: `replay.py --suite`, failing runs `occluded_twins/2/heavy`, `hand_slide/3/*`.
+   - Root cause (hypothesis): when twins return together, or three copies slide together, the boxes are
+     reassigned by timing and distance only.
+   - Severity: medium.
+   - Operational limit: with 2–3 decks, identical cards moved together under poor detection can swap labels.
+   - Next steps: measure on real video first. Optimal assignment and perfect angles were tried without gain
+     (B-008, B-012).
+3. **Round end after 3 s of an empty table (TD-32).**
+   - Reproduction: `replay.py --suite --speed 0.5`, `occlusion` runs.
+   - Root cause: a timed round end.
+   - Severity: medium.
+   - Operational limit: cover the whole table for no more than 3 s mid-round.
+   - Next steps: ARCHITECTURE.md, future work 2.
+4. **Perspective corners (TD-33).**
+   - Reproduction: `replay.py --calibration`.
+   - Root cause: one card is too short a baseline.
+   - Severity: medium.
+   - Operational limit: prefer Snap with Hybrid.
+   - Next steps: ARCHITECTURE.md, future work 3.
+5. **Real felt for camera motion (TD-30).**
+   - Reproduction: none possible without video.
+   - Severity: medium.
+   - Operational limit: plain felt may hold too little texture, and the status shows `held`.
+   - Next steps: real video; ArUco markers if needed.
+
+## Deliverables (§18)
+
+| Deliverable | Where |
+|---|---|
+| Optimized production pipeline | GPU default, TD-25, the index-size cache and span-plane places (B-013, B-014) |
+| Regression suite | 1,367 tests; `replay.py --suite` and `--phases` |
+| Final benchmark results | BENCHMARK_RESULTS.md, B-014 |
+| Final technical debt | TECHNICAL_DEBT.md |
+| Architecture and algorithm selection | ARCHITECTURE.md |
+| Calibration usage | [reading.md, Camera calibration](../reading.md#camera-calibration) |
+| Known limitations and recommendations | ARCHITECTURE.md; the unmet list above |

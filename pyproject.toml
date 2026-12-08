@@ -8,13 +8,12 @@ dependencies = [
     "opencv-python>=4.10,<5",   # 5.0 is new; the code was written against 4.x
     "ultralytics>=8.3",
     "torch>=2.4",
-    "torchvision>=0.19",
+    "torchvision>=0.19",       # not imported here: ultralytics needs it, and [tool.uv.sources] picks its wheels
     "numpy>=2",
     "pillow>=10",
     "pyyaml>=6",
-    "pandas>=3.1.1",
+    "pandas>=3.1.1",           # docs/reportData/trainingResultsPlots.ipynb
     "matplotlib>=3.11.2",
-    "pathlib>=1.0.1",
     "networkx>=3",             # maximum-weight matching of card corners (tracker.py)
 ]
 
@@ -44,6 +43,7 @@ extend-ignore-names = ["W", "H"]  # frame or image width and height in pixels
 "cardReader/sceneRegistration.py" = ["N999"]
 "cardReader/sceneVideo.py" = ["N999"]
 "cardReader/learnedOrientation.py" = ["N999"]
+"cardReader/phaseReplay.py" = ["N999"]
 "cardReader/cardArt.py" = ["N999"]
 "cardReader/cardGeometry.py" = ["N999"]
 "cardReader/detectionLog.py" = ["N999"]

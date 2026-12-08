@@ -11,9 +11,10 @@ Status, kept current by each phase:
 | [04](PHASE_04.md) | Temporal tracking and multi-deck support | Done: motion filter, lifecycle states, inventory, identity and temporal metrics |
 | [05](PHASE_05.md) | Hybrid calibration and camera support | Done: table space, the calibration template, camera motion compensation |
 | [06](PHASE_06.md) | Advanced machine learning | Done: orientation CNN passes its gates but brings no end-to-end gain, so nothing is deployed; pairing models deferred |
-| [07](PHASE_07.md) | Optimization and final validation | Part A done (TASK-059): profiled, the detector on the GPU (67 → 38 ms a 4K frame), TD-25 fixed, ablations, stress and held-out calibration checks; part B (TASK-060) next |
+| [07](PHASE_07.md) | Optimization and final validation | Done: detector on the GPU, TD-25, ablations and stress (TASK-059); every phase replayed on identical inputs (253 → 20 failing runs of 540), audit, UI checks, span-plane fix, [ARCHITECTURE.md](ARCHITECTURE.md) (TASK-060) |
 
 Results: [BENCHMARK_RESULTS.md](BENCHMARK_RESULTS.md). Known problems: [TECHNICAL_DEBT.md](TECHNICAL_DEBT.md).
+Architecture, algorithm choices, limitations and future work: [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## 1. Project objective
 

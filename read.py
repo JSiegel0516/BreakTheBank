@@ -24,7 +24,7 @@ The reader's screen is a browser page served on WEB_PORT in settings.py (cardRea
 opened in the default browser at start. It shows the video with its overlay (cardReader/hud.py)
 beside the count, the Cards Left grid, every seat's hand with a tip (tips.py: the play the
 unseen cards favour, or a bet tip on an empty seat) and a row of odds from the unseen cards
-(blackjack.player_odds, dealer_odds), the SHOE section (how far the shoe has gone against
+(blackjack.player_odds, dealer_final_odds), the SHOE section (how far the shoe has gone against
 CUT_CARD from settings.py, how rich the cards left are in tens and aces, and the round and
 hands played, from Reader.shoe_log), the keys, and the status. It updates as the reader runs.
 --no-display serves no page and draws nothing, for logging a video file; stop a live source

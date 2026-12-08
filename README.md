@@ -31,6 +31,7 @@ python replay.py --motion        # a synthetic moving camera, with and without m
 python replay.py --suite         # every scene under 5 perturbations and 2 seeds: which runs fail?
 python replay.py --suite --ablate motion_filter   # the same with one component switched off
 python replay.py --calibration   # the calibration template snapped on one card, checked on the others
+python replay.py RECORD.jsonl --phases   # the same inputs replayed on every phase of the vision plan, scored alike
 python read.py --source clip.mp4 --no-display --profile profile.json   # time every stage of every frame
 python train.py --orientation    # fit and compare learned corner-orientation models (measured, not used live)
 python calibrate.py --list       # deck profiles (cardProfiles.yaml); --from-recording calibrates one
@@ -171,6 +172,7 @@ BreakTheBank/                 (the folder git clone creates)
 │   ├── synthetic.py          renders card art onto tables as extra data    (used by train.py)
 │   ├── cardArt.py            crops photos of your deck into card art       (train.py --extract-art)
 │   ├── autolabel.py          fills in corners an export left unlabelled    (train.py --complete-corners)
+│   ├── phaseReplay.py        replays exported inputs with one phase's code, in its git worktree (replay.py --phases)
 │   ├── profiling.py          per-stage latency statistics, memory, and the run's environment (read.py --profile)
 │   └── provenance.py         data manifest and live-model promotion        (train.py --manifest, --check-data, --promote)
 ├── tests/
@@ -273,7 +275,7 @@ and check that `which python` ends in `BreakTheBank/.venv/bin/python`.
 - [docs/reading.md](docs/reading.md): running the reader, keys, camera setup, seats and the count, scoring a recorded run, tuning, troubleshooting, known limitations
 - [docs/training.md](docs/training.md): how training works, the step-by-step guide, improving the model, [targeting the most misread cards](docs/training.md#targeting-misread-cards-model-6) for model 6, Colab, glossary
 - [docs/results.md](docs/results.md): every trained model's scores and the comparisons between them, and the preprocessing benchmark
-- [docs/vision/](docs/vision/MASTER_PLAN.md): the physical-card tracking plan, phase findings, benchmark results, and technical debt
+- [docs/vision/](docs/vision/MASTER_PLAN.md): the physical-card tracking plan, phase findings, benchmark results, and technical debt; [ARCHITECTURE.md](docs/vision/ARCHITECTURE.md) maps the pipeline and why each algorithm was chosen
 
 Every tunable number is in `settings.py`, with a comment on each. `read.py` and
 `train.py` check them at start-up and stop with a list of any value out of range,
