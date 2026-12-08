@@ -10,7 +10,7 @@ Status, kept current by each phase:
 | [03](PHASE_03.md) | Statistical inference and spatial association | Done: robust spans, class evidence and NMS measured, global corner matching |
 | [04](PHASE_04.md) | Temporal tracking and multi-deck support | Done: motion filter, lifecycle states, inventory, identity and temporal metrics |
 | [05](PHASE_05.md) | Hybrid calibration and camera support | Done: table space, the calibration template, camera motion compensation |
-| 06 | Advanced machine learning | Conditional on simpler methods falling short |
+| [06](PHASE_06.md) | Advanced machine learning | Done: orientation CNN passes its gates but brings no end-to-end gain, so nothing is deployed; pairing models deferred |
 | 07 | Optimization and final validation | Not started |
 
 Results: [BENCHMARK_RESULTS.md](BENCHMARK_RESULTS.md). Known problems: [TECHNICAL_DEBT.md](TECHNICAL_DEBT.md).

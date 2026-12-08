@@ -36,6 +36,7 @@ MODELS_DIR = "models"
 
 # Reading.
 MODEL_PATH = "models/cards/weights/best.pt"   # the live model, put there by train.py --promote
+ORIENTATION_DIR = "models/orientation"       # learned seed orientation models, measured only (docs/vision/PHASE_06.md)
 LIVE_MODEL_DIR = "models/cards"               # holds LIVE.txt naming the promoted run
 CAMERA_SOURCE = "0"        # "0" = first camera. A capture card is often "1". A video path also works.
 CAMERA_WIDTH = None        # e.g. 3840. None = whatever the camera gives.

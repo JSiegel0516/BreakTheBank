@@ -710,3 +710,56 @@ image-to-reference map.
 
 - Deploy, on by default: a still camera keeps exactly the identity, and every guard holds rather than guesses.
 - Validate on real video with deliberate nudges before relying on it for plain felt.
+
+## B-012: Phase 06 learned seed orientation (2026-12-07)
+
+### Algorithm and configuration
+
+TASK-058, `cardReader/learnedOrientation.py` (`python train.py --orientation`):
+
+- HOG of a 32 px crop with two RBF epsilon-SVRs (OpenCV), and a 171k-parameter CNN on a 48 px crop (torch),
+  each predicting the directed glyph angle as (cos, sin).
+- Trained on 8 turned copies of each training crop; the CNN keeps its best validation epoch (25 epochs).
+- Classical baselines from B-004: PCA and card-art templates.
+
+### Dataset
+
+- `playingCards`: 2,026 crops from 1,013 cards labelled exactly twice, with exact directed truth.
+- 13 bursts of photos (more than 20 s apart), whole bursts per split: 1,070 train, 612 validation, 344 test.
+- Box lengths 26–31 px (10th to 90th percentile).
+
+### Measurements: the held-out bursts
+
+| Method | Axis p50 | Axis p90 | Directed p90 | Faces right | Smallest third, axis p90 | ms per box | Gates |
+|---|---|---|---|---|---|---|---|
+| pca | 2.8° | 16.3° | – | – | 24.7° | 0.13 | fail |
+| template | 2.9° | 21.5° | 24.5° | 87.2% | 28.5° | 10.7 | fail |
+| hog_svr | 5.0° | 12.7° | 12.7° | 95.9% | 13.4° | 0.06 | fail |
+| cnn | 1.5° | 3.9° | 3.9° | 99.4% | 3.9° | 0.11 | pass |
+
+A first training run gave the CNN 3.8° and 99.1%: run-to-run variation is a few tenths of a degree.
+
+### Measurements: end to end (`replay.py --scenarios --angles`)
+
+540 runs per row: every scene and deck count, 5 noise settings, seeds 1 and 2.
+
+| Angles | Failing runs | Merges | Splits | Switches | Duplicates | Missed | Wrong seats | Mean IDF1 |
+|---|---|---|---|---|---|---|---|---|
+| None (deployed) | 20 | 22 | 3 | 28 | 0 | 11 | 1 | 0.9803 |
+| CNN errors | 21 | 22 | 2 | 27 | 0 | 11 | 2 | 0.9807 |
+| Perfect | 21 | 22 | 2 | 27 | 0 | 11 | 2 | 0.9807 |
+| HOG + SVR errors | 50 | 22 | 30 | 204 | 17 | 11 | 8 | 0.9748 |
+
+- Without angles, the failing runs are `stacked_twins` (10), `occluded_twins` (4), `hand_slide` (3),
+  `fast_slide`, `three_copies_fanned` and `perspective` (1 each).
+- Perfect or CNN angles fix `fast_slide` (10% dropped, seed 2) and break `covered_corner_slide` under heavy
+  noise at 1 and 2 decks.
+
+### Measurements: `RECORD`
+
+Events are identical to main at 1 and 2 decks: the reader is unchanged.
+
+### Deployment recommendation
+
+Do not deploy (the user agreed): the CNN passes the accuracy gates, but angles give no end-to-end gain on the
+scenes. The training and the ablation stay for re-measurement on real video (TD-31).
