@@ -11,6 +11,7 @@
     python replay.py clip.jsonl --copy KH:400,0          # every KH box also seen 400 px to the right
     python replay.py --scenarios                         # every scripted scenario, scored
     python replay.py --scenarios --only rotated occlusion --decks 2 --csv scores.csv
+    python replay.py --scenarios --angles learned        # boxes carry angles with the learned model's errors
     python replay.py --motion                            # synthetic video with a moving camera, with and
     python replay.py --motion --only bump --csv motion.csv   #   without motion compensation
 
@@ -47,6 +48,7 @@ import contextlib
 import csv
 import io
 import json
+import math
 import random
 import statistics
 import sys
@@ -86,6 +88,7 @@ class Perturbation:
     jitter: float = 0.0       # standard deviation added to each box's confidence, clipped to 0..1
     drop: float = 0.0         # chance each box is missed
     copies: list[tuple[str, float, float]] = field(default_factory=list)  # (label, dx, dy) pixels
+    angle_errors: list[float] = field(default_factory=list)  # radians: one is drawn and added to each box's angle
 
     def apply(self, frame: RecordedFrame, rng: random.Random) -> tuple[list[Detection], list[int | None]]:
         """The frame's boxes, and their truth ids (None without truth), changed as asked."""
@@ -98,6 +101,9 @@ class Perturbation:
             pairs = [pair for pair in pairs if rng.random() >= self.drop]
         if self.jitter:
             pairs = [(_with_conf(det, det.conf + rng.gauss(0, self.jitter)), t) for det, t in pairs]
+        if self.angle_errors:   # their own stream, so the drops and noise match a run without angle errors
+            errors = random.Random(frame.frame)
+            pairs = [(_with_angle_error(det, errors.choice(self.angle_errors)), t) for det, t in pairs]
         if self.shuffle:
             rng.shuffle(pairs)
         return [det for det, _ in pairs], [t for _, t in pairs]
@@ -217,6 +223,10 @@ def _moved(det: Detection, dx: float, dy: float) -> Detection:
     return replace(det, cx=det.cx + dx, cy=det.cy + dy, box=(x1 + dx, y1 + dy, x2 + dx, y2 + dy))
 
 
+def _with_angle_error(det: Detection, error: float) -> Detection:
+    return det if det.angle is None else replace(det, angle=(det.angle + error) % (2 * math.pi))
+
+
 def _with_conf(det: Detection, conf: float) -> Detection:
     return replace(det, conf=min(max(conf, 0.0), 1.0))
 
@@ -292,9 +302,10 @@ def summary(result: ReplayResult) -> str:
 
 
 def run_scenarios(names: list[str] | None, decks: int | None, perturbation: Perturbation,
-                  seed: int) -> list[tuple[Score, ReplayResult]]:
+                  seed: int, angles: bool = False) -> list[tuple[Score, ReplayResult]]:
     """Replay and score each chosen scenario (all when names is empty) at each deck count it allows,
-    or at `decks` alone. Raises SystemExit for an unknown name."""
+    or at `decks` alone. angles: every box carries its glyph's true directed angle (with any
+    perturbation.angle_errors added). Raises SystemExit for an unknown name."""
     unknown = set(names or []) - {scenario.name for scenario in SCENARIOS}
     if unknown:
         raise SystemExit(f"no scenario named {', '.join(sorted(unknown))}; "
@@ -303,6 +314,8 @@ def run_scenarios(names: list[str] | None, decks: int | None, perturbation: Pert
     for scenario in SCENARIOS:
         if names and scenario.name not in names:
             continue
+        if angles:
+            scenario = replace(scenario, angles=True)
         deck_counts = [decks] if decks else range(scenario.min_decks, max(MAX_DECKS_SCORED, scenario.min_decks) + 1)
         for n in deck_counts:
             if n < scenario.min_decks:
@@ -361,6 +374,17 @@ def _motion_figures(scene: MotionScene, recording: Recording, result: ReplayResu
             round(statistics.mean(s.ms for s in stats), 1)]
 
 
+ANGLE_SOURCES = ("none", "true", "learned")
+
+
+def learned_angle_errors(method: str = "cnn") -> list[float]:
+    """The learned orientation model's signed test errors in radians, from ORIENTATION_DIR/report.json."""
+    report = settings.PROJECT_ROOT / settings.ORIENTATION_DIR / "report.json"
+    if not report.exists():
+        raise SystemExit(f"no {report}: run python train.py --orientation first")
+    return json.loads(report.read_text())["signed_errors"][method]
+
+
 def score_rows(scores: list[Score]) -> list[list]:
     rows = []
     for score in scores:
@@ -394,8 +418,12 @@ def main():
     ap.add_argument("--copy", type=parse_copy, action="append", default=[], metavar="LABEL:DX,DY",
                     help="also see every box of LABEL moved DX,DY pixels: a synthetic second copy")
     ap.add_argument("--seed", type=int, default=0, help="seed for the perturbations")
+    ap.add_argument("--angles", choices=ANGLE_SOURCES, default="none",
+                    help="with --scenarios: boxes carry no angle, the true one, or the true one plus an error drawn "
+                         "from the learned model's measured test errors (train.py --orientation)")
     args = ap.parse_args()
-    perturbation = Perturbation(args.shuffle, args.jitter, args.drop, args.copy)
+    perturbation = Perturbation(args.shuffle, args.jitter, args.drop, args.copy,
+                                learned_angle_errors() if args.angles == "learned" else [])
 
     if args.motion:
         rows = run_motion_scenes(args.only, args.seed)
@@ -405,7 +433,7 @@ def main():
                 csv.writer(file).writerows([MOTION_COLUMNS, *rows])
         return
     if args.scenarios:
-        runs = run_scenarios(args.only, args.decks, perturbation, args.seed)
+        runs = run_scenarios(args.only, args.decks, perturbation, args.seed, angles=args.angles != "none")
         rows = score_rows([score for score, _ in runs])
         print_table(rows)
         for score, _ in runs:

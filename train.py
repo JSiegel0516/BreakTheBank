@@ -9,6 +9,7 @@
     python train.py --check-data           # does data/raw match data/manifest.json (the shared folder)?
     python train.py --manifest             # rewrite data/manifest.json after adding or relabelling data
     python train.py --class-counts         # which cards have the fewest examples in data/dataset? (--csv file too)
+    python train.py --orientation          # fit the learned seed orientation models and compare every method
 
 Every run goes to models/<name>/ (--name, default cards). read.py loads
 models/cards/weights/best.pt, so train with --name and --promote the winner.
@@ -25,6 +26,38 @@ import settings
 from cardReader import autolabel, cardArt, dataset, provenance
 
 ROOT = settings.PROJECT_ROOT
+
+
+def train_orientation():
+    """Fit both learned orientation models on the train bursts of ORIENTATION_DATA, compare every method on the
+    held-out test bursts, and save the models with report.json (the rows and the learned methods' signed
+    errors, which replay.py --angles learned draws from) in ORIENTATION_DIR."""
+    import json
+
+    from cardReader import learnedOrientation
+    from cardReader.seedOrientation import TemplateBank
+
+    profile = settings.card_profile()
+    samples = learnedOrientation.real_samples(ROOT / learnedOrientation.ORIENTATION_DATA, profile)
+    if not samples:
+        raise SystemExit(f"no cards labelled twice in {learnedOrientation.ORIENTATION_DATA}")
+    train, val, test = learnedOrientation.split(samples)
+    print(f"{len(samples)} index boxes in {len({s.group for s in samples})} bursts: "
+          f"{len(train)} train, {len(val)} validation, {len(test)} test")
+    models = learnedOrientation.train_models(train, val)
+    bank = TemplateBank.from_card_art(ROOT / settings.CARD_ART_DIR)
+    rows, signed = learnedOrientation.compare(test, models, profile, bank)
+    folder = ROOT / settings.ORIENTATION_DIR
+    for model in models.values():
+        model.save(folder)
+    report = {"profile": profile.name, "counts": [len(train), len(val), len(test)],
+              "test_bursts": sorted({s.group for s in test}), "columns": learnedOrientation.COLUMNS, "rows": rows,
+              "signed_errors": signed}
+    (folder / "report.json").write_text(json.dumps(report, indent=1))
+    width = [max(len(str(v)) for v in column) for column in zip(learnedOrientation.COLUMNS, *rows, strict=True)]
+    for row in [learnedOrientation.COLUMNS, *rows]:
+        print("  ".join(str(v).rjust(w) for v, w in zip(row, width, strict=True)))
+    print(f"models and report.json saved in {settings.ORIENTATION_DIR}")
 
 
 def main():
@@ -50,6 +83,8 @@ def main():
     ap.add_argument("--class-counts", action="store_true",
                     help="count each card's boxes in the built dataset by source, fewest first, then stop")
     ap.add_argument("--csv", metavar="FILE", help="with --class-counts: also write the counts to this CSV file")
+    ap.add_argument("--orientation", action="store_true",
+                    help="fit the seed orientation models (HOG + SVR, a small CNN) on the labelled photos, then stop")
     args = ap.parse_args()
     try:
         settings.validate(settings)
@@ -70,6 +105,9 @@ def main():
         return
     if args.extract_art:
         cardArt.extract_card_art(args.extract_art, ROOT / settings.CARD_ART_DIR)
+        return
+    if args.orientation:
+        train_orientation()
         return
 
     data_dir = ROOT / settings.DATASET_DIR

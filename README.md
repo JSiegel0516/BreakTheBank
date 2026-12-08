@@ -28,6 +28,7 @@ python evaluate.py --log round1.csv --expected round1Expected.csv   # score a lo
 python replay.py round1.jsonl --frames 120-180   # rerun a read.py --record run without the model, frame by frame
 python replay.py --scenarios     # score the tracker on scripted scenes with known cards
 python replay.py --motion        # a synthetic moving camera, with and without motion compensation
+python train.py --orientation    # fit and compare learned corner-orientation models (measured, not used live)
 python calibrate.py --list       # deck profiles (cardProfiles.yaml); --from-recording calibrates one
 python benchmark.py --limit 20   # does preprocessing help the model in dim or bright light?
 python benchmark.py --confusions # which names does the model get wrong, and on what boxes?
@@ -154,6 +155,7 @@ BreakTheBank/                 (the folder git clone creates)
 │   ├── calibrationTemplate.py  the calibration template on a paused frame, and snapping it to a card's corners
 │   ├── sceneRegistration.py  camera motion compensation: each frame against the keyframe, from the table's texture
 │   ├── sceneVideo.py         synthetic table video with a known moving camera, for replay.py --motion
+│   ├── learnedOrientation.py  learned corner orientation (HOG + SVR, a small CNN): data, training, comparison
 │   ├── seedOrientation.py    which way a corner index faces, from the image (measured by benchmark.py --orientation)
 │   ├── table.py              cards -> the hand at every seat
 │   ├── reader.py             per frame and per key: what read.py does between camera and page
@@ -182,6 +184,7 @@ BreakTheBank/                 (the folder git clone creates)
 │   ├── test_camera_model.py  transform fits, model choice, round trips, the calibration and camera profiles
 │   ├── test_calibration_template.py  snapping (with a decoy card), tools, perspective corners, automatic refinement
 │   ├── test_scene_registration.py  nudges, tilt, knocks, glitches, ORB recovery, a covered lens, seats kept
+│   ├── test_learned_orientation.py  directed truth, burst splits, crop turning, both models, angle errors in replays
 │   ├── test_benchmark.py     benchmark scoring, the level x mode loop, and the confusion listing with a faked detector
 │   ├── test_hud.py           the overlay draws
 │   ├── test_game.py          game logging: card names, the score and corrected count, the PNG and CSV
