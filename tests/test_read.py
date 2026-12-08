@@ -669,6 +669,20 @@ def test_stage_timer_smooths_for_the_bar_and_averages_for_the_summary():
     assert list(timer.averages()) == list(STAGES)
 
 
+def test_a_profiling_timer_keeps_every_sample_and_leaves_the_bar_as_it_was():
+    timer = StageTimer(keep_samples=True)
+    for ms in (10.0, 12.0, 30.0):
+        timer.add("detect", ms)
+        timer.add("yolo_inference", ms / 2)
+        timer.add("frame", 2 * ms)
+    assert timer.samples["detect"] == [10.0, 12.0, 30.0] and "yolo_inference" not in timer.smoothed
+    report = read.profile_report(timer, wall_seconds=0.5, cpu=0.25, context={"source": "clip.mp4"})
+    assert report["frames"] == 3 and report["fps"] == 6.0 and report["cpu_percent"] == 50
+    assert report["source"] == "clip.mp4" and "revision" in report["environment"]
+    assert report["stages"]["detect"]["share"] == pytest.approx(0.5)
+    assert StageTimer().samples is None   # a live run keeps no samples
+
+
 def test_lap_records_the_time_since_the_last_lap_and_returns_now():
     timer = StageTimer()
     start = time.perf_counter()

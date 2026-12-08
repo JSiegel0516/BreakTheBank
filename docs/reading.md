@@ -142,8 +142,24 @@ bottom bar shows the same detect and preprocess times, smoothed, while it runs.
 
 At start-up the model line names the device the detector runs on, as in
 `model models/cards/weights/best.pt on mps`: `mps` (Apple GPU), `cuda` (NVIDIA
-GPU), or `cpu`. `cpu` on a Mac with Apple silicon makes detect several times
-slower; try `--device mps`.
+GPU), or `cpu`. With no `--device`, the reader takes the Apple GPU, else an
+NVIDIA GPU, else the CPU. On an Apple M4 Pro the GPU detects a frame in about
+12 ms and the CPU in about 40 ms, with the same boxes. `--device cpu` forces
+the CPU.
+
+To find what a run spends its time on, profile it on a video file:
+
+```bash
+python read.py --source clip.mp4 --no-display --profile profile.json
+```
+
+On quit it prints each stage's mean, median, p95 and worst milliseconds and
+its share of the frame, with the sustained fps, CPU use and peak memory, and
+writes them to `profile.json`. Detect is split into YOLO's preprocess,
+inference and non-maximum suppression, and the reader's share into camera
+registration, tracking and state updates. Drawing and encoding the page's
+video are timed every frame, page or not. At 4K, encoding the page's video at
+Full size costs about 11 ms a frame; Half costs about 3 ms.
 
 A `removed` line means a hidden card stayed out of sight long enough to count
 as picked up (see [Rules the tracker assumes](#rules-the-tracker-assumes)). It
@@ -665,7 +681,11 @@ template appears over it, and a toolbar opens under the video:
 3. Press Snap. The template jumps onto the card's two corner boxes when they
    fit; the seed rectangle turns solid.
 4. For a tilted camera, choose Perspective and drag each outline corner onto
-   the card's corners.
+   the card's corners. Place them as exactly as the video allows: one card is
+   a short baseline, so a corner 1 px off already gives cards across the table
+   a 4% distance error, more than Snap's 3.8% on a 6% tilt
+   (`python replay.py --calibration`). Hybrid's refinement from the cards' size
+   is often the better route.
 5. Press Apply. Cancel leaves the calibration as it was.
 
 White is the card outline and yellow the corner rectangle. A solid line was
@@ -1486,6 +1506,22 @@ python replay.py twoDecks.jsonl --log replayed.csv # then score it with evaluate
 - `python replay.py --motion` renders a drawn table whose camera is nudged,
   turned, zoomed, tilted or knocked, and replays each scene without and with
   motion compensation. `--only bump` picks one; `--csv` saves the rows.
+  `--video DIR` writes the scenes as `.mp4` files instead (`--video-scale 2`
+  for 4K), to profile `read.py` on.
+- `python replay.py --suite` replays every scene under five perturbations at
+  two seeds (540 runs) and lists the runs with any merge, split, identity
+  switch, wrong count, wrong seat or misplaced tag.
+- `--ablate NAME` switches one component off onto a simpler path, to measure
+  what it is worth: `global_matching`, `motion_filter`, `measured_spans`,
+  `inventory`, `geometry`, `hysteresis`. It works with a recording, with
+  `--scenarios`, and with `--suite`.
+- Frame faults: `--skip-frames 0.2` misses whole frames, `--repeat-frames`
+  delivers frames twice, `--late 0.3` delays frames, `--seek 2:-1.5` jumps
+  back 1.5 s at 2 s, `--speed 2` plays twice as fast, and `--reset 2:round`
+  (or `2:shoe`) presses R (or Shift+R) at 2 s.
+- `python replay.py --calibration` snaps the calibration template onto one
+  card of each camera scene and measures the other cards with it: a check on
+  points the fit never saw.
 
 ### Weak boxes and `SUSTAIN_CONFIDENCE`
 
@@ -1616,6 +1652,10 @@ however fast the camera.
   The tracker merges a corner that corrects itself and joins one that does not
   once it knows the corner span, but a card with only one corner in view that
   reads the wrong suit stays under that suit until the model reads it right.
+- **A whole table out of sight for `ROUND_END_SECONDS` (3 s) ends the round.**
+  Cards that come back afterwards are a new deal: counted again while copies
+  are left, a duplicate otherwise. A hand over every card, a long stall, or
+  skipping ahead in a video can do it.
 - **No frame tiling.** A 4K frame is shrunk to `INPUT_SIZE` before detection, so
   very small indices at a large table may be lost.
 - **The validation set includes synthetic images**, which makes the full score

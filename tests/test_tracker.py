@@ -1,5 +1,7 @@
 import math
+from dataclasses import replace
 
+import networkx as nx
 import numpy as np
 import pytest
 
@@ -1888,3 +1890,63 @@ def test_the_inventory_counts_the_shoe_and_reports_names_over_their_copies():
     run(tr, sized_corners("KH", 300, 300, 200, 7.2) + sized_corners("KH", 900, 300, 200, 7.2)
         + sized_corners("KH", 600, 700, 200, 7.2) + [det("BACK", 1500, 300)], 30)   # a third KH in two decks
     assert tr.inventory()["over"] == ["KH"] and tr.inventory()["counted"] == 2      # reported, not counted
+
+
+def test_greedy_matching_takes_the_heaviest_edge_first_where_the_global_one_pairs_more():
+    graph = nx.Graph()
+    graph.add_weighted_edges_from([("a", "b", 3.0), ("a", "c", 2.0), ("b", "d", 2.0)])
+    tr = real_tracker()
+    assert {frozenset(edge) for edge in tr._matching(graph)} == {frozenset("ac"), frozenset("bd")}
+    tr.cfg = replace(tr.cfg, ablate=frozenset({"global_matching"}))
+    assert {frozenset(edge) for edge in tr._matching(graph)} == {frozenset("ab")}
+
+
+def test_each_pairing_margin_is_measured_within_its_own_group_of_corners():
+    tr = real_tracker()
+    tr.cfg.decks = 2
+    run(tr, sized_corners("QS", 1200, 700, 200, 7.2), 20)
+    pairings = []
+    for _ in range(12):
+        tr.update(sized_corners("QS", 1200, 700, 200, 7.2) + sized_corners("KH", 200, 200, 200, 7.2)
+                  + sized_corners("5C", 700, 200, 200, 7.2))
+        pairings += tr.association
+    assert len(pairings) == 2   # the KH and the 5C, each pairing its own two corners
+    assert all(weight == margin for _, _, weight, margin in pairings)   # alone in its group: no rival pairing
+
+
+def test_switching_the_motion_filter_off_looks_for_a_box_where_its_track_was():
+    tr = real_tracker()
+    tr.cfg = replace(tr.cfg, ablate=frozenset({"motion_filter"}))
+    for step in range(12):
+        tr.update([det("KH", 300 + 40 * step, 300)], step * 0.05)
+    track = next(iter(tr.tracks.values()))
+    assert not tr._moving(track) and tr._predicted(track) == (track.cx, track.cy)
+
+
+def test_switching_measured_spans_off_measures_no_span_on_the_table():
+    plain, ablated = real_tracker(), real_tracker()
+    ablated.cfg = replace(ablated.cfg, ablate=frozenset({"measured_spans"}))
+    for tr in (plain, ablated):
+        tr.cfg.decks = 2
+        run(tr, sized_corners("KH", 400, 300, 200, 7.2), 20)
+    assert plain.corner_span == pytest.approx(200, rel=0.01)
+    assert ablated.corner_span is None and ablated.span_estimate is None
+
+
+def test_switching_the_inventory_off_counts_a_copy_beyond_the_decks():
+    for ablate, kinds, copies in ((frozenset(), ["placed", "duplicate"], 1), (frozenset({"inventory"}), ["placed"], 2)):
+        tr = CardTracker(confirm_seconds=2 * FRAME, drop_seconds=3 * FRAME, round_end_seconds=10 * FRAME,
+                         ablate=ablate)
+        run(tr, [det("KH", 50, 200)], 3)
+        run(tr, [], 20)                     # round over
+        events = run(tr, [det("KH", 400, 200)], 3)
+        assert [e.kind for e in events] == kinds and tr.shoe_seen.count("KH") == copies
+
+
+def test_the_index_size_is_kept_until_the_next_face_box_changes_it():
+    tr = real_tracker()
+    run(tr, sized_corners("KH", 400, 300, 200, 7.2), 5)
+    first = tr.index_size
+    assert first == pytest.approx(200 / 7.2, rel=0.01) and tr.index_size is first
+    run(tr, sized_corners("KH", 400, 300, 400, 7.2), 20)
+    assert tr.index_size == pytest.approx(400 / 7.2, rel=0.01)

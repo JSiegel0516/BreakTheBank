@@ -235,3 +235,92 @@ def test_hota_counts_the_confirmation_wait_and_falls_when_two_cards_share_an_ins
     assert 0.8 < still.hota < 1.0 and still.det_a == pytest.approx(still.ass_a, abs=0.01)
     stacked = run_scenario("stacked_twins", 2)     # two physical cards read as one instance
     assert stacked.ass_a < 0.6 < stacked.det_a
+
+
+def frames_of(items):
+    return [item for item in items if isinstance(item, RecordedFrame)]
+
+
+def test_a_timeline_misses_repeats_and_delays_frames_and_keeps_times_in_order():
+    recording = still_recording([box("KH", 100, 200)], 60)
+    rng = random.Random(1)
+    missing = frames_of(replay.Perturbation(skip=0.5).timeline(recording.items, rng))
+    assert 15 < len(missing) < 45
+    repeated = frames_of(replay.Perturbation(repeat=1.0).timeline(recording.items, rng))
+    assert len(repeated) == 120 and repeated[0].time == repeated[1].time
+    late = [frame.time for frame in frames_of(replay.Perturbation(late=0.3).timeline(recording.items, rng))]
+    assert late == sorted(late) and late != [frame.time for frame in recording.frames]
+
+
+def test_a_seek_skips_frames_forward_and_plays_them_again_back():
+    recording = still_recording([box("KH", 100, 200)], 48)   # 4 s at 12 fps
+    forward = [frame.time for frame in frames_of(replay.Perturbation(seek=(1.0, 1.5)).timeline(recording.items,
+                                                                                               random.Random(0)))]
+    assert not any(1.0 <= t < 2.5 for t in forward) and len(forward) == 48 - 18
+    back = [frame.time for frame in frames_of(replay.Perturbation(seek=(2.0, -1.0)).timeline(recording.items,
+                                                                                            random.Random(0)))]
+    jump = next(i for i in range(1, len(back)) if back[i] < back[i - 1])
+    assert back[jump - 1] < 2.0 and back[jump] == 1.0 and len(back) == 48 + 12
+
+
+def test_speed_scales_the_times_and_a_reset_presses_its_key_before_the_first_frame_at_its_time():
+    recording = still_recording([box("KH", 100, 200)], 24)
+    items = replay.Perturbation(speed=2.0, resets=[(1.0, "round"), (1.5, "shoe")]).timeline(recording.items,
+                                                                                         random.Random(0))
+    assert frames_of(items)[-1].time == pytest.approx(23 / 12 / 2)
+    keys = [(i, item) for i, item in enumerate(items) if isinstance(item, int)]
+    assert [key for _, key in keys] == [ord("r"), ord("R")]
+    assert items[keys[0][0] + 1].time == pytest.approx(1.0 / 2)    # the frame scene-timed 1.0 s, played at 2x
+
+
+def test_a_round_reset_mid_scene_keeps_the_card_counted_once():
+    result = replay.replay(SCENARIO["two_seeds"].recording(settings.CONFIDENCE), 1,
+                           replay.Perturbation(resets=[(2.0, "round")]))
+    assert result.reader.counted_cards() == ["KH"]
+
+
+def test_ablations_switch_components_onto_their_fallbacks_and_unknown_ones_are_refused():
+    config = replay.ablated(replay.TrackerConfig(), frozenset({"geometry", "motion_filter", "hysteresis"}))
+    assert config.ablate == {"motion_filter"}
+    assert config.association_weights["geometry"] == config.association_weights["scale"] == 0.0
+    with pytest.raises(ValueError, match="no ablation named"):
+        replay.ablated(replay.TrackerConfig(), frozenset({"magic"}))
+
+
+def test_switching_hysteresis_off_hides_boxes_too_weak_to_start_a_track():
+    recording = still_recording([box("KH", 100, 200), box("5C", 300, 100, conf=0.5)], 3)
+    plain = replay.replay(recording)
+    ablated = replay.replay(recording, ablate=frozenset({"hysteresis"}))
+    assert len(plain.traces[0].boxes) == 2 and len(ablated.traces[0].boxes) == 1
+
+
+def test_the_suite_scores_every_scene_under_every_setting_and_seed():
+    result = replay.run_suite(["two_seeds"], replay.Perturbation())
+    assert result["runs"] == len(replay.SUITE) * len(replay.SUITE_SEEDS) * 2   # two_seeds runs at 1 and 2 decks
+    assert result["failing"] == 0 and set(result["totals"]) == set(replay.FAILURES)
+
+
+def test_a_missing_learned_model_stops_with_how_to_train_it(monkeypatch, tmp_path):
+    monkeypatch.setattr(settings, "PROJECT_ROOT", tmp_path)
+    with pytest.raises(SystemExit, match="train.py --orientation"):
+        replay.learned_angle_errors()
+
+
+def test_snapping_on_one_card_measures_the_others_and_a_still_camera_recovers_at_once():
+    rows = replay.run_calibration_checks(["still_hand", "nudge_tilt"])
+    snaps = {row[0]: row for row in rows if row[1] == "snap"}
+    assert all(row[2] for row in snaps.values()) and snaps["still_hand"][3] == 6
+    assert snaps["still_hand"][4] < 1.5 < snaps["nudge_tilt"][4]   # a similarity cannot take a tilt
+    scene = next(scene for scene in replay.MOTION_SCENES if scene.name == "bump")
+    times = [i / 15 for i in range(60)]
+    knocked = [5.0 if 2.0 <= t < 2.2 else 0.1 for t in times]
+    assert replay._recovery_seconds(scene, times, knocked) == pytest.approx(0.2, abs=0.04)
+    assert replay._recovery_seconds(scene, times, [5.0] * 60) == "-"
+
+
+def test_motion_scenes_are_written_as_video_at_the_scale_asked(tmp_path):
+    import cv2
+    (path,) = replay.write_motion_videos(["still_hand"], tmp_path, scale=0.25)
+    video = cv2.VideoCapture(str(path))
+    assert (video.get(cv2.CAP_PROP_FRAME_WIDTH), video.get(cv2.CAP_PROP_FRAME_HEIGHT)) == (480, 270)
+    assert video.get(cv2.CAP_PROP_FRAME_COUNT) == 60

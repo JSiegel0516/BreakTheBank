@@ -137,6 +137,7 @@ class Reader:
         self.calibrating: CalibrationSession | None = None  # the template on a paused frame, while calibrating
         self.motion = SceneRegistration() if motion else None  # measures the registration each frame
         self.last_detections: list[Detection] = []          # the last frame's boxes, in image pixels
+        self.stage_ms: dict[str, float] = {}  # the last process(): registration, tracker and state milliseconds
         self.cameras_file = self.seats_file.with_name("cameras.json")  # named camera profiles, beside the zones
 
     @property
@@ -249,7 +250,8 @@ class Reader:
         event, freezes the shoe log's result for the hand of a removed card, flashes "round over" on
         the overlay, clears every split and closes the shoe log's round, and appends a row per event
         to the CSV log if there is one. The hands on the table are then noted in the shoe log's open
-        round. Returns the tracker's events for this frame."""
+        round. Returns the tracker's events for this frame. Sets stage_ms."""
+        start = time.perf_counter()
         h, w = frame.shape[:2]
         if (w, h) != (self.layout.width, self.layout.height):
             # not set_layout: the cards still have the old frame's positions until the tracker updates,
@@ -258,9 +260,11 @@ class Reader:
         self.last_detections = dets
         if self.motion is not None and not self.calibration.locked:   # a locked calibration keeps its registration
             self.calibration.registration = self.motion.update(frame, dets)
+        registered = time.perf_counter()
         events = self.tracker.update([self.calibration.to_reference_detection(det) for det in dets], now)
         if self.tracker.frame % REFINE_EVERY == 0:
             refine(self.calibration, self.tracker.span_estimate, (w / 2, h / 2))
+        tracked = time.perf_counter()
         self.count = self._recount()
         for event in events:
             card = event.card
@@ -282,6 +286,9 @@ class Reader:
             else:
                 self._log(event.kind, event.frame, card)
         self.note_hands()
+        done = time.perf_counter()
+        self.stage_ms = {"registration": 1000 * (registered - start), "tracker": 1000 * (tracked - registered),
+                         "state": 1000 * (done - tracked)}
         return events
 
     def _log(self, kind: str, frame: int, card: Card | None = None, card_text: str | None = None):

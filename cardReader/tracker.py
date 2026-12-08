@@ -315,6 +315,12 @@ MISMATCH_SAMPLES = 3     # corner spans that may show a calibrated profile wrong
 FIT_SIGMAS = 3.0         # a pair fits within this many robust sigmas of the span measured on the table
 LONE_PAIR = "lone pair"  # owner of a corner span measured from a lone pair, not from a card (_measure_lone_pairs)
 TIME_TOLERANCE = 1e-9  # seconds a time may fall short of a setting from float rounding in summed frame intervals
+ABLATIONS = {  # components TrackerConfig.ablate can switch off (replay.py --ablate), each onto a simpler path
+    "global_matching": "corners paired greedily, highest weight first, on the same edges",
+    "motion_filter": "no prediction: a box is looked for where its track last was",
+    "measured_spans": "no corner span measured on the table: the profile's span only",
+    "inventory": "no limit of `decks` copies per name: every copy is counted",
+}
 
 @dataclass
 class TrackerConfig:
@@ -342,6 +348,7 @@ class TrackerConfig:
     association_weights: dict = field(default_factory=lambda: {"geometry": 1.0, "scale": 1.0, "co_appear": 3.0,
                                                                "other_suit": 3.0, "confidence": 1.0})
     association_threshold: float = 4.5   # see settings.ASSOCIATION_WEIGHTS and ASSOCIATION_THRESHOLD
+    ablate: frozenset[str] = frozenset()  # ABLATIONS switched off, for replay.py --ablate; always empty live
 
     @classmethod
     def from_settings(cls, s, frame_width: int, profile: CardProfile = STANDARD_345) -> TrackerConfig:
@@ -409,6 +416,8 @@ class CardTracker:
         self.spans = SpanModel()  # corner spans measured on the table: cards and lone pairs (see spanModel.py)
         self._card_diagonals: deque = deque(maxlen=600)  # pixels corner to corner of a face-down card's box
         self._index_sides: deque = deque(maxlen=600)     # pixels, the longer side of each face box
+        self._index_size: float | None = None            # their median (index_size), until the next face box
+        self._index_size_stale = False
         self._next_instance = 1  # Card.instance numbers, never reused in the tracker's life
         self._paired: dict = {}    # this frame's matching: unbound track id -> its partner (see _associate)
         self._delayed: set = set()  # unbound track ids whose pairing waits for a later frame
@@ -857,8 +866,12 @@ class CardTracker:
     @property
     def index_size(self) -> float | None:
         """Pixels, the longer side of a face box: the median over the last face boxes with a size, once
-        INDEX_SAMPLES have been seen; None before. A turned index's upright box is at most a fifth longer."""
-        return _median(self._index_sides) if len(self._index_sides) >= INDEX_SAMPLES else None
+        INDEX_SAMPLES have been seen; None before. A turned index's upright box is at most a fifth longer.
+        Kept until the next face box, as pairing asks for it once per candidate pair."""
+        if self._index_size_stale:
+            self._index_size = _median(self._index_sides) if len(self._index_sides) >= INDEX_SAMPLES else None
+            self._index_size_stale = False
+        return self._index_size
 
     @property
     def trusted_span(self) -> float | None:
@@ -942,6 +955,8 @@ class CardTracker:
         for its boxes (1.5 to MAX_SPAN_PER_INDEX index lengths): two copies far apart, each showing one
         corner, are not. Lone pairs are not validated: once the cards give SPAN_SAMPLES spans of their own,
         lone pairs no longer count (spanModel), so copies faking pairs cannot outvote the cards."""
+        if "measured_spans" in self.cfg.ablate:
+            return
         for a, b in lone_pairs(detections, self.cfg.start_confidence):
             length = (index_length(a) + index_length(b)) / 2
             span = math.dist((a.cx, a.cy), (b.cx, b.cy))
@@ -1017,24 +1032,40 @@ class CardTracker:
                 score = self._pair_score(vertices[u][0], vertices[v][0])
                 if score is not None and score + self.cfg.association_threshold > 0:
                     graph.add_edge(u, v, weight=score + self.cfg.association_threshold)
-        if graph.number_of_edges() == 0:
-            return
-        matching = nx.max_weight_matching(graph)
-        total = sum(graph[u][v]["weight"] for u, v in matching)
-        for u, v in matching:
-            without = graph.copy()
-            without.remove_edge(u, v)
-            margin = total - sum(without[x][y]["weight"] for x, y in nx.max_weight_matching(without))
-            self.association.append((vertices[u][1], vertices[v][1], graph[u][v]["weight"], margin))
-            ready = [vertices[x][0].confirmed_at if vertices[x][0].confirmed else self.now for x in (u, v)
-                     if x[0] == "t"]
-            if margin < AMBIGUITY_MARGIN and not self._reached(self.now - max(ready), DELAY_SECONDS):
-                # in doubt: every unbound track that could take part waits, so none is placed alone meanwhile
-                self._delayed |= {vertices[x][1][1] for x in nx.node_connected_component(graph, u) if x[0] == "t"}
-                continue
-            for this, other in ((u, v), (v, u)):
-                if this[0] == "t":
-                    self._paired[vertices[this][1][1]] = vertices[other][1]
+        # A matching splits over the graph's connected components, so each pairing's margin is rerun on its
+        # own component only, and a component of one edge needs no rerun: its margin is that edge's weight.
+        for nodes in nx.connected_components(graph):
+            component = graph.subgraph(nodes)
+            matching = self._matching(component)
+            total = sum(component[u][v]["weight"] for u, v in matching)
+            for u, v in matching:
+                margin = total
+                if component.number_of_edges() > 1:
+                    without = nx.Graph(component)
+                    without.remove_edge(u, v)
+                    margin -= sum(without[x][y]["weight"] for x, y in self._matching(without))
+                self.association.append((vertices[u][1], vertices[v][1], component[u][v]["weight"], margin))
+                ready = [vertices[x][0].confirmed_at if vertices[x][0].confirmed else self.now for x in (u, v)
+                         if x[0] == "t"]
+                if margin < AMBIGUITY_MARGIN and not self._reached(self.now - max(ready), DELAY_SECONDS):
+                    # in doubt: every unbound track that could take part waits, so none is placed alone meanwhile
+                    self._delayed |= {vertices[x][1][1] for x in nodes if x[0] == "t"}
+                    continue
+                for this, other in ((u, v), (v, u)):
+                    if this[0] == "t":
+                        self._paired[vertices[this][1][1]] = vertices[other][1]
+
+    def _matching(self, graph: nx.Graph) -> set:
+        """The maximum-weight matching of the graph, or a greedy one (highest weight first) with the
+        global matching switched off."""
+        if "global_matching" not in self.cfg.ablate:
+            return nx.max_weight_matching(graph)
+        matching, taken = set(), set()
+        for u, v, _ in sorted(graph.edges(data="weight"), key=lambda edge: (-edge[2], edge[0], edge[1])):
+            if u not in taken and v not in taken:
+                matching.add((u, v))
+                taken |= {u, v}
+        return matching
 
     def state(self, card: Card) -> str:
         """The card's physical lifecycle state, derived from what the tracker already keeps (no state machine
@@ -1120,7 +1151,7 @@ class CardTracker:
         """Record the distance between the card's two corner indices when both are seen this frame. Two
         boxes within a match distance are one corner read twice, not two corners, and are skipped."""
         faces = [track for track in card_tracks if track.label != BACK and track.missed == 0]
-        if len(faces) == 2:
+        if len(faces) == 2 and "measured_spans" not in self.cfg.ablate:
             span = _distance(faces[0], faces[1])
             if span > self.cfg.match_dist:
                 x, y = (faces[0].cx + faces[1].cx) / 2, (faces[0].cy + faces[1].cy) / 2
@@ -1368,11 +1399,16 @@ class CardTracker:
         """A face name with every copy already dealt: `decks` copies counted before this
         round, together with in_round other cards of this round placed under that name.
         in_round leaves out cards carried in from the last round: their copies are locked."""
-        return label != BACK and self._seen_before_round.count(label) + in_round >= self.cfg.decks
+        return label != BACK and self._seen_before_round.count(label) + in_round >= self._copies
+
+    @property
+    def _copies(self) -> float:
+        """Copies of a face name the shoe holds: decks, or no limit with the inventory switched off."""
+        return math.inf if "inventory" in self.cfg.ablate else self.cfg.decks
 
     def _count(self, card: Card, at: int | None = None):
         """Add the card's name to the shoe count, at most once per deck. at: position to keep the order."""
-        if card.label != BACK and self.shoe_seen.count(card.label) < self.cfg.decks:
+        if card.label != BACK and self.shoe_seen.count(card.label) < self._copies:
             self.shoe_seen.insert(len(self.shoe_seen) if at is None else at, card.label)
             card.counted = True
 
@@ -1433,7 +1469,7 @@ class CardTracker:
         cfg = self.cfg
         if cfg.decks == 1 or cfg.copy_hold_seconds == 0 or card.label == BACK:
             return False
-        if self.shoe_seen.count(card.label) >= cfg.decks:
+        if self.shoe_seen.count(card.label) >= self._copies:
             return False  # nothing left to count: the duplicate check reports it at once
         limit = self.same_card_dist((card.x, card.y))
         near = []
@@ -1615,7 +1651,7 @@ class CardTracker:
     def _moving(self, track: Track) -> bool:
         """Whether the track is being slid: its filtered speed is MOVING_MATCH_DISTS match distances a second
         or more, well above a still box's jitter."""
-        if track.motion is None:
+        if track.motion is None or "motion_filter" in self.cfg.ablate:
             return False
         return math.hypot(*track.motion.velocity) >= MOVING_MATCH_DISTS * self.cfg.match_dist
 
@@ -1637,6 +1673,7 @@ class CardTracker:
                 self._card_diagonals.append(((x2 - x1) ** 2 + (y2 - y1) ** 2) ** 0.5)
             else:                  # a corner index: how big the cards are (see index_size)
                 self._index_sides.append(index_length(det))
+                self._index_size_stale = True
                 track.size = index_length(det)
         if det.angle is not None:
             track.angle, track.directed = det.angle, det.directed

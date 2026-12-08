@@ -1,6 +1,8 @@
 """Find corner indices in a frame with the trained YOLO model."""
 from __future__ import annotations
 
+import time
+
 import numpy as np
 
 from .cards import Detection
@@ -13,7 +15,8 @@ class Detector:
     scaled, keeping its aspect ratio, so its longer side fits imgsz, then padded.
     conf: boxes scoring below this are dropped; read.py passes SUSTAIN_CONFIDENCE, below
     CONFIDENCE, and the tracker decides which boxes may start a track. device: mps, cuda, or cpu; None
-    lets ultralytics choose.
+    takes best_device(), as ultralytics left to itself runs on the CPU even where an Apple GPU is three
+    times faster.
 
     Overlapping boxes are merged whatever their names (agnostic NMS, non-maximum
     suppression), so one corner index gets one name: the most confident. iou is the
@@ -26,7 +29,7 @@ class Detector:
                  iou: float = 0.7):
         from ultralytics import YOLO  # slow import, only paid when a model is used
         self.model = YOLO(weights)
-        self.imgsz, self.conf, self.device, self.iou = imgsz, conf, device, iou
+        self.imgsz, self.conf, self.device, self.iou = imgsz, conf, device or best_device(), iou
         self._predict(np.zeros((imgsz, imgsz, 3), np.uint8))
         self.device_used: str = self.model.predictor.device.type
 
@@ -72,10 +75,44 @@ class Detector:
 
     def __call__(self, frame: np.ndarray) -> list[Detection]:
         """Every box in a BGR frame, with its label, confidence, centre, and corners in frame pixels."""
-        res = self._predict(frame)
+        return self._detections(self._predict(frame))
+
+    def profiled(self, frame: np.ndarray) -> tuple[list[Detection], dict[str, float]]:
+        """__call__'s boxes, with milliseconds for the predictor's own three steps: yolo_preprocess (letterbox
+        and upload), yolo_inference and yolo_nms (non-maximum suppression and boxes back to frame pixels).
+        The GPU is synchronised after each step, so work it queues is timed in the step that queued it.
+        For read.py --profile."""
+        import torch
+        predictor = self.model.predictor
+        device = predictor.device.type
+        sync = torch.mps.synchronize if device == "mps" else torch.cuda.synchronize if device == "cuda" else None
+        start = time.perf_counter()
+        image = predictor.preprocess([frame])
+        if sync:
+            sync()
+        prepared = time.perf_counter()
+        raw = predictor.inference(image)
+        if sync:
+            sync()
+        inferred = time.perf_counter()
+        result = predictor.postprocess(raw, image, [frame])[0]
+        done = time.perf_counter()
+        return self._detections(result), {"yolo_preprocess": 1000 * (prepared - start),
+                                          "yolo_inference": 1000 * (inferred - prepared),
+                                          "yolo_nms": 1000 * (done - inferred)}
+
+    def _detections(self, res) -> list[Detection]:
         out = []
         for box in res.boxes:
             x1, y1, x2, y2 = box.xyxy[0].tolist()
             out.append(Detection(self.model.names[int(box.cls)], float(box.conf),
                                  (x1 + x2) / 2, (y1 + y2) / 2, (x1, y1, x2, y2)))
         return out
+
+
+def best_device() -> str:
+    """The fastest device torch can use here: mps (Apple GPU), else cuda, else cpu."""
+    import torch
+    if torch.backends.mps.is_available():
+        return "mps"
+    return "cuda" if torch.cuda.is_available() else "cpu"

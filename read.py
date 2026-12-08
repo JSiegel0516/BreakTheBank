@@ -8,6 +8,8 @@
     python read.py --list-cameras                    # which number is which camera?
     python read.py --preprocess auto                 # contrast help for a dim or washed-out table
     python read.py --conf 0.7                        # only boxes scoring 0.7 or more start a track
+    python read.py --device cpu                      # force the CPU (default: the Apple or NVIDIA GPU if present)
+    python read.py --source clip.mp4 --no-display --profile profile.json   # time every stage of every frame
 
 Per frame:  camera -> rotate -> preprocess -> detector -> tracker -> table (seats, hands, card count) -> overlay
 
@@ -120,6 +122,16 @@ mode with its milliseconds. On quit the average milliseconds per stage are print
 camera frame), preprocess, detect, draw (the overlay), and stream (shrinking and encoding the
 page's video).
 
+--profile FILE times every stage of every frame, PROFILE_STAGES: detect split into YOLO's preprocess,
+inference and NMS (the GPU synchronised after each), the reader's registration, tracker and state
+updates, the game log, and the page's snapshot, besides the stages above. Drawing and encoding run
+every frame even with no page open, so they are measured. On quit it prints, and writes as JSON, each
+stage's mean, median, p95, worst and share of the frame, with sustained fps, CPU use, peak memory and
+the run's environment (cardReader/profiling.py). For example, on synthetic 4K video:
+
+    python replay.py --motion --video clips --video-scale 2
+    python read.py --source clips/bump.mp4 --no-display --profile profile.json
+
 While editing zones (key E) the detector runs on one frame in EDIT_DETECT_EVERY and the
 cards found are reused in between, so a drag follows the pointer even when detection is slow.
 The frame after < or > is always detected, since reused cards would be in the old turn's
@@ -154,6 +166,7 @@ from cardReader.gameLog import GameLog, parse_card_name, save_csv
 from cardReader.gameSummary import render_png
 from cardReader.hud import Hud
 from cardReader.preprocess import MODES, PreprocessConfig, enhance
+from cardReader.profiling import cpu_seconds, gpu_memory_mb, peak_memory_mb, run_environment, stage_statistics
 from cardReader.provenance import available_models, live_model
 from cardReader.reader import BACKSPACE_KEYS, ENTER_KEYS, ESCAPE_KEY, LOG_HEADER, Reader
 from cardReader.resultsDashboard import render_results
@@ -164,6 +177,10 @@ from cardReader.table import OTHER
 from cardReader.tracker import CardTracker, TrackerConfig
 
 STAGES = ("read", "preprocess", "detect", "draw", "stream")  # the timed parts of one pass of the loop
+# --profile's stages: STAGES with detect split into YOLO's own steps and the reader's, the game log, the
+# page's snapshot, and the whole frame
+PROFILE_STAGES = ("read", "preprocess", "detect", "yolo_preprocess", "yolo_inference", "yolo_nms", "registration",
+                  "tracker", "state", "game", "draw", "stream", "snapshot", "frame")
 EDIT_DETECT_EVERY = 3  # while editing zones, detect on one frame in this many and reuse its detections between
 JPEG_QUALITY = 80      # the page's video, 0 to 100: lower sends less and blurs more
 # the page's zone_mouse events on the video -> OpenCV's mouse events, which ZoneEditor.on_mouse takes
@@ -178,14 +195,20 @@ MAX_GAME_LABEL = 40  # characters in a game's lighting label
 
 class StageTimer:
     """Milliseconds spent in each stage of the loop: smoothed like the fps for the bottom
-    bar, and averaged over the whole run for the summary printed on quit."""
+    bar, and averaged over the whole run for the summary printed on quit. With keep_samples
+    (--profile), every stage's every time is kept in samples, PROFILE_STAGES included."""
 
-    def __init__(self):
+    def __init__(self, keep_samples: bool = False):
         self.smoothed = dict.fromkeys(STAGES, 0.0)
         self._total = dict.fromkeys(STAGES, 0.0)
         self._count = dict.fromkeys(STAGES, 0)
+        self.samples: dict[str, list[float]] | None = {stage: [] for stage in PROFILE_STAGES} if keep_samples else None
 
     def add(self, stage: str, ms: float):
+        if self.samples is not None:
+            self.samples[stage].append(ms)
+        if stage not in self.smoothed:
+            return   # a profile-only stage
         self.smoothed[stage] = ms if self._count[stage] == 0 else 0.9 * self.smoothed[stage] + 0.1 * ms
         self._total[stage] += ms
         self._count[stage] += 1
@@ -202,6 +225,28 @@ class StageTimer:
 
     def summary(self) -> str:
         return ", ".join(f"{stage} {ms:.1f} ms" for stage, ms in self.averages().items())
+
+
+def profile_report(timer: StageTimer, wall_seconds: float, cpu: float | None, context: dict) -> dict:
+    """read.py --profile's report: the run's context and environment, frames, sustained fps (frames over wall
+    time), CPU use (CPU seconds over wall seconds: 100% is one core busy), peak memory, the Apple GPU's
+    memory, and each stage's mean, median, p95, worst and share of the frame (profiling.stage_statistics)."""
+    frames = len(timer.samples["frame"])
+    return {**context, "environment": run_environment(), "frames": frames, "wall_seconds": round(wall_seconds, 2),
+            "fps": round(frames / wall_seconds, 2) if wall_seconds else None,
+            "cpu_percent": round(100 * cpu / wall_seconds) if cpu is not None and wall_seconds else None,
+            "peak_memory_mb": round(peak_memory_mb() or 0), "gpu_memory_mb": gpu_memory_mb(),
+            "stages": stage_statistics(timer.samples)}
+
+
+def print_profile(report: dict):
+    print(f"{report['frames']} frames in {report['wall_seconds']} s: {report['fps']} fps sustained, "
+          f"CPU {report['cpu_percent']}%, peak memory {report['peak_memory_mb']} MB")
+    print(f"{'stage':>16}  {'mean':>7}  {'median':>7}  {'p95':>7}  {'worst':>7}  {'share':>6}")
+    for stage, figures in report["stages"].items():
+        share = "" if figures["share"] is None else f"{100 * figures['share']:.0f}%"
+        print(f"{stage:>16}  {figures['mean']:7.2f}  {figures['median']:7.2f}  {figures['p95']:7.2f}  "
+              f"{figures['max']:7.2f}  {share:>6}")
 
 
 def capture_time(cam: Camera) -> float:
@@ -814,7 +859,7 @@ def main():
     ap.add_argument("--conf", type=float, default=settings.CONFIDENCE,
                     help="score a box needs to start a track (default: CONFIDENCE in settings.py); "
                          "weaker boxes down to SUSTAIN_CONFIDENCE only keep tracks seen")
-    ap.add_argument("--device", default=None, help="mps, cuda, or cpu (auto if omitted)")
+    ap.add_argument("--device", default=None, help="mps, cuda, or cpu (default: mps, else cuda, else cpu)")
     ap.add_argument("--width", type=int, default=settings.CAMERA_WIDTH)
     ap.add_argument("--height", type=int, default=settings.CAMERA_HEIGHT)
     ap.add_argument("--players", type=int, default=None,
@@ -828,6 +873,9 @@ def main():
     ap.add_argument("--no-display", action="store_true",
                     help="run headless: serve no page and draw nothing (for logging a video file)")
     ap.add_argument("--list-cameras", action="store_true", help="show a snapshot from every camera, then exit")
+    ap.add_argument("--profile", default=None, metavar="FILE",
+                    help="time every stage of every frame (drawing and encoding too, page or not) and write the "
+                         "statistics to this JSON file on quit")
     ap.add_argument("--web-host", default="127.0.0.1",
                     help="address the page is served on; 0.0.0.0 lets other devices on the network open it")
     args = ap.parse_args()
@@ -896,7 +944,8 @@ def main():
         if server:
             cleanup.callback(server.close)
         stream = VideoStream(settings.STREAM_SCALE)
-        timer = StageTimer()
+        timer = StageTimer(keep_samples=args.profile is not None)
+        profile_started, cpu_started = time.perf_counter(), cpu_seconds()
         t_last, fps = time.time(), 0.0
         signal_lost = False
         lost_at, offline_seconds = 0.0, 0.0  # time without a signal is kept off the tracker's clock
@@ -906,7 +955,7 @@ def main():
         last_raw = None  # the latest frame as the camera sent it, for keys still queued when a recording ends
         try:
             while True:
-                start = time.perf_counter()
+                frame_started = start = time.perf_counter()
                 ok, frame = cam.read()
                 captured = capture_time(cam)
                 timer.lap("read", start)
@@ -955,15 +1004,24 @@ def main():
                     detect_ms = None
                     if models.detector and (turned or not editing_skip):
                         start = time.perf_counter()
-                        dets = models.detector(enhanced)
+                        if args.profile:
+                            dets, yolo_ms = models.detector.profiled(enhanced)
+                            for stage, ms in yolo_ms.items():
+                                timer.add(stage, ms)
+                        else:
+                            dets = models.detector(enhanced)
                         dets_rotation = reader.rotation
                         detect_ms = 1000 * (timer.lap("detect", start) - start)
                     reader.process(frame, dets, captured - offline_seconds)
+                    for stage, ms in reader.stage_ms.items():
+                        timer.add(stage, ms)
                     if recorder:
                         recorder.frame(tracker.frame, captured - offline_seconds, frame.shape[1], frame.shape[0], dets,
                                        detect_ms)
+                    start = time.perf_counter()
                     game.observe(reader.counted_cards(), reader.tracker.round, frame, time.monotonic(),
                                  rounds=reader.shoe_log.rounds)
+                    timer.lap("game", start)
                     frames_processed += 1
 
                 now = time.time()
@@ -976,7 +1034,7 @@ def main():
                     if reader.calibrating.frame is None:
                         reader.calibrating.frame = shown.copy()
                     shown, drawn_dets = reader.calibrating.frame, reader.calibrating.detections
-                if server is not None and server.watching:
+                if (server is not None and server.watching) or args.profile:   # --profile times them unwatched
                     start = time.perf_counter()
                     drawn = hud.draw(shown, drawn_dets, tracker.round, fps, reader.layout,
                                      bound=tracker.bound, capture_mode=models.detector is None,
@@ -985,16 +1043,22 @@ def main():
                                      seat_names=reader.seat_names, camera=cam.label,
                                      to_image=reader.calibration.to_image if reader.calibration.registered else None)
                     start = timer.lap("draw", start)
-                    server.publish_frame(stream.encode(drawn))
+                    encoded = stream.encode(drawn)
                     timer.lap("stream", start)
-                if server:
+                    if server is not None:
+                        server.publish_frame(encoded)
+                if server or args.profile:
                     if no_signal and reader.editor.active:
                         reader.note_hands()   # process noted none: count the hands this snapshot shows mid-drag
-                    server.publish(build_snapshot(reader, fps=fps, stage_ms=timer.smoothed, no_signal=no_signal,
-                                                  capture_mode=models.detector is None, showing_raw=showing_raw,
-                                                  flash=hud.pop_flash(), model=models.snapshot(),
-                                                  camera=camera_snapshot(cam), stream=stream.snapshot(),
-                                                  cut_card=settings.CUT_CARD, game=game_snapshot(game, reader)))
+                    start = time.perf_counter()
+                    snapshot = build_snapshot(reader, fps=fps, stage_ms=timer.smoothed, no_signal=no_signal,
+                                              capture_mode=models.detector is None, showing_raw=showing_raw,
+                                              flash=hud.pop_flash(), model=models.snapshot(),
+                                              camera=camera_snapshot(cam), stream=stream.snapshot(),
+                                              cut_card=settings.CUT_CARD, game=game_snapshot(game, reader))
+                    timer.lap("snapshot", start)
+                if server:
+                    server.publish(snapshot)
                     pending_keys.extend(page_keys(server.drain_actions(), reader, models, cam, stream, game,
                                                   queued=len(pending_keys), recorder=recorder))
                 # One key per frame: the next one gets the frame a turn leaves behind, and each key's
@@ -1004,8 +1068,19 @@ def main():
                 if not all(do_pending(item, reader, models, cam, stream, game, frame, recorder)
                            for item in next_pending(pending_keys)):
                     break
+                timer.lap("frame", frame_started)
         finally:
             cam.release()
+            if args.profile:
+                cpu_now = cpu_seconds()
+                context = {"source": str(args.source), "frame_size": list(cam.size),
+                           "model": str(models.weights) if models.weights else None,
+                           "device": getattr(models.detector, "device_used", None), "imgsz": args.imgsz,
+                           "preprocess": reader.preprocess, "motion_compensation": settings.MOTION_COMPENSATION}
+                report = profile_report(timer, time.perf_counter() - profile_started,
+                                        None if cpu_started is None else cpu_now - cpu_started, context)
+                Path(args.profile).write_text(json.dumps(report, indent=1))
+                print_profile(report)
             count = reader.count
             print("counted this shoe:", " ".join(tracker.shoe_seen) or "-")
             print(f"{COUNT_SYSTEMS[count.system].name} running count {count.running:+d}, "
