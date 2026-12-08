@@ -886,3 +886,141 @@ Registration (`--motion`): 0.0 px drift over 30 s; a knock is recovered 0.13 s a
 - Keep full precision.
 - Leave the page's video at Full by default. Half saves about 6 to 8 ms a frame at 4K, and the page offers it.
 - Keep every component the ablations measured: each one the scenes exercise reduces failures.
+
+## B-014: Final benchmark, every phase on identical inputs (2026-12-07)
+
+### Algorithm and configuration
+
+TASK-060, `python replay.py RECORD --phases`. The same exported inputs are replayed on each phase's merge commit,
+each in a temporary git worktree with that commit's own code and `settings.py`, through
+`cardReader/phaseReplay.py`. Every phase is then scored by today's `score_run`. This replaces comparisons across
+B-entries, whose inputs and scorers changed from phase to phase.
+
+| # | Configuration | Commit | Algorithms added |
+|---|---|---|---|
+| 1 | Original application | c67e816 | Phase 00: replay and scenes only; tracking as before the plan |
+| 2 | Physical identity fixes | c717e90 | D1–D4 fixed, seats by card centre, order independence |
+| 3 | Geometric reconstruction | 5595788 | Deck profiles, pair validation, measured spans |
+| 4 | Statistical association | 5d4bfb8 | Robust span model, compatibility scores, global corner matching |
+| 5 | Temporal tracking | 97b96bd | Kalman motion, lifecycle states, inventory |
+| 6 | Hybrid calibration | 4608044 | Table space, calibration template, camera motion compensation |
+| 7 | Advanced ML (not deployed) | 17feb1c | Learned orientation measured only |
+| 8 | Final optimized | TASK-060 | GPU default, TD-25, span-plane places (TASK-059, TASK-060) |
+
+Detector, for the live figures in B-013: model 5 (`model_5_2026-10-31_n150rot`, YOLO11n, best.pt sha256 d3f501c2…),
+input 1280 px, boxes kept from 0.4, tracks started from 0.6. The replays use no detector.
+
+### Dataset or replay sequence
+
+- **Scenes:** 38 scripted scenes, each at every deck count from its least up to 2 (54 runs). 21 of them hold
+  identical cards. 3 move or tilt the camera (`camera_shift`, `camera_zoom`, `perspective`); the rest are top-down
+  and still.
+- **Perturbations:** each run under 5 settings (clean, shuffled, confidence jitter 0.1, 10% of boxes dropped, and
+  all three with 20% dropped) at seeds 1 and 2, applied at export. That gives 540 runs, 43,140 frames and 1,290
+  physical card instances.
+- **Live:** `RECORD`, 9,305 frames of 4K detections from one live session, at 1 and 2 decks. It has no truth, so
+  only events are compared.
+- **Phase differences in the inputs:**
+  - Phases before Phase 02 read the one angled scene (`one_seed_angled`) without its glyph angles, which they
+    could not use.
+  - Phases before Phase 02 had no profiles and used their fixed span of 7.2 index lengths, as the scenes assume.
+
+### Environment
+
+Apple M4 Pro, 24 GB; macOS 26.6.2; Python 3.12.13, torch 2.14.1, ultralytics 8.4.182, OpenCV 4.14.0, NumPy 2.5.4
+(`profiling.run_environment`).
+
+### Measurements: the 540 runs
+
+| Phase | Failing | Merges | Splits | Switches | Dup. counts | Missed | Wrong seats | Tag errors | Recall | Precision | F1 | IDF1 | HOTA | ms mean | ms p95 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Original | 253 | 138 | 123 | 354 | 19 | 45 | 48 | 21,162 | 0.969 | 0.969 | 0.969 | 0.885 | 0.783 | 0.066 | 0.236 |
+| Identity | 131 | 131 | 148 | 377 | 39 | 22 | 40 | 2,596 | 0.960 | 0.948 | 0.954 | 0.890 | 0.782 | 0.074 | 0.266 |
+| Geometry | 97 | 109 | 110 | 310 | 16 | 18 | 19 | 2,265 | 0.969 | 0.955 | 0.962 | 0.909 | 0.791 | 0.080 | 0.271 |
+| Statistics | 47 | 73 | 22 | 103 | 0 | 11 | 19 | 1,231 | 0.991 | 0.994 | 0.992 | 0.939 | 0.815 | 0.091 | 0.295 |
+| Temporal | 20 | 22 | 3 | 28 | 0 | 11 | 1 | 396 | 0.991 | 1.000 | 0.995 | 0.980 | 0.864 | 0.106 | 0.355 |
+| Calibration | 20 | 22 | 3 | 28 | 0 | 11 | 1 | 396 | 0.991 | 1.000 | 0.995 | 0.980 | 0.864 | 0.111 | 0.367 |
+| Learned | 20 | 22 | 3 | 28 | 0 | 11 | 1 | 396 | 0.991 | 1.000 | 0.995 | 0.980 | 0.864 | 0.112 | 0.367 |
+| Final | 20 | 22 | 3 | 28 | 0 | 11 | 1 | 396 | 0.991 | 1.000 | 0.995 | 0.980 | 0.864 | 0.116 | 0.374 |
+
+How the columns are computed:
+- Recall, precision, F1 and HOTA are means over the 54 clean runs. IDF1 is the mean over all 540.
+- ms is the reader alone, per frame, on all 43,140 frames.
+- 10 of the final 20 failing runs, and 10 of its 11 missed counts, are `stacked_twins`: a card laid exactly on its
+  twin can never be seen.
+
+Original to final:
+
+| Measure | Original | Final | Change |
+|---|---|---|---|
+| Failing runs | 253 | 20 | −92% |
+| Merges, splits, switches | 138, 123, 354 | 22, 3, 28 | −84%, −98%, −92% |
+| Duplicate counts | 19 | 0 | all removed |
+| Missed counts | 45 | 11 | −76% |
+| Wrong seats | 48 | 1 | −98% |
+| Tags on the wrong card | 21,162 frames | 396 | −98% |
+| Physical F1 | 0.969 | 0.995 | +2.6 points |
+| IDF1 | 0.885 | 0.980 | +9.5 points |
+| Reader ms per frame, mean (p95) | 0.066 (0.236) | 0.116 (0.374) | +76% (+58%), still under 1% of a frame |
+
+### Measurements: `RECORD` events
+
+| Phase | 1 deck | 2 decks |
+|---|---|---|
+| Original | duplicate 52, placed 129, hidden 109, removed 39, renamed 10, returned 11, rounds 11 | counted 1, duplicate 4, held 1, placed 133, hidden 113, removed 41 |
+| Identity | identical to original | **counted 13, held 13, placed 146, hidden 120, removed 47**, returned 12 |
+| Geometry | identical to original | as original |
+| Statistics to final | identical to original | duplicate 3 (one fewer), otherwise as original |
+
+At 1 deck, a duplicate report is a card dealt again after the shoe ran out without a new shoe. All 52 are
+reported, never counted, in every phase.
+
+### Regressions
+
+- **Phase 01 (identity):**
+  - duplicate counts rose from 19 to 39, splits from 123 to 148 and switches from 354 to 377;
+  - `RECORD` at 2 decks placed 13 extra held copies.
+
+  The likely cause is Phase 01's two-deck rules, which leaned on a span estimated from index boxes before any
+  span was measured (TD-03). This was not isolated further. Phase 02's profiles and measured spans removed all of
+  it, and the count went below the original.
+- **Reader cost** grew with each phase, from 0.066 to 0.116 ms per frame. That is negligible against the
+  detector's 12 ms (B-013).
+- None from Phase 05 on: phases 5 to 8 score identically. Phases 5, 6 and 7 add calibration and measurement,
+  which change nothing on still, uncalibrated scenes, and Phase 07's changes keep events identical.
+
+### Measurements: TASK-060's own changes
+
+- **Span-plane places.** The UI check found the bug: the second of two identical KH became two cards plus a
+  reported duplicate, because one card measured twice tilted the span plane. With the fix:
+  - the live clip places 3 cards, not 4;
+  - `RECORD` events, every scene row, the 540 runs and the `--motion` table are identical.
+- **Dead code and dependencies removed:**
+  - `cardGeometry.pair_fit` and `PairFit`, superseded by `CardTracker._pair_fits`;
+  - `IMAGE_TO_TABLE`, superseded by `cameraModel`;
+  - `hud.BLACK`, `deck.display`;
+  - the `pathlib` backport.
+
+  The results are unchanged.
+
+### Failed experiments (from B-004 to B-013)
+
+| Experiment | Entry |
+|---|---|
+| Classical seed orientation from crops (PCA, templates) | B-004 |
+| Confidence calibration and evidence fusion; soft and class-aware NMS | B-005 |
+| Optimal box-to-track assignment | B-008 |
+| Learned orientation: passes its gates, no end-to-end gain | B-012 |
+| Half precision and the other speed ideas | B-013 |
+
+### Known limitations
+
+- Scripted boxes and one unlabelled live recording. No annotated real gameplay footage exists, so gameplay accuracy
+  against true events is measured on the scenes only.
+- Trackers before Phase 04 were scored by a scorer they were not tuned against. The absolute numbers are today's
+  definitions, applied alike.
+
+### Deployment recommendation
+
+Deploy the final configuration (configuration 8). It matches or beats every earlier phase on every measure except
+reader time, which stays under 0.4 ms at p95. Rerun `python replay.py RECORD --phases` after any tracker change.

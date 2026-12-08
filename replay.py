@@ -21,6 +21,8 @@
     python replay.py --suite --seek 2:-1.5 --speed 2     #   --seek, --speed, --reset 2:round)
     python replay.py RECORD.jsonl --ablate inventory     # a recording with a component switched off
     python replay.py --calibration                       # the template snapped on one card, checked on the others
+    python replay.py RECORD.jsonl --phases               # the same inputs on every phase's code, scored alike
+    python replay.py --phases original final --only occlusion --csv phases.csv
 
 A replay feeds each recorded frame's boxes to a headless Reader (tracker, seat zones, shoe
 log) at the recorded times, so every time-based setting holds as it did live. The tracker
@@ -57,6 +59,13 @@ measured_spans (the profile's span only), inventory (no limit of decks copies), 
 box-size pairing terms weigh 0), hysteresis (no sustain band: weak boxes are not seen). Live, nothing is
 ever switched off.
 
+--phases exports every scene under each SUITE setting and seed (the perturbations applied), and any recording
+given, then replays them on each phase's merge commit (PHASES) in a temporary git worktree, through
+cardReader/phaseReplay.py, and scores every phase with today's score_run. Each phase runs with its own code
+and settings.py. Columns: failing runs and FAILURES totals over the 540 runs; mean recall, precision, F1 and
+HOTA over the clean runs; mean IDF1; the reader's ms per frame. --csv also writes the summaries as JSON,
+with each phase's failing runs and the recording's events.
+
 --calibration calibrates on the first card of each motion scene's last frame, by snapping the template
 and by placing its four Perspective corners by hand (with noise), and measures every distance between
 the other cards' seeds in table units against the truth: checks the fit never saw.
@@ -78,6 +87,8 @@ import json
 import math
 import random
 import statistics
+import subprocess
+import sys
 import tempfile
 import time
 from collections import Counter
@@ -90,7 +101,16 @@ import settings
 from cardReader.calibrationTemplate import CalibrationSession
 from cardReader.cardGeometry import CardPose, CardProfile
 from cardReader.cards import Detection
-from cardReader.detectionLog import RecordedFrame, Recording, TracedBox, TracedCard, TracedFrame, read_recording
+from cardReader.detectionLog import (
+    RecordedFrame,
+    Recording,
+    TracedBox,
+    TracedCard,
+    TracedFrame,
+    read_recording,
+    trace_from_dict,
+    write_recording,
+)
 from cardReader.hud import Hud
 from cardReader.profiling import peak_memory_mb
 from cardReader.reader import LOG_HEADER, Reader
@@ -406,6 +426,11 @@ def summary(result: ReplayResult) -> str:
     return "\n".join(lines)
 
 
+def deck_counts(scenario) -> range:
+    """The deck counts a scene is scored at: from its least up to MAX_DECKS_SCORED, or its least when more."""
+    return range(scenario.min_decks, max(MAX_DECKS_SCORED, scenario.min_decks) + 1)
+
+
 def run_scenarios(names: list[str] | None, decks: int | None, perturbation: Perturbation,
                   seed: int, angles: bool = False, ablate: frozenset[str] = frozenset()
                   ) -> list[tuple[Score, ReplayResult]]:
@@ -422,8 +447,7 @@ def run_scenarios(names: list[str] | None, decks: int | None, perturbation: Pert
             continue
         if angles:
             scenario = replace(scenario, angles=True)
-        deck_counts = [decks] if decks else range(scenario.min_decks, max(MAX_DECKS_SCORED, scenario.min_decks) + 1)
-        for n in deck_counts:
+        for n in [decks] if decks else deck_counts(scenario):
             if n < scenario.min_decks:
                 continue
             result = replay(scenario.recording(settings.CONFIDENCE), n, perturbation, seed,
@@ -449,6 +473,135 @@ def run_suite(names: list[str] | None, base: Perturbation, angles: bool = False,
                     failing.append(f"{score.scenario}/{score.decks}/{setting}/{seed}")
     return {"runs": runs, "failing": len(failing), "totals": {name: totals[name] for name in FAILURES},
             "idf1": round(statistics.fmean(idf1), 4) if idf1 else None, "failed": failing}
+
+
+PHASES = (  # (label, merge commit, what it added); None is the working tree
+    ("original", "c67e816", "Phase 00: the reader before the plan (replay and scenes added, tracking unchanged)"),
+    ("identity", "c717e90", "Phase 01: physical identity fixes D1-D4"),
+    ("geometry", "5595788", "Phase 02: deck profiles, pair validation"),
+    ("statistics", "5d4bfb8", "Phase 03: robust spans, global corner matching"),
+    ("temporal", "97b96bd", "Phase 04: motion filter, lifecycle, inventory"),
+    ("calibration", "4608044", "Phase 05: table space, calibration template, motion compensation"),
+    ("learned", "17feb1c", "Phase 06: learned orientation measured, not deployed"),
+    ("final", None, "Phase 07: the code as it is now"),
+)
+PHASE_COLUMNS = ["phase", "commit", "runs", "failing", *FAILURES, "recall", "precision", "f1", "idf1", "hota",
+                 "ms_mean", "ms_p95"]
+PHASE_DRIVER = Path(__file__).resolve().parent / "cardReader" / "phaseReplay.py"
+
+
+def perturbed(recording: Recording, perturbation: Perturbation, seed: int) -> Recording:
+    """The recording as replay() with this perturbation and seed would deliver it: the same frames and boxes, drawn
+    from the same streams, so replaying the result unperturbed gives the same run."""
+    rng = random.Random(seed)
+    items = []
+    for item in perturbation.timeline(recording.items, random.Random(f"timeline {seed}")):
+        if isinstance(item, RecordedFrame):
+            detections, truth = perturbation.apply(item, rng)
+            item = replace(item, detections=detections, truth=truth)
+        items.append(item)
+    return Recording(recording.header, items)
+
+
+def _without_angles(recording: Recording) -> Recording:
+    items = [replace(item, detections=[replace(det, angle=None, directed=False) for det in item.detections])
+             if isinstance(item, RecordedFrame) else item for item in recording.items]
+    return Recording(recording.header, items)
+
+
+def export_phase_inputs(names: list[str] | None, directory: Path, live: list[Path]) -> list[dict]:
+    """Write every chosen scene at each deck count under each SUITE setting and seed (perturbations applied), and
+    each live recording at 1 and 2 decks, to directory with a manifest.json for cardReader/phaseReplay.py. A scene
+    whose boxes carry glyph angles also gets a copy without them ("plain_file"), for phases before angles.
+    Returns the manifest's runs."""
+    directory.mkdir(parents=True, exist_ok=True)
+    runs = []
+    for scenario in SCENARIOS:
+        if names and scenario.name not in names:
+            continue
+        recording = scenario.recording(settings.CONFIDENCE)
+        for decks in deck_counts(scenario):
+            for setting, changes in SUITE.items():
+                for seed in SUITE_SEEDS:
+                    name = f"{scenario.name}-{decks}-{setting}-{seed}.jsonl"
+                    run = perturbed(recording, Perturbation(**changes), seed)
+                    write_recording(directory / name, run)
+                    runs.append({"file": name, "scene": scenario.name, "decks": decks, "setting": setting,
+                                 "seed": seed, "span_per_index": scenario.profile().span_per_index})
+                    if scenario.angles:   # phases before angles existed read the same boxes without them
+                        runs[-1]["plain_file"] = f"plain-{name}"
+                        write_recording(directory / runs[-1]["plain_file"], _without_angles(run))
+    for path in live:
+        for decks in (1, 2):
+            name = f"live-{path.stem}-{decks}.jsonl"
+            write_recording(directory / name, read_recording(path))
+            runs.append({"file": name, "live": path.name, "decks": decks, "span_per_index": "settings"})
+    (directory / "manifest.json").write_text(json.dumps({"runs": runs}))
+    return runs
+
+
+def run_phases(labels: list[str] | None, names: list[str] | None, live: list[Path], work: Path) -> list[dict]:
+    """Replay the same exported inputs on each chosen phase's merge commit (PHASES; all when labels is empty), each
+    in a temporary git worktree of its own code and settings, and score every phase with today's scorer.
+    Returns one phase_summary per phase. Raises SystemExit for an unknown label."""
+    unknown = set(labels or []) - {label for label, _, _ in PHASES}
+    if unknown:
+        raise SystemExit(f"no phase named {', '.join(sorted(unknown))}; choose from "
+                         f"{', '.join(label for label, _, _ in PHASES)}")
+    repository = PHASE_DRIVER.parent.parent
+    runs = export_phase_inputs(names, work / "inputs", live)
+    summaries = []
+    for label, commit, _ in PHASES:
+        if labels and label not in labels:
+            continue
+        tree = repository if commit is None else work / f"tree-{label}"
+        if commit is not None:
+            subprocess.run(["git", "worktree", "add", "--detach", str(tree), commit], cwd=repository, check=True,
+                           capture_output=True)
+        try:
+            code = f"import runpy; runpy.run_path({str(PHASE_DRIVER)!r}, run_name='__main__')"
+            subprocess.run([sys.executable, "-c", code, str(work / "inputs"), str(work / label)], cwd=tree,
+                           check=True, stdout=subprocess.DEVNULL)
+        finally:
+            if commit is not None:
+                subprocess.run(["git", "worktree", "remove", "--force", str(tree)], cwd=repository, check=True)
+        summaries.append(phase_summary(label, commit or "working tree", runs, work / label))
+    return summaries
+
+
+def phase_summary(label: str, commit: str, runs: list[dict], outputs: Path) -> dict:
+    """One phase's results: failing runs and FAILURES totals over every scene run; mean recall, precision, their F1,
+    IDF1 and HOTA over the clean runs at the first seed (the --scenarios table); the reader's ms per frame over
+    every frame; and each live recording's event counts per deck count ("live")."""
+    by_name = {scenario.name: scenario for scenario in SCENARIOS}
+    scores, process, live = [], [], {}
+    for run in runs:
+        with open(outputs / run["file"]) as file:
+            counted = json.loads(next(file))["counted"]
+            traces = [trace_from_dict(json.loads(line)) for line in file]
+        process += [trace.process_ms for trace in traces]
+        if "live" in run:
+            events = Counter(event.split()[0] for trace in traces for event in trace.events)
+            live[f"{run['live']} {run['decks']} deck"] = dict(sorted(events.items()))
+            continue
+        scores.append((run, score_run(by_name[run["scene"]], run["decks"], traces, counted)))
+    failing = [score for _, score in scores if any(getattr(score, name) for name in FAILURES)]
+    clean = [score for run, score in scores if run["setting"] == "clean" and run["seed"] == SUITE_SEEDS[0]]
+    recall = statistics.fmean(score.recall for score in clean) if clean else 0.0
+    precision = statistics.fmean(score.precision for score in clean) if clean else 0.0
+    ordered = sorted(process)
+    summary = {"phase": label, "commit": commit, "runs": len(scores), "failing": len(failing)}
+    summary |= {name: sum(getattr(score, name) for _, score in scores) for name in FAILURES}
+    summary |= {"recall": round(recall, 4), "precision": round(precision, 4),
+                "f1": round(2 * recall * precision / (recall + precision), 4) if recall + precision else 0.0,
+                "idf1": round(statistics.fmean(score.idf1 for _, score in scores), 4) if scores else None,
+                "hota": round(statistics.fmean(score.hota for score in clean), 4) if clean else None,
+                "ms_mean": round(statistics.fmean(ordered), 3) if ordered else None,
+                "ms_p95": round(ordered[round(0.95 * (len(ordered) - 1))], 3) if ordered else None,
+                "failed": sorted(f"{run['scene']}/{run['decks']}/{run['setting']}/{run['seed']}"
+                                 for run, score in scores if score in failing),
+                "live": live}
+    return summary
 
 
 MOTION_COLUMNS = ["scene", "compensated", "recall", "precision", "merges", "splits", "switches", "wrong_seats",
@@ -624,6 +777,9 @@ def main():
     ap = argparse.ArgumentParser(description="Rerun the reader on recorded detections, without YOLO.")
     ap.add_argument("recording", nargs="?", type=Path, help="JSONL written by read.py --record")
     ap.add_argument("--scenarios", action="store_true", help="replay and score the scripted scenarios instead")
+    ap.add_argument("--phases", nargs="*", metavar="PHASE",
+                    help="replay the same inputs on each phase's code (PHASES; all when none named) and score them "
+                         "alike; a recording given is replayed too, at 1 and 2 decks")
     ap.add_argument("--suite", action="store_true",
                     help="every scene under each SUITE perturbation at seeds 1 and 2: failing runs and totals")
     ap.add_argument("--motion", action="store_true",
@@ -666,6 +822,19 @@ def main():
                                 args.repeat_frames, args.late, args.seek, args.speed, args.reset)
     ablate = frozenset(args.ablate)
 
+    if args.phases is not None:
+        with tempfile.TemporaryDirectory() as work:
+            summaries = run_phases(args.phases, args.only, [args.recording] if args.recording else [], Path(work))
+        rows = [[phase[name] for name in PHASE_COLUMNS] for phase in summaries]
+        print_table(rows, PHASE_COLUMNS)
+        for phase in summaries:
+            for run, events in phase["live"].items():
+                print(f"{phase['phase']} {run}: " + ", ".join(f"{kind} {n}" for kind, n in events.items()))
+        if args.csv:
+            with open(args.csv, "w", newline="") as file:
+                csv.writer(file).writerows([PHASE_COLUMNS, *rows])
+            args.csv.with_suffix(".json").write_text(json.dumps(summaries, indent=1))
+        return
     if args.suite:
         result = run_suite(args.only, perturbation, args.angles != "none", ablate)
         print(f"{result['runs']} runs, {result['failing']} failing, mean IDF1 {result['idf1']}")

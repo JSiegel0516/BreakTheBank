@@ -49,7 +49,6 @@ from .seats import DEALER, MAX_PLAYERS, SeatLayout, ZoneEditor
 FONT = cv2.FONT_HERSHEY_DUPLEX
 PANEL = (25, 25, 25)
 WHITE = (255, 255, 255)
-BLACK = (0, 0, 0)
 GREY = (150, 150, 150)
 DIM = (95, 95, 95)
 RED = (70, 70, 255)

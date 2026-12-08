@@ -91,6 +91,23 @@ class TracedFrame:
     retired: list[int] = field(default_factory=list)   # instances removed this frame (picked up)
 
 
+def trace_from_dict(data: dict) -> TracedFrame:
+    """A frame's trace read back from JSON (replay.py --trace, cardReader/phaseReplay.py), from today's code or an
+    earlier phase's. Fields a phase did not trace yet take their defaults; a card's instance, traced from Phase 01
+    on, is its placement number before that (unique within a round)."""
+    boxes = [TracedBox(box["index"], box["label"], box["conf"], box["track"], box["card"],
+                       box.get("instance", box["card"]), box.get("truth")) for box in data["boxes"]]
+    cards = []
+    for card in data["cards"]:
+        centre = card.get("centre")
+        cards.append(TracedCard(card["order"], card.get("instance", card["order"]), card["label"], card["x"],
+                                card["y"], None if centre is None else tuple(centre), card["seat"], card["hidden"],
+                                card["held"], card["tag_box"], card.get("tag_truth"),
+                                [tuple(seed) for seed in card.get("virtual_seeds", [])], card.get("state", "")))
+    return TracedFrame(data["frame"], data["time"], boxes, cards, data["events"], data["process_ms"],
+                       data.get("pairings", []), data.get("retired", []))
+
+
 @dataclass
 class Recording:
     header: dict

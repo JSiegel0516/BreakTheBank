@@ -324,3 +324,44 @@ def test_motion_scenes_are_written_as_video_at_the_scale_asked(tmp_path):
     video = cv2.VideoCapture(str(path))
     assert (video.get(cv2.CAP_PROP_FRAME_WIDTH), video.get(cv2.CAP_PROP_FRAME_HEIGHT)) == (480, 270)
     assert video.get(cv2.CAP_PROP_FRAME_COUNT) == 60
+
+
+def test_the_command_line_replays_a_recording_and_prints_its_summary(tmp_path, monkeypatch, capsys):
+    path = tmp_path / "clip.jsonl"
+    write_recording(path, still_recording([box("KH", 100, 200)], 12))
+    monkeypatch.setattr("sys.argv", ["replay.py", str(path)])
+    replay.main()
+    assert "events placed 1" in capsys.readouterr().out
+
+
+def test_exported_inputs_replay_as_the_runs_they_were_drawn_from(tmp_path):
+    runs = replay.export_phase_inputs(["two_seeds", "one_seed_angled"], tmp_path, [])
+    assert len(runs) == 4 * len(replay.SUITE) * len(replay.SUITE_SEEDS)
+    angled = [run for run in runs if run["scene"] == "one_seed_angled"]
+    assert all("plain_file" in run for run in angled)
+    plain = read_recording(tmp_path / angled[0]["plain_file"])
+    assert all(det.angle is None for frame in plain.frames for det in frame.detections)
+    heavy = next(run for run in runs if run["scene"] == "two_seeds" and run["setting"] == "heavy" and run["decks"] == 2)
+    exported = replay.replay(read_recording(tmp_path / heavy["file"]), 2)
+    direct = replay.replay(SCENARIO["two_seeds"].recording(settings.CONFIDENCE), 2,
+                           replay.Perturbation(**replay.SUITE["heavy"]), heavy["seed"])
+    assert [trace.events for trace in exported.traces] == [trace.events for trace in direct.traces]
+
+
+def test_a_trace_from_an_earlier_phase_reads_back_with_defaults():
+    from cardReader.detectionLog import trace_from_dict
+    old = {"frame": 3, "time": 0.2, "events": [], "process_ms": 0.1,
+           "boxes": [{"index": 0, "label": "KH", "conf": 0.9, "track": 1, "card": 2, "truth": 7}],
+           "cards": [{"order": 2, "label": "KH", "x": 1.0, "y": 2.0, "seat": "P1", "hidden": False, "held": False,
+                      "tag_box": 0, "tag_truth": 7}]}
+    trace = trace_from_dict(old)
+    assert trace.boxes[0].instance == 2 and trace.cards[0].instance == 2 and trace.cards[0].centre is None
+    assert trace.pairings == [] and trace.retired == [] and trace.cards[0].state == ""
+
+
+def test_the_phase_driver_scores_the_working_tree_like_the_suite(tmp_path):
+    (final,) = replay.run_phases(["final"], ["two_seeds"], [], tmp_path)
+    suite = replay.run_suite(["two_seeds"], replay.Perturbation())
+    assert (final["runs"], final["failing"], final["idf1"]) == (suite["runs"], suite["failing"], suite["idf1"])
+    with pytest.raises(SystemExit, match="no phase named"):
+        replay.run_phases(["phase9"], None, [], tmp_path)

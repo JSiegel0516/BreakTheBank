@@ -15,12 +15,12 @@ estimate():
   * The span is their median, and sigma = 1.4826 * MAD (median absolute deviation, a standard deviation
     for normal noise), at least SIGMA_FLOOR of the median so one still card's identical samples do not make
     every other card a misfit.
-  * A tilted camera shows near cards bigger. With samples from PLANE_OWNERS owners or more, spread over at
-    least PLANE_SPREAD spans, a plane span = a + b x + c y is fitted by RANSAC (random sample consensus,
-    here exhaustive over owner triples, as owners are few) to each owner's median, refitted by least squares
-    on its inliers. It is used only when its mean absolute residual over the owners is under PLANE_GAIN of
-    the median's (each owner counted once), and never predicts outside PLANE_CLAMP of the owners' spans, so
-    a flat table keeps the median.
+  * A tilted camera shows near cards bigger. With samples from PLANE_OWNERS owners or more in as many places
+    (owners within PLACE_SHARE of a span are one place), spread over at least PLANE_SPREAD spans, a plane
+    span = a + b x + c y is fitted by RANSAC (random sample consensus, here exhaustive over owner triples, as
+    owners are few) to each owner's median, refitted by least squares on its inliers. It is used only when
+    its mean absolute residual over the owners is under PLANE_GAIN of the median's (each owner counted once),
+    and never predicts outside PLANE_CLAMP of the owners' spans, so a flat table keeps the median.
 """
 from __future__ import annotations
 
@@ -39,6 +39,7 @@ PLANE_SPREAD = 2.0     # spans the owners must lie apart, across the table, for 
 PLANE_INLIER = 0.10    # an owner within this share of the plane's span is an inlier
 PLANE_GAIN = 0.7       # the plane must leave residuals under this share of the median's
 PLANE_CLAMP = (0.6, 1.6)  # the plane may predict from this share of the smallest owner span to this of the biggest
+PLACE_SHARE = 0.5      # owners measured closer than this share of the span are one place (one card read two ways)
 MAX_TRIPLES = 220      # owner triples tried at most (all of them for up to 12 owners)
 
 
@@ -119,6 +120,7 @@ def _plane(pool: list, median: float):
         owners.setdefault(id(owner) if not isinstance(owner, tuple | str) else owner, []).append((span, x, y))
     points = np.array([[np.median([s[1] for s in v]), np.median([s[2] for s in v]), np.median([s[0] for s in v])]
                        for v in owners.values()])  # x, y, span per owner
+    points = _places(points, PLACE_SHARE * median)
     if len(points) < PLANE_OWNERS:
         return None
     spread = max(np.ptp(points[:, 0]), np.ptp(points[:, 1]))
@@ -148,6 +150,20 @@ def _plane(pool: list, median: float):
     residual_mad = float(np.median(np.abs(spans - predicted)))
     clamp = (PLANE_CLAMP[0] * points[:, 2].min(), PLANE_CLAMP[1] * points[:, 2].max())
     return fit, residual_mad, clamp
+
+
+def _places(points: np.ndarray, radius: float) -> np.ndarray:
+    """The owners' (x, y, span) with each one within radius of an earlier one merged into it (their mean). A plane
+    needs places across the table: one card measured both as a card and as a lone pair is one place, and two such
+    points beside a third would fit a plane steep enough to reach PLANE_CLAMP elsewhere."""
+    groups: list[list[np.ndarray]] = []
+    for point in points:
+        group = next((g for g in groups if math.dist(point[:2], g[0][:2]) <= radius), None)
+        if group is None:
+            groups.append([point])
+        else:
+            group.append(point)
+    return np.array([np.mean(group, axis=0) for group in groups])
 
 
 def _solve(points: np.ndarray) -> tuple[float, float, float] | None:

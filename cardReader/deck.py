@@ -28,8 +28,3 @@ def rank_of(label: str) -> str:
 
 def suit_of(label: str) -> str:
     return label[-1]
-
-
-def display(label: str) -> str:
-    """Short text for on-screen overlays. OpenCV cannot draw suit glyphs, so keep it ASCII."""
-    return "??" if is_back(label) else label
