@@ -88,6 +88,8 @@ MOTION_SCENES = [
                 camera_motion(seconds=0, shift=(-80, -45), degrees=1.5)),
     MotionScene("bump_under_hand", "the same knock while a hand crosses the table",
                 camera_motion(seconds=0, shift=(-80, -45), degrees=1.5), hand=(1.7, 2.6)),
+    MotionScene("long_still", "a still camera for 30 s, a hand sweeping across at 10 s: drift", camera_motion(),
+                hand=(10.0, 11.3), seconds=30.0),
 ]
 
 

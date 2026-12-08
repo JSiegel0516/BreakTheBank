@@ -11,7 +11,7 @@ Status, kept current by each phase:
 | [04](PHASE_04.md) | Temporal tracking and multi-deck support | Done: motion filter, lifecycle states, inventory, identity and temporal metrics |
 | [05](PHASE_05.md) | Hybrid calibration and camera support | Done: table space, the calibration template, camera motion compensation |
 | [06](PHASE_06.md) | Advanced machine learning | Done: orientation CNN passes its gates but brings no end-to-end gain, so nothing is deployed; pairing models deferred |
-| 07 | Optimization and final validation | Not started |
+| [07](PHASE_07.md) | Optimization and final validation | Part A done (TASK-059): profiled, the detector on the GPU (67 → 38 ms a 4K frame), TD-25 fixed, ablations, stress and held-out calibration checks; part B (TASK-060) next |
 
 Results: [BENCHMARK_RESULTS.md](BENCHMARK_RESULTS.md). Known problems: [TECHNICAL_DEBT.md](TECHNICAL_DEBT.md).
 

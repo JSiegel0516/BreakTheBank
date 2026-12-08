@@ -795,7 +795,7 @@ def main():
                     help="dataset yaml whose val images are scored (default: the real validation photos)")
     ap.add_argument("--model", default=settings.MODEL_PATH)
     ap.add_argument("--imgsz", type=int, default=settings.INPUT_SIZE)
-    ap.add_argument("--device", default=None, help="mps, cuda, or cpu (auto if omitted)")
+    ap.add_argument("--device", default=None, help="mps, cuda, or cpu (default: mps, else cuda, else cpu)")
     ap.add_argument("--levels", type=_level_arg, nargs="+", default=list(LEVELS),
                     help="gammas (above 1 darker, below 1 brighter), gain<g> (overexposed), flat<c> (hazy)")
     ap.add_argument("--modes", nargs="+", choices=MODES, default=list(MODES))

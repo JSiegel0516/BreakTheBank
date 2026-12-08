@@ -28,6 +28,10 @@ python evaluate.py --log round1.csv --expected round1Expected.csv   # score a lo
 python replay.py round1.jsonl --frames 120-180   # rerun a read.py --record run without the model, frame by frame
 python replay.py --scenarios     # score the tracker on scripted scenes with known cards
 python replay.py --motion        # a synthetic moving camera, with and without motion compensation
+python replay.py --suite         # every scene under 5 perturbations and 2 seeds: which runs fail?
+python replay.py --suite --ablate motion_filter   # the same with one component switched off
+python replay.py --calibration   # the calibration template snapped on one card, checked on the others
+python read.py --source clip.mp4 --no-display --profile profile.json   # time every stage of every frame
 python train.py --orientation    # fit and compare learned corner-orientation models (measured, not used live)
 python calibrate.py --list       # deck profiles (cardProfiles.yaml); --from-recording calibrates one
 python benchmark.py --limit 20   # does preprocessing help the model in dim or bright light?
@@ -167,6 +171,7 @@ BreakTheBank/                 (the folder git clone creates)
 │   ├── synthetic.py          renders card art onto tables as extra data    (used by train.py)
 │   ├── cardArt.py            crops photos of your deck into card art       (train.py --extract-art)
 │   ├── autolabel.py          fills in corners an export left unlabelled    (train.py --complete-corners)
+│   ├── profiling.py          per-stage latency statistics, memory, and the run's environment (read.py --profile)
 │   └── provenance.py         data manifest and live-model promotion        (train.py --manifest, --check-data, --promote)
 ├── tests/
 │   ├── test_tracker.py       placement order, hidden cards, rounds, shoes, renaming
@@ -197,6 +202,7 @@ BreakTheBank/                 (the folder git clone creates)
 │   ├── test_tips.py          play values checked by hand, tones, the fallback, and bet tips
 │   ├── test_sidebar.py       the dashboard's snapshot, server, and button actions
 │   ├── test_seats.py         zone editing, saving and loading
+│   ├── test_profiling.py     stage statistics and the environment record
 │   └── test_provenance.py    manifest checks, promotion
 ├── data/
 │   ├── README.md             where the training data comes from and how to check it

@@ -763,3 +763,126 @@ Events are identical to main at 1 and 2 decks: the reader is unchanged.
 
 Do not deploy (the user agreed): the CNN passes the accuracy gates, but angles give no end-to-end gain on the
 scenes. The training and the ablation stay for re-measurement on real video (TD-31).
+
+## B-013: Phase 07 profiling, optimization, ablations and stress (2026-12-07)
+
+### Algorithm and configuration
+
+TASK-059:
+
+- Detector on `best_device()` when no `--device` is given: the Apple GPU (mps), else cuda, else cpu. Before, it
+  was on the CPU, since ultralytics picks the CPU on a Mac.
+- TD-25 fixed: each pairing's margin is rerun on its own connected component, and a component of one edge
+  needs no rerun. `index_size` is kept until the next face box.
+- Replay-only switches (`replay.py --ablate`) and frame faults (`--skip-frames`, `--repeat-frames`, `--late`,
+  `--seek`, `--speed`, `--reset`); `--suite` runs the 540 perturbed scene runs.
+- `read.py --profile` times every stage; `replay.py --calibration` checks the template on held-out cards.
+
+### Dataset or replay sequence
+
+- Profiling: synthetic table video (`replay.py --motion --video`), the `still_hand` and `bump` scenes looped to
+  360 frames, at 1920x1080 and 3840x2160 (`--video-scale 2`).
+- Detector accuracy: the 320 real validation photos (3,449 corners) at light levels 1, 0.6 and 1.8, no
+  preprocessing.
+- The scenes, the 540 runs and `RECORD`, as in B-012.
+
+### Environment
+
+As B-000: Apple M4 Pro, 24 GB; macOS 26.6.2; Python 3.12.13, torch 2.14.1, ultralytics 8.4.182, OpenCV
+4.14.0, NumPy 2.5.4. Revision: TASK-059's branch, from main 17feb1c.
+
+### Measurements: profile (ms per frame, mean)
+
+| Stage | 1080p GPU | 4K GPU | 4K CPU (before) |
+|---|---|---|---|
+| Decode | 0.49 | 1.83 | 1.37 |
+| Preprocess | 0.60 | 2.25 | 2.37 |
+| Detect | 11.52 | 12.30 | 40.53 |
+| – YOLO preprocess, inference, NMS | 1.44, 6.77, 1.00 | 1.92, 6.99, 1.03 | 1.51, 38.48, 0.42 |
+| Registration | 3.69 | 4.54 | 4.99 |
+| Tracker | 0.16 | 0.16 | 0.17 |
+| State updates, game log | 0.02 | 0.02 | 0.02 |
+| Draw | 1.79 | 4.77 | 5.00 |
+| Page video encode (Full) | 3.04 | 11.42 | 11.80 |
+| Snapshot | 0.66 | 0.72 | 0.77 |
+| Frame mean, median, p95 | 22.0, 21.7, 22.5 | 38.1, 37.7, 39.1 | 67.1, 66.3, 69.5 |
+| Worst (the first frame) | 179 | 171 | 187 |
+| FPS sustained | 45.5 | 26.3 | 14.9 |
+| CPU | 90% | 111% | 273% |
+| Peak memory | 748 MB | 1,097 MB | 1,127 MB |
+
+GPU memory held by torch: 1,084 MB. GPU utilization is not measured (it needs root on macOS).
+
+### Measurements: detector device and precision
+
+| Device | Found % (levels 1 / 0.6 / 1.8) | Right % | Extra | ms per photo |
+|---|---|---|---|---|
+| CPU | 99.3 / 99.2 / 99.2 | 98.7 / 98.7 / 98.3 | 64 / 67 / 66 | 54.5 |
+| mps | identical | identical | identical | 16.0 |
+| mps, half precision | 99.3 / 99.3 / 99.2 | 98.7 / 98.7 / 98.3 (one corner fewer at level 1) | 64 / 67 / 66 | 15.1 |
+
+### Measurements: reader worst case (3 decks, 24 cards appearing in one frame)
+
+| | Worst frame | Mean |
+|---|---|---|
+| Before | 13.7 ms | 1.39 ms |
+| Margins per component | 7.6 ms | 1.26 ms |
+| And `index_size` kept | 4.6 ms | 1.19 ms |
+
+`RECORD` events, every scene row and the 540 runs are identical before and after.
+
+### Measurements: ablations (540 runs; `RECORD`)
+
+| Switched off | Failing | Merges | Splits | Switches | Missed | Mean IDF1 | `RECORD` events |
+|---|---|---|---|---|---|---|---|
+| Nothing | 20 | 22 | 3 | 28 | 11 | 0.9803 | as B-012 |
+| `global_matching` | 22 | 26 | 9 | 87 | 11 | 0.9783 | unchanged |
+| `motion_filter` | 47 | 73 | 22 | 103 | 11 | 0.9389 | unchanged |
+| `measured_spans` | 30 | 52 | 3 | 28 | 41 | 0.9740 | 1 more placed, hidden and duplicate; 1 fewer renamed |
+| `geometry` | 28 | 36 | 20 | 109 | 13 | 0.9704 | unchanged |
+| `inventory` | 20 | 22 | 3 | 28 | 11 | 0.9803 | no duplicate reports (52 at 1 deck, 3 at 2) |
+| `hysteresis` | 20 | 22 | 3 | 28 | 11 | 0.9804 | 2 to 3 more hidden and removed |
+
+### Measurements: frame faults (540 runs each)
+
+| Fault | Failing | Duplicates | Missed |
+|---|---|---|---|
+| None | 20 | 0 | 11 |
+| `--skip-frames 0.2` | 34 | 1 | 10 |
+| `--repeat-frames 0.3` | 22 | 1 | 11 |
+| `--late 0.3` | 45 | 0 | 12 |
+| `--seek 2:-1.5` | 21 | 0 | 10 |
+| `--seek 1:1.5` | 73 | 21 | 12 |
+| `--speed 0.5` | 62 | 20 | 10 |
+| `--speed 2` | 70 | 0 | 76 |
+| `--reset 2:round`, `2:shoe` | 540 (by design) | 1 | 12, 14 |
+
+The duplicates under a forward seek and at half speed are TD-32. The missed counts at double speed are copies
+still held when the halved scene ends.
+
+### Measurements: calibration on held-out cards (`replay.py --calibration`)
+
+Distance error between the cards the fit never saw, in table units, with 1.5 px box noise:
+
+| Camera | Snap mean (worst) | Perspective corners, 3 px noise, mean (worst) |
+|---|---|---|
+| Still | 0.34% (0.54%) | 15.3% (30.2%) |
+| Shifted | 0.75% (1.03%) | 8.7% (10.9%) |
+| Turned 2.5° | 1.06% (2.0%) | 16.3% (42.9%) |
+| Zoomed 8% | 0.74% (1.01%) | 25.5% (54.7%) |
+| Tilted 6% | 3.75% (4.01%) | 6.6% (18.5%) |
+| Knocked | 2.41% (3.31%) | 12.2% (22.4%) |
+
+Registration (`--motion`): 0.0 px drift over 30 s; a knock is recovered 0.13 s after it, holding 2 frames.
+
+### Known limitations
+
+- Synthetic video only: real felt, real lighting and real camera noise are untested (TD-30).
+- The profile is one machine. The detector's share would be larger without a GPU.
+
+### Deployment recommendation
+
+- Keep the GPU default, the TD-25 fix and the `index_size` cache.
+- Keep full precision.
+- Leave the page's video at Full by default. Half saves about 6 to 8 ms a frame at 4K, and the page offers it.
+- Keep every component the ablations measured: each one the scenes exercise reduces failures.

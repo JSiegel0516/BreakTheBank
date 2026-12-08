@@ -1548,3 +1548,9 @@ def test_apply_maps_the_template_into_the_reference_through_the_registration_at_
     for (x, y), local in zip(pose.seeds(STANDARD_345), STANDARD_345.anchors, strict=True):
         reference = moved.forward(x, y)
         assert r.calibration.perspective.forward(*reference) == pytest.approx(local, abs=1e-6)
+
+
+def test_process_times_the_registration_the_tracker_and_the_state_updates(tmp_path):
+    r = make_reader(tmp_path)
+    r.process(np.zeros((H, W, 3), np.uint8), [Detection("KH", 0.9, 100, 100)], 0.0)
+    assert set(r.stage_ms) == {"registration", "tracker", "state"} and all(ms >= 0 for ms in r.stage_ms.values())
